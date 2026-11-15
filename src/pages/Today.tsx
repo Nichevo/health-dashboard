@@ -76,7 +76,7 @@ export function TodayPage() {
 
           <div class="tiles">
             <Tile label="Fast, 7-day average" value={fmt(fast.avg, 1, 'h')} sub={`${fast.hitGoal} of ${fast.count} hit 18 h`} />
-            <Tile label="Carbs, 7 days" value={fmt(food.avgCarbs, 0, 'g')} sub={`Ketosis avg ${fmt(food.avgKetosis, 1)} · ${food.daysLogged} days logged`} />
+            <Tile label="Carbs, 7 days" value={fmt(food.avgCarbs, 0, 'g')} sub={`Ketosis avg ${fmt(food.avgKetosis, 1)}${food.avgKetosisPpm != null ? ` (${fmt(food.avgKetosisPpm, 0)} ppm)` : ''} · ${food.daysLogged} days logged`} />
             <Tile
               label="Blood pressure, 7 days"
               value={bp.sys != null ? `${fmt(bp.sys, 0)}/${fmt(bp.dia, 0)}` : '–'}

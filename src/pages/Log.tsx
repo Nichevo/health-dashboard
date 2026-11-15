@@ -72,6 +72,7 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
         <div class="form-grid">
           <Field label="Weight (kg)" value={f.weight} onInput={setF('weight')} />
           <Field label="Ketosis level" value={f.ketosis} onInput={setF('ketosis')} />
+          <Field label="Ketosis (ppm)" value={f.ketosisPpm} onInput={setF('ketosisPpm')} />
         </div>
         <div class="small muted">Blood pressure, morning (before coffee, average of two)</div>
         <div class="form-grid three">

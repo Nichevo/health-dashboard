@@ -21,6 +21,7 @@ export const TRACKING_FIELDS: FieldDef[] = [
   { key: 'weight', label: 'Weight', ref: { header: 'Weight (Kg)' }, kind: 'number', loggable: true, unit: 'kg' },
   { key: 'bodyFat', label: 'Body fat', ref: { header: 'BF%' }, kind: 'number', unit: '%' },
   { key: 'ketosis', label: 'Ketosis level', ref: { header: 'Ketosis Level' }, kind: 'number', loggable: true },
+  { key: 'ketosisPpm', label: 'Ketosis ppm', ref: { header: 'Ketosis ppm' }, kind: 'number', loggable: true, unit: 'ppm' },
   { key: 'calories', label: 'Calories', ref: { header: 'Calories' }, kind: 'number', unit: 'kcal' },
   { key: 'carbs', label: 'Carbs', ref: { header: 'Carbs' }, kind: 'number', unit: 'g' },
   { key: 'fat', label: 'Fat', ref: { group: 'Food (Cal)', header: 'Fat' }, kind: 'number', unit: 'g' },
