@@ -39,10 +39,32 @@ export const OUTCOMES: OutcomeDef[] = [
   { id: 'calories_same', label: 'Calories that day', better: 'lower', unit: 'kcal', value: (b, d) => numAt(b, d, 'calories') },
   { id: 'bp_am_sys_next', label: 'Morning systolic next day', better: 'lower', value: (b, d) => numAt(b, addDays(d, 1), 'bpAmSys') },
   { id: 'fast_hours_same', label: 'Fast length that day', better: 'higher', unit: 'h', value: (b, d) => numAt(b, d, 'fastHours') },
+  // From the Oura tabs (merged into each day as oura.*). Oura dates a night by
+  // the morning it ends, so "that night" is the next date's row.
+  { id: 'sleep_score_night', label: 'Sleep score that night', better: 'higher', value: (b, d) => numAt(b, addDays(d, 1), 'oura.sleepScore') },
+  { id: 'sleep_hours_night', label: 'Hours asleep that night', better: 'higher', unit: 'h', value: (b, d) => numAt(b, addDays(d, 1), 'oura.sleepHours') },
+  { id: 'hrv_night', label: 'HRV that night', better: 'higher', unit: 'ms', value: (b, d) => numAt(b, addDays(d, 1), 'oura.hrv') },
+  { id: 'lowest_hr_night', label: 'Lowest heart rate that night', better: 'lower', unit: 'bpm', value: (b, d) => numAt(b, addDays(d, 1), 'oura.lowestHr') },
+  { id: 'awake_night', label: 'Minutes awake that night', better: 'lower', unit: 'min', value: (b, d) => numAt(b, addDays(d, 1), 'oura.awakeMin') },
+  { id: 'latency_night', label: 'Time to fall asleep that night', better: 'lower', unit: 'min', value: (b, d) => numAt(b, addDays(d, 1), 'oura.latencyMin') },
+  { id: 'readiness_next', label: 'Readiness next morning', better: 'higher', value: (b, d) => numAt(b, addDays(d, 1), 'oura.readiness') },
+  { id: 'stress_same', label: 'High-stress minutes that day', better: 'lower', unit: 'min', value: (b, d) => numAt(b, d, 'oura.stressMin') },
+  { id: 'daytime_hr_same', label: 'Daytime heart rate that day', better: 'lower', unit: 'bpm', value: (b, d) => numAt(b, d, 'oura.daytimeHr') },
+  { id: 'steps_same', label: 'Steps that day', better: 'higher', value: (b, d) => numAt(b, d, 'oura.steps') },
+  { id: 'walk_same', label: 'Walking minutes that day', better: 'higher', unit: 'min', value: (b, d) => numAt(b, d, 'oura.walkMin') },
 ];
 
-/** Outcomes that arrive with the Oura pages (phase 2); listed so tests can be planned now. */
-export const COMING_OUTCOMES = ['Sleep score that night', 'HRV that night', 'Lowest overnight HR', 'Minutes awake', 'High-stress minutes', 'Walking minutes', 'Glucose rise (CGM)'];
+/** Outcomes still to come in later phases; listed so tests can be planned now. */
+export const COMING_OUTCOMES = ['Glucose rise (CGM)'];
+
+/** Oura values merged into each Tracking day, usable as test sources too. */
+export const OURA_SOURCES: { key: string; label: string }[] = [
+  { key: 'oura.walkMin', label: 'Walking minutes (Oura)' },
+  { key: 'oura.steps', label: 'Steps (Oura)' },
+  { key: 'oura.eveningWalk', label: 'Evening walk from 17:00 (Oura)' },
+  { key: 'oura.sleepScore', label: 'Sleep score, night before (Oura)' },
+  { key: 'oura.stressMin', label: 'High-stress minutes (Oura)' },
+];
 
 export interface SourceOption {
   id: string;
@@ -55,6 +77,7 @@ export function sourceOptions(supplements: string[]): SourceOption[] {
     ...supplements.map((s) => ({ id: `supp:${s}`, label: s, kind: 'flag' as const })),
     { id: 'ex:any', label: 'Any strength exercise done', kind: 'flag' as const },
     ...TRACKING_FIELDS.filter((f) => f.kind !== 'text').map((f) => ({ id: `field:${f.key}`, label: f.label, kind: f.kind === 'time' ? ('time' as const) : ('number' as const) })),
+    ...OURA_SOURCES.map((o) => ({ id: `field:${o.key}`, label: o.label, kind: o.key === 'oura.eveningWalk' ? ('flag' as const) : ('number' as const) })),
   ];
 }
 

@@ -1,6 +1,8 @@
+import { Fragment } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { clientId, hasSignedInBefore } from '../google/auth';
+import { findHealthSheets, listSpreadsheets, type SheetFile } from '../google/drive';
 import { parseSheetId } from '../google/sheets';
 import { SETTING_SPECS } from '../data/settings';
 import { TRACKING_FIELDS } from '../data/fields';
@@ -8,7 +10,7 @@ import { clearLocalConfig } from '../data/local';
 
 export function SetupPage() {
   const app = useApp();
-  const { config, setConfig, model, signedIn, signIn, signOut, refresh, loading, error, saveSettings, toast } = app;
+  const { config, setConfig, model, signedIn, signIn, signOut, loading, error, saveSettings, toast } = app;
   const [health, setHealth] = useState('');
   const [grocery, setGrocery] = useState('');
   const [values, setValues] = useState<Record<string, string>>({});
@@ -25,8 +27,8 @@ export function SetupPage() {
     setConfig({ healthSheetId: id, grocerySheetId: g ?? undefined });
     setHealth('');
     setGrocery('');
+    // Signed in already: the new sheet loads by itself. Otherwise sign in, which loads it.
     if (!signedIn) await signIn();
-    else await refresh();
   };
 
   const save = async () => {
@@ -67,6 +69,7 @@ export function SetupPage() {
 
       <div class="card stack">
         <h2>2. Your sheets</h2>
+        {signedIn && !config.healthSheetId && <SheetPicker onPick={(id) => setConfig({ ...config, healthSheetId: id })} />}
         {config.healthSheetId && <div class="small good" style={{ fontWeight: 600 }}>Health sheet connected{model ? `: found ${model.snapshot.tabs.length} tabs` : ''}.</div>}
         <label class="field">{config.healthSheetId ? 'Change health sheet link' : 'Health sheet link'}<input type="url" value={health} placeholder="Paste the Google Sheets link" onInput={(e) => setHealth((e.target as HTMLInputElement).value)} /></label>
         <label class="field">Grocery sheet link (optional){config.grocerySheetId && ' · connected'}<input type="url" value={grocery} placeholder="Paste the Google Sheets link" onInput={(e) => setGrocery((e.target as HTMLInputElement).value)} /></label>
@@ -79,11 +82,15 @@ export function SetupPage() {
           <h2>3. Your settings</h2>
           <div class="small muted">Saved in the Settings tab of your sheet, so every device picks them up.</div>
           <div class="form-grid">
-            {SETTING_SPECS.map((s) => (
-              <label class="field" key={s.key}>
-                {s.label}
-                <input type={s.kind === 'date' ? 'date' : 'text'} inputMode={s.kind === 'number' ? 'decimal' : undefined} value={values[s.key] ?? ''} onInput={(e) => setValues({ ...values, [s.key]: (e.target as HTMLInputElement).value })} />
-              </label>
+            {SETTING_SPECS.map((s, i) => (
+              <Fragment key={s.key}>
+                {s.section !== SETTING_SPECS[i - 1]?.section && <h3 class="settings-section">{s.section}</h3>}
+                <label class="field">
+                  {s.label}
+                  <input type={s.kind === 'date' ? 'date' : 'text'} inputMode={s.kind === 'number' ? 'decimal' : undefined} value={values[s.key] ?? ''} onInput={(e) => setValues({ ...values, [s.key]: (e.target as HTMLInputElement).value })} />
+                  <span class="small muted">{s.note}</span>
+                </label>
+              </Fragment>
             ))}
           </div>
           <button class="btn primary" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save settings'}</button>
@@ -119,6 +126,34 @@ export function SetupPage() {
           <button class="btn" onClick={forget}>Sign out and remove data from this device</button>
         </div>
       )}
+    </div>
+  );
+}
+
+function SheetPicker({ onPick }: { onPick: (id: string) => void }) {
+  const [files, setFiles] = useState<SheetFile[] | null>(null);
+  const [err, setErr] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    listSpreadsheets()
+      .then((f) => findHealthSheets(f))
+      .then((f) => { if (live) setFiles(f); })
+      .catch((e) => { if (live) setErr(e instanceof Error ? e.message : String(e)); });
+    return () => { live = false; };
+  }, []);
+  if (err) return <div class="small bad">{err} Paste the link below instead.</div>;
+  if (!files) return <div class="small muted">Looking for your sheets…</div>;
+  if (!files.length) return <div class="small muted">No sheets found. Paste the link below instead.</div>;
+  return (
+    <div class="stack" style={{ gap: '6px' }}>
+      <div class="small muted">Tap your health sheet. Sheets with a Tracking tab are listed first.</div>
+      {files.slice(0, 12).map((f) => (
+        <button key={f.id} class={`btn${f.hasTracking ? ' primary' : ''}`} style={{ justifyContent: 'space-between' }} onClick={() => onPick(f.id)}>
+          <span>{f.name}</span>
+          <span class="small">{f.hasTracking ? 'Has a Tracking tab' : f.modified ? f.modified.slice(0, 10) : ''}</span>
+        </button>
+      ))}
+      <div class="small muted">Or paste a link:</div>
     </div>
   );
 }

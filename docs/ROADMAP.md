@@ -2,15 +2,20 @@
 
 Build phases agreed from the spec and mockups.
 
-1. **Foundation (this PR)**: app shell for phone / Fold / tablet / desktop,
+1. **Foundation (done)**: app shell for phone / Fold / tablet / desktop,
    Google sign-in, sheet read and write by header and date, Settings and Tests
    tabs, offline cache and log queue, Today, Log (weight, ketosis, blood
    pressure, fasting, exercise, supplements, meal note), Weight and BMI, Tests
    (list, add a test, results over time, rounds), privacy guards and CI.
-2. **Body signals**: Oura daily, sleep sessions and workouts (sleep, activity
-   vs daily walking and steps targets, heart rate through keto starts), blood
-   pressure page, past journeys (archived export files read from a private
-   Drive folder). Adds Oura outcomes to tests.
+2. **Body signals (done)**: reads the Oura Daily and Oura Workouts tabs by
+   header. Sleep (last 7 nights vs the 7 before and a baseline period, weekly
+   score, night of the week, bed and wake times), Activity (today vs walking,
+   steps and strength targets, a week grid, weekly charts, walking vs that
+   night's sleep), Heart rate after each keto start, Blood pressure (limits,
+   baseline week and mornings-a-week schedule from Settings), Past journeys
+   from a History tab in the sheet (columns: Journey, Date, Weight (kg),
+   Calories, Carbs, Ketosis, Fast hours, Steps). Oura values are available to
+   tests as sources and outcomes. A new device can pick the sheet from a list.
 3. **Food**: FatSecret daily and entries (food detail, read live), histamine
    and FODMAP, portion control, fasting page, drinks, supplements vs plan.
 4. **Tests, deeper**: event and alert tests, CGM glucose tests, history

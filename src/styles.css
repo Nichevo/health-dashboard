@@ -198,9 +198,46 @@ table.data td { padding: 8px 6px; border-bottom: 1px solid var(--grid); white-sp
 .legend i.dot { width: 8px; height: 8px; border-radius: 4px; background: var(--accent-faint); }
 .legend i.goal { background: var(--goal); }
 
+/* Multi-series charts: s1 = now/main, s2 = orange, s3 = light, s4 = ink */
+.chart .mark { stroke: var(--muted); stroke-dasharray: 3 3; opacity: .6; }
+.chart .sline { fill: none; stroke-width: 2.5; }
+.chart .sline.dashed { stroke-dasharray: 2 4; }
+.chart .sline.s1 { stroke: var(--accent); } .chart .sline.s2 { stroke: var(--goal); }
+.chart .sline.s3 { stroke: var(--accent-faint); } .chart .sline.s4 { stroke: var(--ink-2); } .chart .sline.muted { stroke: var(--muted); }
+.chart .sdot.s1 { fill: var(--accent); } .chart .sdot.s2 { fill: var(--goal); }
+.chart .sdot.s3 { fill: var(--accent-faint); } .chart .sdot.s4 { fill: var(--ink-2); }
+.chart .sdot.open { fill: var(--card); stroke-width: 1.5; }
+.chart .sdot.open.s1 { stroke: var(--accent); } .chart .sdot.open.s3 { stroke: var(--accent-faint); }
+.chart .bar.s1 { fill: var(--accent); } .chart .bar.s3 { fill: var(--accent-faint); } .chart .bar.muted { fill: var(--grid); }
+.chart .bar.faded { opacity: .4; }
+.legend i.s1 { background: var(--accent); } .legend i.s2 { background: var(--goal); }
+.legend i.s3 { background: var(--accent-faint); } .legend i.s4 { background: var(--ink-2); } .legend i.muted { background: var(--grid); }
+.legend i.dot, .legend i.open, .legend i.bar { width: 9px; height: 9px; border-radius: 5px; }
+.legend i.bar { border-radius: 2px; }
+.legend i.open { background: transparent; border: 1.5px solid var(--accent); }
+
+/* Week grid of targets hit */
+.heat { display: grid; grid-template-columns: 72px repeat(7, minmax(0, 1fr)); gap: 4px; align-items: center; font-size: 12px; color: var(--muted); }
+.heat .h { text-align: center; }
+.heat .c { height: 26px; border-radius: 6px; background: var(--grid); display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--ink-2); }
+.heat .c.hit { background: var(--accent); color: #fff; }
+.heat .c.part { background: var(--accent-faint); color: var(--ink); }
+.heat .c.none, .heat .c.future { background: transparent; border: 1px dashed var(--line); }
+.heat .c.today { outline: 2px solid var(--goal); outline-offset: 1px; }
+
+/* Progress bars against a target */
+.meter { display: grid; gap: 4px; }
+.meter .track { height: 10px; border-radius: 5px; background: var(--grid); overflow: hidden; }
+.meter .fill { height: 100%; border-radius: 5px; background: var(--accent); }
+.meter .fill.done { background: var(--good); }
+
+td.num, th.num { text-align: right; }
+
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom));
   background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 20; max-width: calc(100% - 32px);
 }
 @media (min-width: 700px) { .toast { bottom: 24px; } }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.settings-section { grid-column: 1 / -1; font-size: 14px; font-weight: 600; margin: 10px 0 0; color: var(--ink-2); }

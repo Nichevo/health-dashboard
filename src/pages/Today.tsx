@@ -1,6 +1,8 @@
 import { useApp } from '../state';
 import { addDays, daysBetween, formatWithDay, todayIso } from '../data/dates';
-import { bpSummary, fastSummary, foodSummary, strengthFor } from '../calc/summary';
+import { fastSummary, foodSummary, strengthFor } from '../calc/summary';
+import { bpPage, overLabel } from '../calc/bp';
+import { walkMinutesByDay } from '../calc/oura';
 import { rolling7, weightHeadline, weighIns } from '../calc/weight';
 import { evaluate, VERDICT_LABEL } from '../calc/testEngine';
 import { LogForm } from './Log';
@@ -29,7 +31,12 @@ export function TodayPage() {
   const last30 = rolling7(w).filter((p) => p.date >= addDays(today, -30));
   const fast = fastSummary(model.days, today);
   const food = foodSummary(model.days, today);
-  const bp = bpSummary(model.days, today);
+  const limits = { sys: s.bpLimitSys, dia: s.bpLimitDia };
+  const bpp = bpPage(model.days, today, { limits, morningsPerWeek: s.bpMorningsPerWeek });
+  const bp = bpp.last7;
+  const bpOver = overLabel(bp);
+  const walkToday = walkMinutesByDay(model.oura.workouts).get(today) ?? 0;
+  const stepsToday = model.oura.byDate.get(today)?.steps ?? null;
   const strength = strengthFor(model.days, today, model.cols.exercises.map((e) => e.def)).filter((x) => x.target != null);
   const strengthDone = strength.filter((x) => x.actual != null && x.target != null && x.actual >= x.target).length;
   const todayRow = model.byDate.get(today);
@@ -37,8 +44,8 @@ export function TodayPage() {
   const attention: string[] = [];
   if (model.cols.problems.length) attention.push(`${model.cols.problems.length} column${model.cols.problems.length > 1 ? 's' : ''} couldn't be matched in your sheet. See Settings.`);
   if (head.latest && daysBetween(head.latest.date, today) > 2) attention.push(`No weigh-in since ${dayDate(head.latest.date)}.`);
-  const bpHigh = bp.aboveThreshold ? [bp.sys != null && bp.sys >= 135 ? 'top (systolic)' : '', bp.dia != null && bp.dia >= 85 ? 'bottom (diastolic)' : ''].filter(Boolean).join(' and ') : '';
-  if (bp.aboveThreshold) attention.push(`Blood pressure 7-day average: the ${bpHigh} number is at or above the home limit of 135/85.`);
+  if (bpOver) attention.push(`Blood pressure 7-day average: ${bpOver.toLowerCase()} at or above your home limit of ${limits.sys}/${limits.dia}.`);
+  if (bpp.schedule.dueToday) attention.push(`Blood pressure due this morning (${bpp.schedule.mornings} of ${bpp.schedule.target} this week).`);
   const running = model.tests
     .filter((t) => t.kind === 'compare' && t.start && t.start <= today && (!t.end || t.end >= addDays(today, -7)))
     .map((t) => ({ t, r: evaluate(t, model.byDate, today) }));
@@ -80,10 +87,14 @@ export function TodayPage() {
             <Tile
               label="Blood pressure, 7 days"
               value={bp.sys != null ? `${fmt(bp.sys, 0)}/${fmt(bp.dia, 0)}` : '–'}
-              sub={bp.aboveThreshold == null ? 'No readings' : bp.aboveThreshold ? `${bpHigh[0].toUpperCase()}${bpHigh.slice(1)} at or above 135/85` : 'Below 135/85'}
-              subClass={bp.aboveThreshold == null ? '' : bp.aboveThreshold ? 'bad' : 'good'}
+              sub={!bp.sets ? 'No readings' : bpOver ? `${bpOver} at or above ${limits.sys}/${limits.dia}` : `Below ${limits.sys}/${limits.dia}`}
+              subClass={!bp.sets ? '' : bpOver ? 'bad' : 'good'}
             />
-            <Tile label="Strength today" value={strength.length ? `${strengthDone} of ${strength.length}` : '–'} sub={strength.length ? 'targets hit' : 'No targets set'} />
+            <Tile
+              label="Walking today, so far"
+              value={`${fmt(walkToday, 0)} / ${s.walkTargetMin} min`}
+              sub={`Steps ${fmt(stepsToday, 0)} / ${fmt(s.stepsTarget, 0)} · Strength ${strength.length ? `${strengthDone} of ${strength.length}` : '–'}`}
+            />
           </div>
 
           {running.length > 0 && (

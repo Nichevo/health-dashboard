@@ -8,14 +8,29 @@ import { LineChart } from '../ui/LineChart';
 import { StatusBar } from '../ui/StatusBar';
 import { Tile } from '../ui/Tile';
 import { fmt, monthYear, shortDate, signed, tone } from '../ui/format';
+import { SleepTopic } from './trends/Sleep';
+import { ActivityTopic } from './trends/Activity';
+import { HeartTopic } from './trends/Heart';
+import { BpTopic } from './trends/Bp';
+import { JourneysTopic } from './trends/Journeys';
+import type { FunctionComponent } from 'preact';
+
+const PAGES: Record<string, FunctionComponent> = {
+  weight: () => <WeightTopic />,
+  journeys: JourneysTopic,
+  sleep: SleepTopic,
+  activity: ActivityTopic,
+  heart: HeartTopic,
+  bp: BpTopic,
+};
 
 const TOPICS: { id: string; label: string; phase?: number }[] = [
   { id: 'weight', label: 'Weight and BMI' },
-  { id: 'journeys', label: 'Past journeys', phase: 2 },
-  { id: 'sleep', label: 'Sleep', phase: 2 },
-  { id: 'activity', label: 'Activity', phase: 2 },
-  { id: 'heart', label: 'Heart rate', phase: 2 },
-  { id: 'bp', label: 'Blood pressure', phase: 2 },
+  { id: 'sleep', label: 'Sleep' },
+  { id: 'activity', label: 'Activity' },
+  { id: 'heart', label: 'Heart rate' },
+  { id: 'bp', label: 'Blood pressure' },
+  { id: 'journeys', label: 'Past journeys' },
   { id: 'food', label: 'Food', phase: 3 },
   { id: 'histamine', label: 'Histamine and FODMAP', phase: 3 },
   { id: 'portions', label: 'Portions', phase: 3 },
@@ -45,7 +60,7 @@ export function TrendsPage({ topic }: { topic: string }) {
           {TOPICS.map((t) => <a key={t.id} href={`#/trends/${t.id}`} aria-current={t.id === current.id ? 'page' : undefined}>{t.label}</a>)}
         </nav>
         <div class="stack" style={{ gap: '14px', minWidth: 0 }}>
-          {current.id === 'weight' ? <WeightTopic /> : (
+          {PAGES[current.id] ? (() => { const P = PAGES[current.id]; return <P />; })() : (
             <div class="card">
               <h2>{current.label}</h2>
               <p class="muted">This page arrives in build phase {current.phase}, with the tiles and charts from the spec.</p>

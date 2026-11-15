@@ -213,7 +213,7 @@ function NewTest() {
           <label class="field">Outcome<select value={f.outcome} onChange={set('outcome')}>{OUTCOMES.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</select></label>
           <label class="field">Better is<select value={f.better} onChange={set('better')}><option value="">Default for this outcome</option><option value="higher">Higher</option><option value="lower">Lower</option></select></label>
         </div>
-        <div class="small muted">Coming with the Oura pages: {COMING_OUTCOMES.join(', ')}.</div>
+        <div class="small muted">Coming later: {COMING_OUTCOMES.join(', ')}.</div>
       </div>
       <div class="card stack">
         <div class="section-label">3. When</div>

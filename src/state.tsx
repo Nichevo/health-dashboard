@@ -1,5 +1,5 @@
 import { createContext, type ComponentChildren } from 'preact';
-import { useCallback, useContext, useEffect, useMemo, useState } from 'preact/hooks';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { NeedsSignIn, getToken, isSignedIn, signOut as gSignOut } from './google/auth';
 import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local';
 import {
@@ -51,8 +51,11 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     setTimeout(() => setToast((m) => (m === msg ? undefined : m)), 3500);
   }, []);
 
+  // The latest config, for handlers called right after setConfig in the same tap.
+  const cfg = useRef(config);
   const setConfig = (c: LocalConfig) => {
     saveLocalConfig(c);
+    cfg.current = c;
     setConfigState(c);
   };
 
@@ -94,6 +97,14 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A sheet picked or pasted on the Setup page loads straight away.
+  const lastSheet = useRef(config.healthSheetId);
+  useEffect(() => {
+    if (config.healthSheetId === lastSheet.current) return;
+    lastSheet.current = config.healthSheetId;
+    if (config.healthSheetId && isSignedIn()) void load(config.healthSheetId);
+  }, [config.healthSheetId, load]);
+
   useEffect(() => {
     const online = () => config.healthSheetId && isSignedIn() && load(config.healthSheetId);
     window.addEventListener('online', online);
@@ -121,7 +132,8 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       try {
         await getToken(true);
         setSignedIn(true);
-        if (config.healthSheetId) await load(config.healthSheetId);
+        const id = cfg.current.healthSheetId;
+        if (id) await load(id);
       } catch (e) {
         setError(message(e));
       }
@@ -133,11 +145,12 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       setSignedIn(false);
     },
     refresh: async () => {
-      if (!config.healthSheetId) return;
+      const id = cfg.current.healthSheetId;
+      if (!id) return;
       if (!isSignedIn()) {
         try { await getToken(true); setSignedIn(true); } catch (e) { setError(message(e)); return; }
       }
-      await load(config.healthSheetId);
+      await load(id);
     },
     saveLog: async (entry) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
