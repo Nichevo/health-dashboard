@@ -11,9 +11,9 @@ coverage/
 !.env.example
 .private-terms
 *.local
-local/
-data/
-exports/
+/local/
+/data/
+/exports/
 *.csv
 *.xlsx
 *.json.local
