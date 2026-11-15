@@ -1,0 +1,155 @@
+import { addDays, todayIso, type IsoDate } from '../data/dates';
+import { TRACKING_FIELDS } from '../data/fields';
+import type { DayRow } from '../data/tracking';
+import type { Rule, TestDef } from '../data/tests';
+import { mean, stdev } from './stats';
+
+// Evaluates "compare" self-tests: test days vs comparison days on one outcome.
+// Sources and outcomes are addressed by id so the Tests tab stays plain text:
+//   field:<key>  a Tracking field (weight, ketosis, fastHours...)
+//   supp:<name>  a supplement column (marked = taken)
+//   ex:<key>     a strength exercise's Actual column
+
+export interface OutcomeDef {
+  id: string;
+  label: string;
+  better: 'higher' | 'lower';
+  /** Value for a test day, or null when not yet available. */
+  value: (byDate: Map<IsoDate, DayRow>, date: IsoDate) => number | null;
+  unit?: string;
+}
+
+const numAt = (byDate: Map<IsoDate, DayRow>, date: IsoDate, key: string): number | null => {
+  const v = byDate.get(date)?.f[key];
+  return typeof v === 'number' ? v : null;
+};
+
+const change = (key: string, days: number) => (b: Map<IsoDate, DayRow>, d: IsoDate) => {
+  const a = numAt(b, d, key);
+  const z = numAt(b, addDays(d, days), key);
+  return a != null && z != null ? z - a : null;
+};
+
+export const OUTCOMES: OutcomeDef[] = [
+  { id: 'weight_change_next', label: 'Weight change to next morning', better: 'lower', unit: 'kg', value: change('weight', 1) },
+  { id: 'weight_change_3', label: 'Weight change to 3 mornings later', better: 'lower', unit: 'kg', value: change('weight', 3) },
+  { id: 'ketosis_next', label: 'Ketosis next morning', better: 'higher', value: (b, d) => numAt(b, addDays(d, 1), 'ketosis') },
+  { id: 'ketosis_same', label: 'Ketosis that day', better: 'higher', value: (b, d) => numAt(b, d, 'ketosis') },
+  { id: 'calories_same', label: 'Calories that day', better: 'lower', unit: 'kcal', value: (b, d) => numAt(b, d, 'calories') },
+  { id: 'bp_am_sys_next', label: 'Morning systolic next day', better: 'lower', value: (b, d) => numAt(b, addDays(d, 1), 'bpAmSys') },
+  { id: 'fast_hours_same', label: 'Fast length that day', better: 'higher', unit: 'h', value: (b, d) => numAt(b, d, 'fastHours') },
+];
+
+/** Outcomes that arrive with the Oura pages (phase 2); listed so tests can be planned now. */
+export const COMING_OUTCOMES = ['Sleep score that night', 'HRV that night', 'Lowest overnight HR', 'Minutes awake', 'High-stress minutes', 'Walking minutes', 'Glucose rise (CGM)'];
+
+export interface SourceOption {
+  id: string;
+  label: string;
+  kind: 'flag' | 'number' | 'time';
+}
+
+export function sourceOptions(supplements: string[]): SourceOption[] {
+  return [
+    ...supplements.map((s) => ({ id: `supp:${s}`, label: s, kind: 'flag' as const })),
+    { id: 'ex:any', label: 'Any strength exercise done', kind: 'flag' as const },
+    ...TRACKING_FIELDS.filter((f) => f.kind !== 'text').map((f) => ({ id: `field:${f.key}`, label: f.label, kind: f.kind === 'time' ? ('time' as const) : ('number' as const) })),
+  ];
+}
+
+const toMinutes = (t: string) => {
+  const m = t.match(/^(\d{1,2}):(\d{2})/);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+
+/** Is `day` a test day? null = can't tell (no data for the source that day). */
+export function matches(day: DayRow | undefined, source: string, rule: Rule | '', value: string): boolean | null {
+  if (!day) return null;
+  const [kind, key] = [source.slice(0, source.indexOf(':')), source.slice(source.indexOf(':') + 1)];
+  if (kind === 'supp') return day.supps[key] ?? null;
+  if (kind === 'ex') return Object.values(day.ex).some((e) => (e.actual ?? 0) > 0);
+  const v = day.f[key];
+  if (v == null) return rule === 'marked' ? false : null;
+  switch (rule) {
+    case 'marked': return true;
+    case 'at_least': return typeof v === 'number' && v >= Number(value);
+    case 'below': return typeof v === 'number' && v < Number(value);
+    case 'before_time':
+    case 'after_time': {
+      const a = typeof v === 'string' ? toMinutes(v) : null;
+      const b = toMinutes(value);
+      if (a == null || b == null) return null;
+      return rule === 'before_time' ? a < b : a > b;
+    }
+    default: return null;
+  }
+}
+
+export type Verdict = 'not_started' | 'collecting' | 'early' | 'clear' | 'leaning' | 'none';
+
+export interface Result {
+  test: number[];
+  comparison: number[];
+  testMean: number | null;
+  compMean: number | null;
+  gap: number | null; // test minus comparison
+  se: number | null;
+  z: number | null;
+  verdict: Verdict;
+  /** Which side looks better: 'test', 'comparison' or null. */
+  better: 'test' | 'comparison' | null;
+  /** Running gap as days were added (for "how the answer firmed up"). */
+  running: { date: IsoDate; gap: number; lo: number; hi: number }[];
+}
+
+function stats(test: number[], comp: number[]) {
+  const tm = mean(test);
+  const cm = mean(comp);
+  const gap = tm != null && cm != null ? tm - cm : null;
+  const ts = stdev(test);
+  const cs = stdev(comp);
+  const se = ts != null && cs != null ? Math.sqrt((ts * ts) / test.length + (cs * cs) / comp.length) : null;
+  return { tm, cm, gap, se, z: gap != null && se ? gap / se : null };
+}
+
+export function evaluate(t: Pick<TestDef, 'testSource' | 'testRule' | 'testValue' | 'outcome' | 'start' | 'end' | 'daysEachSide' | 'better'>, byDate: Map<IsoDate, DayRow>, today = todayIso()): Result {
+  const outcome = OUTCOMES.find((o) => o.id === t.outcome);
+  const empty: Result = { test: [], comparison: [], testMean: null, compMean: null, gap: null, se: null, z: null, verdict: 'not_started', better: null, running: [] };
+  if (!outcome || !t.start || t.start > today) return empty;
+  const end = t.end && t.end < today ? t.end : today;
+  const test: number[] = [];
+  const comp: number[] = [];
+  const running: Result['running'] = [];
+  for (let d = t.start; d <= end; d = addDays(d, 1)) {
+    const m = matches(byDate.get(d), t.testSource, t.testRule, t.testValue);
+    if (m == null) continue;
+    const v = outcome.value(byDate, d);
+    if (v == null) continue;
+    (m ? test : comp).push(v);
+    if (test.length >= 3 && comp.length >= 3) {
+      const s = stats(test, comp);
+      if (s.gap != null && s.se != null) running.push({ date: d, gap: s.gap, lo: s.gap - 2 * s.se, hi: s.gap + 2 * s.se });
+    }
+  }
+  const s = stats(test, comp);
+  const want = t.better || outcome.better;
+  let verdict: Verdict = test.length || comp.length ? 'collecting' : 'not_started';
+  let better: Result['better'] = null;
+  if (test.length >= 3 && comp.length >= 3) verdict = 'early';
+  const need = t.daysEachSide || 7;
+  if (test.length >= need && comp.length >= need && s.z != null) {
+    const az = Math.abs(s.z);
+    verdict = az >= 2 ? 'clear' : az >= 1 ? 'leaning' : 'none';
+    if (verdict !== 'none' && s.gap != null) better = (s.gap > 0) === (want === 'higher') ? 'test' : 'comparison';
+  }
+  return { test, comparison: comp, testMean: s.tm, compMean: s.cm, gap: s.gap, se: s.se, z: s.z, verdict, better, running };
+}
+
+export const VERDICT_LABEL: Record<Verdict, string> = {
+  not_started: 'Not started',
+  collecting: 'Collecting',
+  early: 'Early read',
+  clear: 'Clear',
+  leaning: 'Leaning',
+  none: 'No clear difference',
+};

@@ -1,0 +1,124 @@
+import { useEffect, useState } from 'preact/hooks';
+import { useApp } from '../state';
+import { clientId, hasSignedInBefore } from '../google/auth';
+import { parseSheetId } from '../google/sheets';
+import { SETTING_SPECS } from '../data/settings';
+import { TRACKING_FIELDS } from '../data/fields';
+import { clearLocalConfig } from '../data/local';
+
+export function SetupPage() {
+  const app = useApp();
+  const { config, setConfig, model, signedIn, signIn, signOut, refresh, loading, error, saveSettings, toast } = app;
+  const [health, setHealth] = useState('');
+  const [grocery, setGrocery] = useState('');
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (model) setValues(Object.fromEntries(SETTING_SPECS.map((s) => [s.key, model.settings.raw[s.key] ?? s.default ?? ''])));
+  }, [model]);
+
+  const connect = async () => {
+    const id = parseSheetId(health);
+    if (!id) return toast('That doesn\'t look like a Google Sheets link.');
+    const g = grocery ? parseSheetId(grocery) : undefined;
+    setConfig({ healthSheetId: id, grocerySheetId: g ?? undefined });
+    setHealth('');
+    setGrocery('');
+    if (!signedIn) await signIn();
+    else await refresh();
+  };
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await saveSettings(values);
+      toast('Settings saved to your sheet.');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const forget = async () => {
+    await signOut();
+    clearLocalConfig();
+    setConfig({});
+    toast('Signed out and removed everything stored on this device.');
+  };
+
+  const missingClient = !clientId();
+
+  return (
+    <div class="page" style={{ maxWidth: '720px' }}>
+      {config.healthSheetId && <a href="#/today" style={{ fontWeight: 600, minHeight: '44px', display: 'flex', alignItems: 'center' }}>‹ Back</a>}
+      <h1>{config.healthSheetId ? 'Settings' : 'Set up this device'}</h1>
+      <p class="muted" style={{ margin: 0 }}>Everything here stays on this device or in your own Google account. None of it is stored with the app's code.</p>
+
+      {missingClient && <div class="alert"><b>Google sign-in isn't configured</b><p>This build has no Google client ID. See docs/SETUP-GOOGLE.md.</p></div>}
+      {error && <div class="alert" role="alert"><b>Something went wrong</b><p>{error}</p></div>}
+
+      <div class="card stack">
+        <div class="between"><h2>1. Google account</h2><span class={`small ${signedIn ? 'good' : 'muted'}`} style={{ fontWeight: 600 }}>{signedIn ? 'Signed in' : hasSignedInBefore() ? 'Signed out' : 'Not signed in'}</span></div>
+        <div class="small muted">The app asks for access to Google Sheets (read and write) and read-only Drive. You can remove access any time in your Google account settings.</div>
+        {!signedIn && <button class="btn primary" onClick={signIn} disabled={missingClient}>Sign in with Google</button>}
+      </div>
+
+      <div class="card stack">
+        <h2>2. Your sheets</h2>
+        {config.healthSheetId && <div class="small good" style={{ fontWeight: 600 }}>Health sheet connected{model ? `: found ${model.snapshot.tabs.length} tabs` : ''}.</div>}
+        <label class="field">{config.healthSheetId ? 'Change health sheet link' : 'Health sheet link'}<input type="url" value={health} placeholder="Paste the Google Sheets link" onInput={(e) => setHealth((e.target as HTMLInputElement).value)} /></label>
+        <label class="field">Grocery sheet link (optional){config.grocerySheetId && ' · connected'}<input type="url" value={grocery} placeholder="Paste the Google Sheets link" onInput={(e) => setGrocery((e.target as HTMLInputElement).value)} /></label>
+        <button class="btn primary" onClick={connect} disabled={!health || loading}>{loading ? 'Loading…' : 'Connect'}</button>
+        <div class="small muted">The links are saved only on this device. On first connect the app adds a Settings tab and a Tests tab to your sheet if they aren't there.</div>
+      </div>
+
+      {model && (
+        <div class="card stack">
+          <h2>3. Your settings</h2>
+          <div class="small muted">Saved in the Settings tab of your sheet, so every device picks them up.</div>
+          <div class="form-grid">
+            {SETTING_SPECS.map((s) => (
+              <label class="field" key={s.key}>
+                {s.label}
+                <input type={s.kind === 'date' ? 'date' : 'text'} inputMode={s.kind === 'number' ? 'decimal' : undefined} value={values[s.key] ?? ''} onInput={(e) => setValues({ ...values, [s.key]: (e.target as HTMLInputElement).value })} />
+              </label>
+            ))}
+          </div>
+          <button class="btn primary" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save settings'}</button>
+        </div>
+      )}
+
+      {model && (
+        <div class="card stack">
+          <h2>4. Column check</h2>
+          <div class="small muted">Columns are found by their header name in the Tracking tab, so adding or moving columns is safe. To use a different column, add a row to the Settings tab: key <code>column.&lt;field&gt;</code>, value the header (or "Group › Header").</div>
+          {model.cols.problems.length === 0 ? <div class="good small" style={{ fontWeight: 600 }}>All columns matched.</div> : (
+            <ul style={{ margin: 0, paddingLeft: '18px' }}>
+              {model.cols.problems.map((p) => <li key={p.key}><b>{p.label}</b>: {p.issue === 'missing' ? 'no column' : 'more than one column'} called "{p.wanted}" (key <code>column.{p.key}</code>)</li>)}
+            </ul>
+          )}
+          <details>
+            <summary class="small">Show matched columns</summary>
+            <div class="table-wrap"><table class="data">
+              <tbody>
+                {TRACKING_FIELDS.map((f) => <tr key={f.key}><td>{f.label}</td><td>{model.cols.fields[f.key]?.letter ?? '–'}</td><td class="muted">{model.cols.fields[f.key]?.name ?? ''}</td></tr>)}
+                {model.cols.exercises.map((e) => <tr key={e.def.key}><td>{e.def.label}</td><td>{e.actual?.letter ?? '–'}</td><td class="muted">target {e.target?.letter ?? '–'}</td></tr>)}
+                <tr><td>Supplements</td><td>{model.cols.supplements.length}</td><td class="muted">{model.cols.supplements[0]?.letter}–{model.cols.supplements[model.cols.supplements.length - 1]?.letter}</td></tr>
+              </tbody>
+            </table></div>
+          </details>
+        </div>
+      )}
+
+      {config.healthSheetId && (
+        <div class="card stack">
+          <h2>This device</h2>
+          <div class="small muted">Install: in Chrome on Android choose "Add to Home screen"; on iPad use Share › Add to Home Screen.</div>
+          <button class="btn" onClick={forget}>Sign out and remove data from this device</button>
+        </div>
+      )}
+    </div>
+  );
+}

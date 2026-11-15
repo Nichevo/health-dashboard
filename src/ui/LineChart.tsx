@@ -1,0 +1,131 @@
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { isoToSerial, type IsoDate } from '../data/dates';
+import { shortDate } from './format';
+
+export interface Point {
+  date: IsoDate;
+  dot?: number | null;
+  line?: number | null;
+  /** Start a new line segment here (a gap in the data). */
+  breakBefore?: boolean;
+}
+
+interface Props {
+  points: Point[];
+  goal?: number | null;
+  height?: number;
+  unit?: string;
+  label: string;
+  format?: (n: number) => string;
+}
+
+const PAD = { l: 36, r: 10, t: 10, b: 22 };
+
+/** Dots plus a line with gaps, an optional dashed goal, and tap/hover to read values. */
+export function LineChart({ points, goal, height = 220, unit = '', label, format = (n) => n.toFixed(1) }: Props) {
+  const [hover, setHover] = useState<number | null>(null);
+  const svg = useRef<SVGSVGElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  // Draw at the real pixel width so text and lines stay the same size on every screen.
+  const [W, setW] = useState(640);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(([e]) => setW(Math.max(240, Math.round(e.contentRect.width))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const geo = useMemo(() => {
+    if (!points.length) return null;
+    const xs = points.map((p) => isoToSerial(p.date));
+    const ys = points.flatMap((p) => [p.dot, p.line]).filter((v): v is number => v != null);
+    if (goal != null) ys.push(goal);
+    const x0 = Math.min(...xs);
+    const x1 = Math.max(...xs, x0 + 1);
+    let y0 = Math.min(...ys);
+    let y1 = Math.max(...ys);
+    const pad = Math.max((y1 - y0) * 0.08, 0.5);
+    y0 -= pad;
+    y1 += pad;
+    // Round gridlines: 1, 2 or 5 times a power of ten, about four of them.
+    const raw = (y1 - y0) / 4;
+    const p10 = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 5, 10].map((m) => m * p10).find((s) => s >= raw) ?? raw;
+    const ticks: number[] = [];
+    for (let t = Math.ceil(y0 / step) * step; t <= y1; t += step) ticks.push(Number(t.toFixed(6)));
+    const H = height;
+    const sx = (x: number) => PAD.l + ((x - x0) / (x1 - x0)) * (W - PAD.l - PAD.r);
+    const sy = (y: number) => PAD.t + (1 - (y - y0) / (y1 - y0)) * (H - PAD.t - PAD.b);
+    const paths: string[] = [];
+    let cur = '';
+    points.forEach((p, i) => {
+      if (p.line == null) return;
+      const cmd = !cur || p.breakBefore ? 'M' : 'L';
+      if (cmd === 'M' && cur) {
+        paths.push(cur);
+        cur = '';
+      }
+      cur += `${cmd}${sx(xs[i]).toFixed(1)},${sy(p.line).toFixed(1)}`;
+    });
+    if (cur) paths.push(cur);
+    return { xs, sx, sy, paths, ticks, H };
+  }, [points, goal, height, W]);
+
+  if (!geo) return <div ref={box} class="muted small">No data yet.</div>;
+
+  const pick = (clientX: number) => {
+    const el = svg.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const x = ((clientX - r.left) / r.width) * W;
+    let best = 0;
+    let bestD = Infinity;
+    geo.xs.forEach((v, i) => {
+      const d = Math.abs(geo.sx(v) - x);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    setHover(best);
+  };
+
+  const h = hover != null ? points[hover] : points[points.length - 1];
+  return (
+    <div ref={box}>
+      <svg
+        ref={svg}
+        class="chart"
+        viewBox={`0 0 ${W} ${geo.H}`}
+        role="img"
+        aria-label={label}
+        onPointerMove={(e) => pick(e.clientX)}
+        onPointerDown={(e) => pick(e.clientX)}
+        onPointerLeave={() => setHover(null)}
+      >
+        {geo.ticks.map((t) => (
+          <g key={t}>
+            <line class="grid" x1={PAD.l} x2={W - PAD.r} y1={geo.sy(t)} y2={geo.sy(t)} />
+            <text x={PAD.l - 6} y={geo.sy(t) + 4} text-anchor="end">{format(t)}</text>
+          </g>
+        ))}
+        {goal != null && <line class="goal" x1={PAD.l} x2={W - PAD.r} y1={geo.sy(goal)} y2={geo.sy(goal)} />}
+        {points.map((p, i) => (p.dot != null ? <circle key={i} class="dot" cx={geo.sx(geo.xs[i])} cy={geo.sy(p.dot)} r={3} /> : null))}
+        {geo.paths.map((d, i) => <path key={i} class="line" d={d} />)}
+        {hover != null && <line class="cursor" x1={geo.sx(geo.xs[hover])} x2={geo.sx(geo.xs[hover])} y1={PAD.t} y2={geo.H - PAD.b} />}
+        <text x={PAD.l} y={geo.H - 4}>{shortDate(points[0].date)}</text>
+        <text x={W - PAD.r} y={geo.H - 4} text-anchor="end">{shortDate(points[points.length - 1].date)}</text>
+      </svg>
+      <div class="chart-tip" aria-live="polite">
+        {h && (
+          <span>
+            <b>{shortDate(h.date)}</b>
+            {h.dot != null && <> · {format(h.dot)}{unit && ` ${unit}`}</>}
+            {h.line != null && <span class="muted"> · avg {format(h.line)}</span>}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}

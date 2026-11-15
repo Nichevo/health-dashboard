@@ -1,0 +1,19 @@
+node_modules/
+dist/
+dev-dist/
+coverage/
+*.log
+.DS_Store
+
+# Local configuration and anything personal: never commit these.
+.env
+.env.*
+!.env.example
+.private-terms
+*.local
+/local/
+/data/
+/exports/
+*.csv
+*.xlsx
+*.json.local

@@ -1,0 +1,159 @@
+import { createContext, type ComponentChildren } from 'preact';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'preact/hooks';
+import { getToken, hasSignedInBefore, isSignedIn, signOut as gSignOut } from './google/auth';
+import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local';
+import {
+  addTest as storeAddTest, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox,
+  pendingEntries, saveEntry, saveSettings as storeSaveSettings, type Model,
+} from './data/store';
+import type { LogEntry, WritePlan } from './data/write';
+import type { TestDef } from './data/tests';
+
+interface AppCtx {
+  config: LocalConfig;
+  setConfig: (c: LocalConfig) => void;
+  model?: Model;
+  loading: boolean;
+  error?: string;
+  signedIn: boolean;
+  pending: number;
+  signIn: () => Promise<void>;
+  signOut: () => Promise<void>;
+  refresh: () => Promise<void>;
+  saveLog: (e: LogEntry) => Promise<{ plan: WritePlan; queued: boolean }>;
+  saveSettings: (v: Record<string, string>) => Promise<void>;
+  addTest: (t: Omit<TestDef, 'row'>) => Promise<void>;
+  toast: (msg: string) => void;
+  toastMsg?: string;
+}
+
+const Ctx = createContext<AppCtx | null>(null);
+
+export function useApp(): AppCtx {
+  const c = useContext(Ctx);
+  if (!c) throw new Error('useApp outside provider');
+  return c;
+}
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export function AppProvider({ children }: { children: ComponentChildren }) {
+  const [config, setConfigState] = useState<LocalConfig>(loadLocalConfig);
+  const [model, setModel] = useState<Model>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string>();
+  const [signedIn, setSignedIn] = useState(isSignedIn());
+  const [pending, setPending] = useState(0);
+  const [toastMsg, setToast] = useState<string>();
+
+  const toast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((m) => (m === msg ? undefined : m)), 3500);
+  }, []);
+
+  const setConfig = (c: LocalConfig) => {
+    saveLocalConfig(c);
+    setConfigState(c);
+  };
+
+  const load = useCallback(async (sheetId: string) => {
+    setLoading(true);
+    setError(undefined);
+    try {
+      const snap = await fetchSnapshot(sheetId);
+      let m = buildModel(snap);
+      const sent = await flushOutbox(sheetId, m);
+      if (sent) {
+        toast(`Synced ${sent} saved ${sent === 1 ? 'entry' : 'entries'}`);
+        m = buildModel(await fetchSnapshot(sheetId));
+      }
+      setModel(m);
+      setSignedIn(true);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setLoading(false);
+      setPending((await pendingEntries()).length);
+    }
+  }, [toast]);
+
+  // Show the cached copy straight away, then refresh quietly if we can.
+  useEffect(() => {
+    (async () => {
+      const snap = await cachedSnapshot();
+      if (snap) {
+        try { setModel(buildModel(snap)); } catch { /* stale cache shape: ignore */ }
+      }
+      setPending((await pendingEntries()).length);
+      if (config.healthSheetId && hasSignedInBefore() && navigator.onLine) {
+        try {
+          await getToken(false);
+          setSignedIn(true);
+          await load(config.healthSheetId);
+        } catch {
+          setSignedIn(false); // needs a tap on "Sign in"
+        }
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const online = () => config.healthSheetId && isSignedIn() && load(config.healthSheetId);
+    window.addEventListener('online', online);
+    return () => window.removeEventListener('online', online);
+  }, [config.healthSheetId, load]);
+
+  const value = useMemo<AppCtx>(() => ({
+    config,
+    setConfig,
+    model,
+    loading,
+    error,
+    signedIn,
+    pending,
+    toastMsg,
+    toast,
+    signIn: async () => {
+      try {
+        await getToken(true);
+        setSignedIn(true);
+        if (config.healthSheetId) await load(config.healthSheetId);
+      } catch (e) {
+        setError(message(e));
+      }
+    },
+    signOut: async () => {
+      gSignOut();
+      await clearCache();
+      setModel(undefined);
+      setSignedIn(false);
+    },
+    refresh: async () => {
+      if (!config.healthSheetId) return;
+      if (!isSignedIn()) {
+        try { await getToken(true); setSignedIn(true); } catch (e) { setError(message(e)); return; }
+      }
+      await load(config.healthSheetId);
+    },
+    saveLog: async (entry) => {
+      if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      const r = await saveEntry(config.healthSheetId, model, entry);
+      if (r.queued) setPending((await pendingEntries()).length);
+      else if (r.plan.cells.length) await load(config.healthSheetId);
+      return r;
+    },
+    saveSettings: async (v) => {
+      if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      await storeSaveSettings(config.healthSheetId, model, v);
+      await load(config.healthSheetId);
+    },
+    addTest: async (t) => {
+      if (!config.healthSheetId) throw new Error('Connect your sheet first.');
+      await storeAddTest(config.healthSheetId, t);
+      await load(config.healthSheetId);
+    },
+  }), [config, model, loading, error, signedIn, pending, toastMsg, toast, load]);
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
