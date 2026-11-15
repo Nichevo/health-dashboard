@@ -11,7 +11,8 @@ export function fmt(n: number | null | undefined, dp = 1, unit = ''): string {
 export function signed(n: number | null | undefined, dp = 1, unit = ''): string {
   if (n == null || !Number.isFinite(n)) return DASH;
   const s = fmt(Math.abs(n), dp);
-  const sign = n > 0 ? '+' : n < 0 ? '−' : '±';
+  const r = Math.round(n * 10 ** dp);
+  const sign = r > 0 ? '+' : r < 0 ? '−' : '±';
   return `${sign}${s}${unit ? ` ${unit}` : ''}`;
 }
 

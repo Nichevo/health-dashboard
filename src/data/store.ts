@@ -3,6 +3,8 @@ import { addTab, append, batchGet, batchUpdateValues, rowFromRange, sheetTitles,
 import type { IsoDate } from './dates';
 import { buildHeaderMap, type HeaderMap } from './headers';
 import { SETTINGS_TAB, defaultSettingsRows, parseSettings, type Settings } from './settings';
+import { eveningWalkDays, sleepHours, walkMinutesByDay } from '../calc/oura';
+import { parseHistory, parseOuraDaily, parseWorkouts, type HistoryDay, type OuraDay, type Workout } from './oura';
 import { TESTS_TAB, TEST_COLUMNS, parseTests, testToRow, type TestDef } from './tests';
 import { TRACKING_TAB, parseTracking, resolveColumns, type DayRow, type ResolvedColumns } from './tracking';
 import { planLogWrite, type LogEntry, type WritePlan } from './write';
@@ -18,7 +20,17 @@ export interface Snapshot {
   trackingFirstRow: number;
   settingsRows: unknown[][];
   testsRows: unknown[][];
+  /** Oura sync tabs and the optional History tab; empty when the tab is missing. */
+  ouraDailyRows?: unknown[][];
+  ouraWorkoutRows?: unknown[][];
+  historyRows?: unknown[][];
   tabs: string[];
+}
+
+export interface OuraModel {
+  days: OuraDay[];
+  byDate: Map<IsoDate, OuraDay>;
+  workouts: Workout[];
 }
 
 export interface Model {
@@ -29,6 +41,8 @@ export interface Model {
   days: DayRow[];
   byDate: Map<IsoDate, DayRow>;
   tests: TestDef[];
+  oura: OuraModel;
+  history: HistoryDay[];
 }
 
 const CACHE_KEY = 'hd.snapshot';
@@ -41,6 +55,8 @@ export function buildModel(snapshot: Snapshot): Model {
   const cols = resolveColumns(map, settings);
   // Header rows inside the fetched block are skipped because they have no date.
   const days = parseTracking(snapshot.tracking, snapshot.trackingFirstRow, cols);
+  const oura = buildOura(snapshot);
+  mergeOura(days, oura);
   return {
     snapshot,
     map,
@@ -49,7 +65,45 @@ export function buildModel(snapshot: Snapshot): Model {
     days,
     byDate: new Map(days.map((d) => [d.date, d])),
     tests: parseTests(snapshot.testsRows),
+    oura,
+    history: parseHistory(snapshot.historyRows ?? []),
   };
+}
+
+/**
+ * Copies the day's Oura values onto its Tracking row as oura.* fields, so tests
+ * can use them as sources and outcomes. They are never written back.
+ */
+function mergeOura(days: DayRow[], oura: OuraModel): void {
+  const walks = walkMinutesByDay(oura.workouts);
+  const evening = eveningWalkDays(oura.workouts);
+  const hasWorkouts = oura.workouts.length > 0;
+  for (const d of days) {
+    const o = oura.byDate.get(d.date);
+    if (o) {
+      Object.assign(d.f, {
+        'oura.sleepScore': o.sleepScore,
+        'oura.sleepHours': sleepHours(o),
+        'oura.hrv': o.hrv,
+        'oura.lowestHr': o.lowestHr,
+        'oura.awakeMin': o.awakeMin,
+        'oura.latencyMin': o.latencyMin,
+        'oura.readiness': o.readiness,
+        'oura.stressMin': o.stressMin,
+        'oura.daytimeHr': o.daytimeHr,
+        'oura.steps': o.steps,
+      });
+    }
+    if (hasWorkouts && (o || walks.has(d.date))) {
+      d.f['oura.walkMin'] = walks.get(d.date) ?? 0;
+      d.f['oura.eveningWalk'] = evening.has(d.date) ? 1 : null;
+    }
+  }
+}
+
+function buildOura(snapshot: Snapshot): OuraModel {
+  const days = parseOuraDaily(snapshot.ouraDailyRows ?? []);
+  return { days, byDate: new Map(days.map((d) => [d.date, d])), workouts: parseWorkouts(snapshot.ouraWorkoutRows ?? []) };
 }
 
 /** Creates the Settings and Tests tabs if they don't exist yet. */
@@ -77,6 +131,12 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
     `${tab(SETTINGS_TAB)}!A1:C`,
     `${tab(TESTS_TAB)}!A1:Z`,
   ]);
+  // Second round: the Oura and History tabs, by the names in Settings.
+  const names = parseSettings(settings.values ?? []).tabs;
+  const extra = [names.ouraDaily, names.ouraWorkouts, names.history];
+  const present = extra.filter((t) => tabs.includes(t));
+  const got = await batchGet(sheetId, present.map((t) => `${tab(t)}!A1:AZ`));
+  const rowsOf = (t: string) => got[present.indexOf(t)]?.values ?? [];
   const snapshot: Snapshot = {
     loadedAt: Date.now(),
     header: header.values ?? [],
@@ -84,6 +144,9 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
     trackingFirstRow: 1,
     settingsRows: settings.values ?? [],
     testsRows: tests.values ?? [],
+    ouraDailyRows: present.includes(names.ouraDaily) ? rowsOf(names.ouraDaily) : [],
+    ouraWorkoutRows: present.includes(names.ouraWorkouts) ? rowsOf(names.ouraWorkouts) : [],
+    historyRows: present.includes(names.history) ? rowsOf(names.history) : [],
     tabs,
   };
   await set(CACHE_KEY, snapshot).catch(() => {});

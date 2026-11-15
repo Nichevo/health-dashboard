@@ -14,6 +14,18 @@ export interface Settings {
   walkTargetMin: number;
   stepsTarget: number;
   supplementGroup: string;
+  /** Sleep, activity and heart-rate tiles compare with this period. */
+  baselineStart?: IsoDate;
+  baselineEnd?: IsoDate;
+  /** Every keto start, oldest first, including the latest restart. */
+  ketoStarts: IsoDate[];
+  bpLimitSys: number;
+  bpLimitDia: number;
+  bpBaselineStart?: IsoDate;
+  bpBaselineEnd?: IsoDate;
+  bpMorningsPerWeek: number;
+  /** Tab names, in case they're renamed in the sheet. */
+  tabs: { ouraDaily: string; ouraWorkouts: string; history: string };
   /** Overrides for TRACKING_FIELDS: field key -> "Header" or "Group › Header". */
   columns: Record<string, string>;
   /** Everything else, kept so unknown keys survive a round trip. */
@@ -26,19 +38,35 @@ export interface SettingSpec {
   note: string;
   kind: 'number' | 'date' | 'text';
   default?: string;
+  section: string;
 }
 
 /** Rows the app creates in a new Settings tab. Personal values start empty. */
 export const SETTING_SPECS: SettingSpec[] = [
-  { key: 'height_m', label: 'Height (m)', note: 'Used for BMI', kind: 'number' },
-  { key: 'goal_kg', label: 'Goal weight (kg)', note: 'Goal line and "to go" tile', kind: 'number' },
-  { key: 'goal_pace_kg_week', label: 'Goal pace (kg/week)', note: 'Projected goal date', kind: 'number', default: '0.5' },
-  { key: 'journey_start', label: 'Journey start', note: 'First day of the current journey', kind: 'date' },
-  { key: 'keto_restart', label: 'Latest restart', note: 'Restart comparisons and tests count from here', kind: 'date' },
-  { key: 'walk_target_min', label: 'Walking target (min/day)', note: 'Activity targets', kind: 'number', default: '45' },
-  { key: 'steps_target', label: 'Steps target (per day)', note: 'Activity targets', kind: 'number', default: '8000' },
-  { key: 'supplement_group', label: 'Supplement group label', note: 'Row-1 label over the supplement columns in Tracking', kind: 'text', default: 'Vits' },
+  { section: 'Body and goal', key: 'height_m', label: 'Height (m)', note: 'Used for BMI', kind: 'number' },
+  { section: 'Body and goal', key: 'goal_kg', label: 'Goal weight (kg)', note: 'Goal line and "to go" tile', kind: 'number' },
+  { section: 'Body and goal', key: 'goal_pace_kg_week', label: 'Goal pace (kg/week)', note: 'Projected goal date', kind: 'number', default: '0.5' },
+  { section: 'Key dates', key: 'journey_start', label: 'Journey start', note: 'First day of the current journey', kind: 'date' },
+  { section: 'Key dates', key: 'keto_restart', label: 'Latest restart', note: 'Restart comparisons and tests count from here', kind: 'date' },
+  { section: 'Key dates', key: 'keto_starts', label: 'Earlier keto starts', note: 'Dates separated by commas, e.g. 1/03/2020, 6/10/2025. Heart rate compares each start', kind: 'text' },
+  { section: 'Key dates', key: 'baseline_start', label: 'Comparison baseline from', note: 'Sleep, activity and heart-rate tiles compare with this period', kind: 'date' },
+  { section: 'Key dates', key: 'baseline_end', label: 'Comparison baseline to', note: 'Last day of the baseline period', kind: 'date' },
+  { section: 'Daily targets', key: 'walk_target_min', label: 'Walking target (min/day)', note: 'Activity targets', kind: 'number', default: '45' },
+  { section: 'Daily targets', key: 'steps_target', label: 'Steps target (per day)', note: 'Activity targets', kind: 'number', default: '8000' },
+  { section: 'Blood pressure', key: 'bp_limit_sys', label: 'Home limit, top number', note: 'Readings at or above this are flagged', kind: 'number', default: '135' },
+  { section: 'Blood pressure', key: 'bp_limit_dia', label: 'Home limit, bottom number', note: 'Readings at or above this are flagged', kind: 'number', default: '85' },
+  { section: 'Blood pressure', key: 'bp_baseline_start', label: 'Baseline week from', note: 'First day of the BP baseline', kind: 'date' },
+  { section: 'Blood pressure', key: 'bp_baseline_end', label: 'Baseline week to', note: 'Last day of the BP baseline', kind: 'date' },
+  { section: 'Blood pressure', key: 'bp_mornings_per_week', label: 'Mornings a week', note: 'How often to measure after the baseline', kind: 'number', default: '3' },
+  { section: 'Sheet layout', key: 'supplement_group', label: 'Supplement group label', note: 'Row-1 label over the supplement columns in Tracking', kind: 'text', default: 'Vits' },
 ];
+
+/** Parses a comma- or semicolon-separated list of dates, oldest first. */
+export function parseDateList(v: string | undefined): IsoDate[] {
+  if (!v) return [];
+  const out = v.split(/[,;]/).map((s) => date(s)).filter((d): d is IsoDate => !!d);
+  return [...new Set(out)].sort();
+}
 
 function num(v: string | undefined): number | undefined {
   if (v == null || v.trim() === '') return undefined;
@@ -74,6 +102,19 @@ export function parseSettings(rows: unknown[][]): Settings {
     walkTargetMin: num(raw.walk_target_min) ?? 45,
     stepsTarget: num(raw.steps_target) ?? 8000,
     supplementGroup: raw.supplement_group || 'Vits',
+    baselineStart: date(raw.baseline_start),
+    baselineEnd: date(raw.baseline_end),
+    ketoStarts: [...new Set([...parseDateList(raw.keto_starts), ...(date(raw.keto_restart) ? [date(raw.keto_restart)!] : [])])].sort(),
+    bpLimitSys: num(raw.bp_limit_sys) ?? 135,
+    bpLimitDia: num(raw.bp_limit_dia) ?? 85,
+    bpBaselineStart: date(raw.bp_baseline_start),
+    bpBaselineEnd: date(raw.bp_baseline_end),
+    bpMorningsPerWeek: num(raw.bp_mornings_per_week) ?? 3,
+    tabs: {
+      ouraDaily: raw['tab.oura_daily'] || 'Oura Daily',
+      ouraWorkouts: raw['tab.oura_workouts'] || 'Oura Workouts',
+      history: raw['tab.history'] || 'History',
+    },
     columns,
     raw,
   };
