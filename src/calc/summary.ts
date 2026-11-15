@@ -43,6 +43,7 @@ export interface FoodSummary {
   avgKcal: number | null;
   avgCarbs: number | null;
   avgKetosis: number | null;
+  avgKetosisPpm: number | null;
 }
 
 /** "Logged" days have 500+ kcal; ketosis averages every reading. */
@@ -54,6 +55,7 @@ export function foodSummary(days: DayRow[], today: IsoDate, n = 7, minKcal = 500
     avgKcal: mean(nums(logged, 'calories')),
     avgCarbs: mean(nums(logged, 'carbs')),
     avgKetosis: mean(nums(w, 'ketosis')),
+    avgKetosisPpm: mean(nums(w, 'ketosisPpm')),
   };
 }
 

@@ -68,6 +68,7 @@ interface WeekRow {
   protein: number | null;
   fat: number | null;
   ketosis: number | null;
+  ketosisPpm: number | null;
 }
 
 function weekly(days: DayRow[]): WeekRow[] {
@@ -89,6 +90,7 @@ function weekly(days: DayRow[]): WeekRow[] {
       protein: mean(pick(logged, 'protein')),
       fat: mean(pick(logged, 'fat')),
       ketosis: mean(pick(ds, 'ketosis')),
+      ketosisPpm: mean(pick(ds, 'ketosisPpm')),
     };
     if (!r.weighIns && !r.daysLogged && r.ketosis == null) continue;
     const prev = rows[rows.length - 1];
@@ -157,13 +159,13 @@ function WeightTopic() {
         <div class="table-wrap">
           <table class="data">
             <thead>
-              <tr><th>Week of</th><th>Avg kg</th><th>Change</th><th class="opt">Weigh-ins</th><th>Days logged</th><th>kcal</th><th>Carbs</th><th class="opt">Protein</th><th class="opt">Fat</th><th>Ketosis</th></tr>
+              <tr><th>Week of</th><th>Avg kg</th><th>Change</th><th class="opt">Weigh-ins</th><th>Days logged</th><th>kcal</th><th>Carbs</th><th class="opt">Protein</th><th class="opt">Fat</th><th>Ketosis</th><th class="opt">ppm</th></tr>
             </thead>
             <tbody>
               {weeks.map((w) => (
                 <tr key={w.week}>
                   <td>{shortDate(w.week)}</td><td>{fmt(w.avgKg, 1)}</td><td class={tone(w.change)}>{signed(w.change, 1)}</td><td class="opt">{w.weighIns}</td>
-                  <td>{w.daysLogged}</td><td>{fmt(w.kcal, 0)}</td><td>{fmt(w.carbs, 0)}</td><td class="opt">{fmt(w.protein, 0)}</td><td class="opt">{fmt(w.fat, 0)}</td><td>{fmt(w.ketosis, 1)}</td>
+                  <td>{w.daysLogged}</td><td>{fmt(w.kcal, 0)}</td><td>{fmt(w.carbs, 0)}</td><td class="opt">{fmt(w.protein, 0)}</td><td class="opt">{fmt(w.fat, 0)}</td><td>{fmt(w.ketosis, 1)}</td><td class="opt">{fmt(w.ketosisPpm, 0)}</td>
                 </tr>
               ))}
             </tbody>
