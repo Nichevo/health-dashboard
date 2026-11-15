@@ -1,0 +1,62 @@
+# Health Dashboard
+
+A personal health dashboard that runs as an installable web app (PWA) on Android,
+iPad, Windows and Mac. It reads and writes **your own Google Sheet** directly from
+the browser with your Google sign-in. There is no server and no database: the host
+only serves the app's code.
+
+## Privacy rules for this repo
+
+This repository holds **code only**. It must never contain:
+
+- names, email addresses, domains or anything else that identifies a person
+- health data of any kind (values, exports, screenshots of real data)
+- spreadsheet IDs, sheet links, API keys, tokens or client secrets
+
+Where those things live instead:
+
+| What | Where |
+| --- | --- |
+| Sheet links | Entered on each device, stored in that browser only |
+| Height, goal, key dates, targets | `Settings` tab in your sheet |
+| Self-tests | `Tests` tab in your sheet |
+| Google OAuth client ID | Cloudflare Pages environment variable `VITE_GOOGLE_CLIENT_ID` |
+| Private terms for the leak check | Untracked `.private-terms` file locally, `PRIVATE_TERMS` secret in GitHub |
+
+Guards that enforce this: `scripts/check-private.mjs` (pre-commit hook and CI) and
+gitleaks (CI, full history). Run `npm run hooks` once after cloning to turn on the
+pre-commit hook. Tests use made-up data only.
+
+## How it works
+
+- **Columns are found by header name**, not by letter, so inserting or moving a
+  column in the sheet is safe. Rows are found by the date in column A, not by
+  row number. Settings can point any field at another column (`column.<field>`).
+- **Writes are careful**: only values you changed are written, and a cell that
+  holds a formula is never overwritten.
+- **Offline**: the last copy of your data is cached on the device (IndexedDB) so
+  the app opens instantly; log entries made offline are queued and synced later.
+- **Layouts**: phone (bottom tabs), Fold open / tablet portrait (side rail, Log
+  beside Today), tablet landscape and desktop (topic list, full tables).
+
+## Develop
+
+```sh
+npm install
+npm run hooks           # enable the pre-commit privacy check
+cp .env.example .env.local   # add your OAuth client ID for local sign-in
+npm run dev             # http://localhost:5173
+npm test                # unit tests on made-up data
+npm run build
+```
+
+## Set up
+
+1. [Google Cloud project and OAuth client](docs/SETUP-GOOGLE.md)
+2. [Cloudflare Pages and Cloudflare Access](docs/DEPLOY-CLOUDFLARE.md)
+3. Open the app, sign in, paste your sheet link. The app adds `Settings` and
+   `Tests` tabs to the sheet if they are missing.
+
+## Roadmap
+
+See [docs/ROADMAP.md](docs/ROADMAP.md).

@@ -1,0 +1,50 @@
+import { useEffect, useState } from 'preact/hooks';
+import { AppProvider, useApp } from './state';
+import { Nav } from './ui/Nav';
+import { TodayPage } from './pages/Today';
+import { LogPage } from './pages/Log';
+import { TrendsPage } from './pages/Trends';
+import { TestsPage } from './pages/Tests';
+import { SetupPage } from './pages/Setup';
+
+function useRoute(): string {
+  const read = () => location.hash.replace(/^#\/?/, '') || 'today';
+  const [route, setRoute] = useState(read);
+  useEffect(() => {
+    const on = () => {
+      setRoute(read());
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+  return route;
+}
+
+function Router() {
+  const route = useRoute();
+  const { config, toastMsg } = useApp();
+  const [section, ...rest] = route.split('/');
+  const needsSetup = !config.healthSheetId;
+  let page;
+  if (needsSetup || section === 'setup') page = <SetupPage />;
+  else if (section === 'log') page = <LogPage date={rest[0]} />;
+  else if (section === 'trends') page = <TrendsPage topic={rest[0] || 'weight'} />;
+  else if (section === 'tests') page = <TestsPage sub={rest[0]} />;
+  else page = <TodayPage />;
+  return (
+    <div class="shell">
+      {!needsSetup && <Nav route={route} />}
+      <main class="main">{page}</main>
+      {toastMsg && <div class="toast" role="status">{toastMsg}</div>}
+    </div>
+  );
+}
+
+export function App() {
+  return (
+    <AppProvider>
+      <Router />
+    </AppProvider>
+  );
+}

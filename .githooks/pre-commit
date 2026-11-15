@@ -1,0 +1,9 @@
+#!/bin/sh
+# Enable with: npm run hooks
+set -e
+node scripts/check-private.mjs --staged
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --staged --no-banner --redact --config .gitleaks.toml
+else
+  echo "pre-commit: gitleaks not installed, skipping it (CI still runs it)."
+fi

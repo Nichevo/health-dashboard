@@ -1,0 +1,99 @@
+import { getToken } from './auth';
+
+// Thin wrapper over the Sheets REST API v4, called straight from the browser
+// with the user's own token. No server sits in between.
+
+const BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
+
+export class SheetsError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+async function call<T>(url: string, init: RequestInit = {}, retry = true): Promise<T> {
+  const t = await getToken(false);
+  const res = await fetch(url, {
+    ...init,
+    headers: { ...(init.headers ?? {}), Authorization: `Bearer ${t}`, 'Content-Type': 'application/json' },
+  });
+  if (res.status === 401 && retry) return call<T>(url, init, false);
+  if (!res.ok) {
+    let msg = `Google Sheets error ${res.status}`;
+    try {
+      const body = await res.json();
+      msg = body?.error?.message ?? msg;
+    } catch { /* keep default */ }
+    throw new SheetsError(msg, res.status);
+  }
+  return res.json() as Promise<T>;
+}
+
+const q = (o: Record<string, string | string[]>) => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(o)) for (const x of Array.isArray(v) ? v : [v]) p.append(k, x);
+  return p.toString();
+};
+
+export type Render = 'FORMATTED_VALUE' | 'UNFORMATTED_VALUE' | 'FORMULA';
+
+export interface ValueRange {
+  range: string;
+  values?: unknown[][];
+}
+
+/** Quotes a tab name for A1 notation: Oura Daily -> 'Oura Daily'. */
+export const tab = (name: string) => `'${name.replace(/'/g, "''")}'`;
+
+export async function batchGet(id: string, ranges: string[], render: Render = 'UNFORMATTED_VALUE'): Promise<ValueRange[]> {
+  if (!ranges.length) return [];
+  const r = await call<{ valueRanges: ValueRange[] }>(
+    `${BASE}/${encodeURIComponent(id)}/values:batchGet?${q({ ranges, valueRenderOption: render, dateTimeRenderOption: 'SERIAL_NUMBER', majorDimension: 'ROWS' })}`,
+  );
+  return r.valueRanges ?? [];
+}
+
+export async function batchUpdateValues(id: string, data: { range: string; values: unknown[][] }[]): Promise<void> {
+  if (!data.length) return;
+  await call(`${BASE}/${encodeURIComponent(id)}/values:batchUpdate`, {
+    method: 'POST',
+    body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data }),
+  });
+}
+
+/** Appends rows after the last row with data; returns the A1 range written. */
+export async function append(id: string, range: string, values: unknown[][]): Promise<string> {
+  const r = await call<{ updates: { updatedRange: string } }>(
+    `${BASE}/${encodeURIComponent(id)}/values/${encodeURIComponent(range)}:append?${q({ valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS' })}`,
+    { method: 'POST', body: JSON.stringify({ values }) },
+  );
+  return r.updates.updatedRange;
+}
+
+export async function sheetTitles(id: string): Promise<string[]> {
+  const r = await call<{ sheets: { properties: { title: string } }[] }>(
+    `${BASE}/${encodeURIComponent(id)}?${q({ fields: 'sheets.properties.title' })}`,
+  );
+  return r.sheets.map((s) => s.properties.title);
+}
+
+export async function addTab(id: string, title: string): Promise<void> {
+  await call(`${BASE}/${encodeURIComponent(id)}:batchUpdate`, {
+    method: 'POST',
+    body: JSON.stringify({ requests: [{ addSheet: { properties: { title } } }] }),
+  });
+}
+
+/** Pulls the spreadsheet ID out of a pasted Google Sheets link (or returns a bare ID). */
+export function parseSheetId(input: string): string | null {
+  const t = input.trim();
+  const m = t.match(/\/spreadsheets\/d\/([A-Za-z0-9_-]{20,})/);
+  if (m) return m[1];
+  return /^[A-Za-z0-9_-]{20,}$/.test(t) ? t : null;
+}
+
+/** "Tracking!D2070" style row number from an A1 range like "Tracking!A2070:A2070". */
+export function rowFromRange(a1: string): number | null {
+  const m = a1.match(/![A-Z]+(\d+)/);
+  return m ? Number(m[1]) : null;
+}

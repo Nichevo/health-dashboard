@@ -1,0 +1,22 @@
+title = "health-dashboard gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "google-oauth-client-secret"
+description = "Google OAuth client secret"
+regex = '''GOCSPX-[A-Za-z0-9_-]{20,}'''
+
+[[rules]]
+id = "google-sheet-link"
+description = "Link to a Google Sheet or Doc"
+regex = '''docs\.google\.com/(spreadsheets|document)/d/[A-Za-z0-9_-]{20,}'''
+
+[[rules]]
+id = "cloudflare-api-token"
+description = "Cloudflare API token assignment"
+regex = '''(?i)(cf|cloudflare)[_-]?(api)?[_-]?token\s*[:=]\s*['"]?[A-Za-z0-9_-]{30,}'''
+
+[allowlist]
+paths = ['''package-lock\.json''']

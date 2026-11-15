@@ -1,0 +1,26 @@
+import { formatMonthYear, formatShort, formatWithDay, type IsoDate } from '../data/dates';
+
+export const DASH = '–';
+
+export function fmt(n: number | null | undefined, dp = 1, unit = ''): string {
+  if (n == null || !Number.isFinite(n)) return DASH;
+  const s = n.toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp });
+  return unit ? `${s} ${unit}` : s;
+}
+
+export function signed(n: number | null | undefined, dp = 1, unit = ''): string {
+  if (n == null || !Number.isFinite(n)) return DASH;
+  const s = fmt(Math.abs(n), dp);
+  const sign = n > 0 ? '+' : n < 0 ? '−' : '±';
+  return `${sign}${s}${unit ? ` ${unit}` : ''}`;
+}
+
+/** CSS class for a change, where `lowerIsBetter` says which way is good. */
+export function tone(n: number | null | undefined, lowerIsBetter = true): string {
+  if (n == null || n === 0) return 'muted';
+  return (n < 0) === lowerIsBetter ? 'good' : 'bad';
+}
+
+export const shortDate = (d?: IsoDate | null) => (d ? formatShort(d) : DASH);
+export const dayDate = (d?: IsoDate | null) => (d ? formatWithDay(d) : DASH);
+export const monthYear = (d?: IsoDate | null) => (d ? formatMonthYear(d) : DASH);
