@@ -37,7 +37,8 @@ export function TodayPage() {
   const attention: string[] = [];
   if (model.cols.problems.length) attention.push(`${model.cols.problems.length} column${model.cols.problems.length > 1 ? 's' : ''} couldn't be matched in your sheet. See Settings.`);
   if (head.latest && daysBetween(head.latest.date, today) > 2) attention.push(`No weigh-in since ${dayDate(head.latest.date)}.`);
-  if (bp.aboveThreshold) attention.push('Blood pressure 7-day average is at or above 135/85.');
+  const bpHigh = bp.aboveThreshold ? [bp.sys != null && bp.sys >= 135 ? 'top (systolic)' : '', bp.dia != null && bp.dia >= 85 ? 'bottom (diastolic)' : ''].filter(Boolean).join(' and ') : '';
+  if (bp.aboveThreshold) attention.push(`Blood pressure 7-day average: the ${bpHigh} number is at or above the home limit of 135/85.`);
   const running = model.tests
     .filter((t) => t.kind === 'compare' && t.start && t.start <= today && (!t.end || t.end >= addDays(today, -7)))
     .map((t) => ({ t, r: evaluate(t, model.byDate, today) }));
@@ -79,7 +80,7 @@ export function TodayPage() {
             <Tile
               label="Blood pressure, 7 days"
               value={bp.sys != null ? `${fmt(bp.sys, 0)}/${fmt(bp.dia, 0)}` : '–'}
-              sub={bp.aboveThreshold == null ? 'No readings' : bp.aboveThreshold ? 'At or above 135/85' : 'Below 135/85'}
+              sub={bp.aboveThreshold == null ? 'No readings' : bp.aboveThreshold ? `${bpHigh[0].toUpperCase()}${bpHigh.slice(1)} at or above 135/85` : 'Below 135/85'}
               subClass={bp.aboveThreshold == null ? '' : bp.aboveThreshold ? 'bad' : 'good'}
             />
             <Tile label="Strength today" value={strength.length ? `${strengthDone} of ${strength.length}` : '–'} sub={strength.length ? 'targets hit' : 'No targets set'} />
