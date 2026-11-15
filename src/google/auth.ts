@@ -1,6 +1,12 @@
-// Google sign-in with Google Identity Services (token model). The access
-// token stays in memory only; nothing is written to storage. The OAuth client
-// ID comes from the build environment (VITE_GOOGLE_CLIENT_ID), never the repo.
+// Google sign-in with Google Identity Services (token model). The OAuth
+// client ID comes from the build environment (VITE_GOOGLE_CLIENT_ID), never the
+// repo.
+//
+// The short-lived access token (about an hour) is kept in this device's
+// localStorage until it expires, so reloading the page or reopening the app
+// doesn't ask you to sign in again. Once it expires the app shows the cached
+// copy and waits for a tap, because Google only opens its sign-in window on a
+// tap; it never pops up by itself. There is no refresh token anywhere.
 
 const SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
@@ -40,9 +46,37 @@ declare global {
 }
 
 let client: TokenClient | null = null;
-let token: { value: string; expiresAt: number } | null = null;
 let scriptPromise: Promise<void> | null = null;
 const SIGNED_IN_FLAG = 'hd.signedInBefore';
+const TOKEN_KEY = 'hd.token';
+
+type StoredToken = { value: string; expiresAt: number };
+
+function readStored(): StoredToken | null {
+  try {
+    const t = JSON.parse(localStorage.getItem(TOKEN_KEY) ?? 'null') as StoredToken | null;
+    return t && typeof t.value === 'string' && typeof t.expiresAt === 'number' && Date.now() < t.expiresAt ? t : null;
+  } catch {
+    return null;
+  }
+}
+
+let token: StoredToken | null = readStored();
+
+function keep(t: StoredToken | null): void {
+  token = t;
+  try {
+    if (t) localStorage.setItem(TOKEN_KEY, JSON.stringify(t));
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch { /* storage unavailable: memory only */ }
+}
+
+/** Thrown when a token is needed but getting one would need a tap. */
+export class NeedsSignIn extends Error {
+  constructor() {
+    super('Sign in again to update from your sheet.');
+  }
+}
 
 export function clientId(): string {
   return (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim() ?? '';
@@ -74,11 +108,13 @@ async function getClient(): Promise<TokenClient> {
 }
 
 /**
- * Gets an access token. With interactive=false it tries a silent refresh
- * (works when the user signed in before and is still signed in to Google).
+ * Gets an access token. A still-valid token is reused. Otherwise, with
+ * interactive=false it throws NeedsSignIn instead of opening a window; call it
+ * with interactive=true only from a tap.
  */
 export async function getToken(interactive = false): Promise<string> {
   if (token && Date.now() < token.expiresAt - 60_000) return token.value;
+  if (!interactive) throw new NeedsSignIn();
   const c = await getClient();
   return new Promise((resolve, reject) => {
     c.callback = (r) => {
@@ -86,7 +122,7 @@ export async function getToken(interactive = false): Promise<string> {
         reject(new Error(r.error_description || r.error || 'Sign-in failed'));
         return;
       }
-      token = { value: r.access_token, expiresAt: Date.now() + (r.expires_in ?? 3600) * 1000 };
+      keep({ value: r.access_token, expiresAt: Date.now() + (r.expires_in ?? 3600) * 1000 });
       try { localStorage.setItem(SIGNED_IN_FLAG, '1'); } catch { /* storage unavailable */ }
       resolve(r.access_token);
     };
@@ -100,11 +136,16 @@ export function hasSignedInBefore(): boolean {
 }
 
 export function isSignedIn(): boolean {
-  return !!token && Date.now() < token.expiresAt;
+  return !!token && Date.now() < token.expiresAt - 60_000;
+}
+
+/** Forget the token, e.g. after Google rejects it. */
+export function dropToken(): void {
+  keep(null);
 }
 
 export function signOut(): void {
   if (token && window.google) window.google.accounts.oauth2.revoke(token.value);
-  token = null;
+  keep(null);
   try { localStorage.removeItem(SIGNED_IN_FLAG); } catch { /* ignore */ }
 }

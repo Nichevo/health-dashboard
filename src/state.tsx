@@ -1,6 +1,6 @@
 import { createContext, type ComponentChildren } from 'preact';
 import { useCallback, useContext, useEffect, useMemo, useState } from 'preact/hooks';
-import { getToken, hasSignedInBefore, isSignedIn, signOut as gSignOut } from './google/auth';
+import { NeedsSignIn, getToken, isSignedIn, signOut as gSignOut } from './google/auth';
 import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local';
 import {
   addTest as storeAddTest, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox,
@@ -70,7 +70,8 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       setModel(m);
       setSignedIn(true);
     } catch (e) {
-      setError(message(e));
+      if (e instanceof NeedsSignIn) setSignedIn(false);
+      else setError(message(e));
     } finally {
       setLoading(false);
       setPending((await pendingEntries()).length);
@@ -85,15 +86,10 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
         try { setModel(buildModel(snap)); } catch { /* stale cache shape: ignore */ }
       }
       setPending((await pendingEntries()).length);
-      if (config.healthSheetId && hasSignedInBefore() && navigator.onLine) {
-        try {
-          await getToken(false);
-          setSignedIn(true);
-          await load(config.healthSheetId);
-        } catch {
-          setSignedIn(false); // needs a tap on "Sign in"
-        }
-      }
+      // Only refresh when a sign-in from earlier is still valid. Otherwise the
+      // cached copy shows with a Sign in button; no window pops up on load.
+      if (config.healthSheetId && isSignedIn() && navigator.onLine) await load(config.healthSheetId);
+      else setSignedIn(isSignedIn());
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -103,6 +99,13 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     window.addEventListener('online', online);
     return () => window.removeEventListener('online', online);
   }, [config.healthSheetId, load]);
+
+  /** Called from a tap (Save, Add): signs in again only if the token ran out. */
+  const tapSignIn = async () => {
+    if (isSignedIn()) return;
+    await getToken(true);
+    setSignedIn(true);
+  };
 
   const value = useMemo<AppCtx>(() => ({
     config,
@@ -138,6 +141,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     },
     saveLog: async (entry) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      if (navigator.onLine) await tapSignIn();
       const r = await saveEntry(config.healthSheetId, model, entry);
       if (r.queued) setPending((await pendingEntries()).length);
       else if (r.plan.cells.length) await load(config.healthSheetId);
@@ -145,11 +149,13 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     },
     saveSettings: async (v) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      await tapSignIn();
       await storeSaveSettings(config.healthSheetId, model, v);
       await load(config.healthSheetId);
     },
     addTest: async (t) => {
       if (!config.healthSheetId) throw new Error('Connect your sheet first.');
+      await tapSignIn();
       await storeAddTest(config.healthSheetId, t);
       await load(config.healthSheetId);
     },
