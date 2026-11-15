@@ -1,4 +1,4 @@
-import { getToken } from './auth';
+import { NeedsSignIn, dropToken, getToken } from './auth';
 
 // Thin wrapper over the Sheets REST API v4, called straight from the browser
 // with the user's own token. No server sits in between.
@@ -11,13 +11,17 @@ export class SheetsError extends Error {
   }
 }
 
-async function call<T>(url: string, init: RequestInit = {}, retry = true): Promise<T> {
+async function call<T>(url: string, init: RequestInit = {}): Promise<T> {
   const t = await getToken(false);
   const res = await fetch(url, {
     ...init,
     headers: { ...(init.headers ?? {}), Authorization: `Bearer ${t}`, 'Content-Type': 'application/json' },
   });
-  if (res.status === 401 && retry) return call<T>(url, init, false);
+  if (res.status === 401) {
+    // Expired or revoked early: forget it and ask for a tap.
+    dropToken();
+    throw new NeedsSignIn();
+  }
   if (!res.ok) {
     let msg = `Google Sheets error ${res.status}`;
     try {
