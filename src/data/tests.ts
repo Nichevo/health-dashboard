@@ -11,6 +11,7 @@ export const TEST_COLUMNS = [
   'test_source', 'test_rule', 'test_value',
   'compare', 'outcome', 'read_when', 'better',
   'start', 'end', 'days_each_side', 'notes', 'retest_after_days',
+  'and_source', 'and_rule', 'and_value',
 ] as const;
 
 /**
@@ -19,8 +20,9 @@ export const TEST_COLUMNS = [
  * alert:   the source's last 28 days vs the 28 before, flagged past a limit.
  * history: a question answered from the years already in the sheet.
  * planned: text only, e.g. waiting for a data source.
+ * pair:    a combination of two habits to watch (test_* and and_*), read as a 2×2.
  */
-export type TestKind = 'compare' | 'event' | 'alert' | 'history' | 'planned';
+export type TestKind = 'compare' | 'event' | 'alert' | 'history' | 'planned' | 'pair';
 export type ReadWhen = 'same_day' | 'that_night' | 'next_morning' | 'three_mornings' | 'next_week';
 export type Rule = 'marked' | 'at_least' | 'below' | 'before_time' | 'after_time' | 'on_dates';
 
@@ -44,6 +46,10 @@ export interface TestDef {
   notes: string;
   /** Days after it ends to suggest running it again; 0 = never. */
   retestAfterDays: number;
+  /** A second condition: test days need both (a combination). */
+  andSource?: string;
+  andRule?: Rule | '';
+  andValue?: string;
   /** 1-based sheet row. */
   row: number;
 }
@@ -108,6 +114,9 @@ export function parseTests(rows: unknown[][]): TestDef[] {
       daysEachSide: Number(get(r, 'days_each_side')) || 7,
       notes: get(r, 'notes'),
       retestAfterDays: Number(get(r, 'retest_after_days')) || 0,
+      andSource: get(r, 'and_source') || undefined,
+      andRule: (get(r, 'and_rule') as Rule | '') || undefined,
+      andValue: idx('and_value') >= 0 ? valueOf(r[idx('and_value')], get(r, 'and_rule')) : undefined,
       row: i + 2,
     });
   });
@@ -134,6 +143,9 @@ export function testToRow(t: Omit<TestDef, 'row'>): (string | number)[] {
     days_each_side: t.daysEachSide,
     notes: t.notes,
     retest_after_days: t.retestAfterDays || '',
+    and_source: t.andSource ?? '',
+    and_rule: t.andRule ?? '',
+    and_value: t.andValue ?? '',
   };
   return TEST_COLUMNS.map((c) => map[c]);
 }
@@ -142,3 +154,6 @@ export function newTestId(existing: TestDef[]): string {
   const nums = existing.map((t) => Number(t.id.replace(/^t/, ''))).filter(Number.isFinite);
   return `t${(nums.length ? Math.max(...nums) : 0) + 1}`;
 }
+
+/** Archived tests keep their row and results but leave the active lists. */
+export const isArchived = (t: Pick<TestDef, 'status'>) => /^archived/i.test(t.status);

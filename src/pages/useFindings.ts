@@ -1,0 +1,64 @@
+import { useEffect, useState } from 'preact/hooks';
+import { get, set } from 'idb-keyval';
+import { useApp } from '../state';
+import { todayIso } from '../data/dates';
+import { findAll, groupChanges, type FindingsResult, type Habit } from '../calc/findings';
+export { findingName } from '../calc/findings';
+import { ideaSources } from '../calc/ideas';
+import { isArchived } from '../data/tests';
+import type { Model } from '../data/store';
+
+// Findings take a moment over years of data, so they're worked out once a day
+// (or when the sheet reloads), after the page has drawn, and kept on the device.
+
+const CACHE = 'hd.findings';
+const SYNCED = 'hd.findings.synced';
+
+export function habitsFor(model: Model): Habit[] {
+  return ideaSources(model.cols.supplements.map((c) => c.name), model.settings);
+}
+
+let memo: { stamp: string; result: FindingsResult } | null = null;
+
+export function useFindings(): FindingsResult | null {
+  const { model, saveFindings } = useApp();
+  const today = todayIso();
+  const stamp = model ? `${today}|${model.snapshot.loadedAt}|${model.tests.length}` : '';
+  const [result, setResult] = useState<FindingsResult | null>(memo?.stamp === stamp ? memo.result : null);
+  useEffect(() => {
+    if (!model) return;
+    if (memo?.stamp === stamp) { setResult(memo.result); return; }
+    let cancelled = false;
+    (async () => {
+      const cached = await get<{ stamp: string; result: FindingsResult }>(CACHE).catch(() => undefined);
+      let r: FindingsResult;
+      if (cached?.stamp === stamp) r = cached.result;
+      else {
+        // Let the page draw first.
+        await new Promise((ok) => setTimeout(ok, 30));
+        r = findAll(model.testByDate, habitsFor(model), model.tests, today);
+        set(CACHE, { stamp, result: r }).catch(() => {});
+      }
+      memo = { stamp, result: r };
+      if (cancelled) return;
+      setResult(r);
+      // Remember groups in the sheet, once a day, only when something changed.
+      let synced = '';
+      try { synced = localStorage.getItem(SYNCED) ?? ''; } catch { /* private mode */ }
+      if (synced === stamp) return;
+      const recs = groupChanges(model.findings, r.findings, today);
+      try { localStorage.setItem(SYNCED, stamp); } catch { /* private mode */ }
+      if (recs.length) saveFindings(recs, true).catch(() => {});
+    })();
+    return () => { cancelled = true; };
+  }, [stamp]);
+  return result;
+}
+
+/** Findings that became Confirmed or Faded in the last 7 days, for Today and the weekly summary. */
+export function findingNews(model: Model, today = todayIso()) {
+  const week = new Date(Date.parse(today) - 7 * 86_400_000).toISOString().slice(0, 10);
+  return model.findings.filter((r) => !r.archivedOn && r.since && r.since >= week && (r.group === 'confirmed' || r.group === 'faded'));
+}
+
+export const archivedTests = (model: Model) => model.tests.filter(isArchived);

@@ -1,3 +1,4 @@
+import { findingNews } from './useFindings';
 import { addDays, todayIso } from '../data/dates';
 import type { Model } from '../data/store';
 import { headline, summaryWeek, weekSummary, type WeekLine } from '../calc/week';
@@ -31,6 +32,7 @@ export function WeekCard({ model }: { model: Model }) {
   const today = todayIso();
   const week = summaryWeek(today);
   const w = weekSummary(model.days, model.byDate, week, today, model.settings, model.lifeEvents);
+  const news = findingNews(model, today);
   const open = today === week.to || today === addDays(week.to, 1);
   const tests = model.tests
     .filter((t) => (t.kind === 'compare' || t.kind === 'event' || t.kind === 'alert') && !/done|off/i.test(t.status) && (t.kind === 'alert' || (t.start && t.start <= week.to && (!t.end || t.end >= week.from))))
@@ -43,6 +45,7 @@ export function WeekCard({ model }: { model: Model }) {
         <div class="week-kicker">{today <= week.to ? 'Your week so far' : 'Your week'} · {shortDate(week.from)} – {shortDate(week.to)}</div>
         <div class="week-head">{headline(w)}</div>
         {w.events.length > 0 && <div class="small">Also this week: {w.events.map((e) => `${e.kind.toLowerCase()}${e.note ? ` (${e.note})` : ''}`).join(', ')}.</div>}
+        {news.length > 0 && <div class="small">Findings: {news.map((r) => `${r.name} ${r.group === 'confirmed' ? 'confirmed' : 'faded'}`).join('; ')}.</div>}
       </div>
       <ul class="plain week-lines">
         {w.lines.map((l) => (

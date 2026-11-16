@@ -14,6 +14,7 @@ import { CREAM_COFFEE, FULL_DAY_KCAL, containerByDay, drinksByDay, eveningMin, f
 import { groupOf } from './food';
 import { addDays } from './dates';
 import { TESTS_TAB, TEST_COLUMNS, parseTests, testToRow, type TestDef } from './tests';
+import { FINDINGS_TAB, FINDING_COLUMNS, findingToRow, parseFindings, type FindingRecord } from './findings';
 import { TRACKING_TAB, parseTracking, resolveColumns, type DayRow, type ResolvedColumns } from './tracking';
 import { planLogWrite, type LogEntry, type WritePlan } from './write';
 
@@ -43,6 +44,8 @@ export interface Snapshot {
   /** Optional Life events and Ottai Glucose tabs. */
   lifeEventRows?: unknown[][];
   glucoseRows?: unknown[][];
+  /** The optional Findings tab: groups and archive state for automatic findings. */
+  findingRows?: unknown[][];
   tabs: string[];
 }
 
@@ -70,6 +73,7 @@ export interface Model {
   /** Days left out of tests, with the event kind. */
   leftOut: Map<IsoDate, string>;
   glucose: GlucoseDay[];
+  findings: FindingRecord[];
 }
 
 export interface FoodModel {
@@ -115,6 +119,7 @@ export function buildModel(snapshot: Snapshot): Model {
     food,
     lifeEvents,
     leftOut,
+    findings: parseFindings(snapshot.findingRows ?? []),
     testByDate: leftOut.size ? new Map(days.filter((d) => !leftOut.has(d.date)).map((d) => [d.date, d])) : byDate,
     glucose,
   };
@@ -267,7 +272,7 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
   ]);
   // Second round: the Oura, History and Roadmap tabs, by the names in Settings.
   const names = parseSettings(settings.values ?? []).tabs;
-  const extra = [names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan];
+  const extra = [FINDINGS_TAB, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan];
   const present = [...new Set(extra.filter((t) => tabs.includes(t)))];
   // Narrow ranges for the food tabs keep the download small.
   const width: Record<string, string> = { [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
@@ -291,6 +296,7 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
     planRows: present.includes(names.plan) ? rowsOf(names.plan) : [],
     lifeEventRows: present.includes(names.lifeEvents) ? rowsOf(names.lifeEvents) : [],
     glucoseRows: present.includes(names.glucose) ? rowsOf(names.glucose) : [],
+    findingRows: present.includes(FINDINGS_TAB) ? rowsOf(FINDINGS_TAB) : [],
     tabs,
   };
   await set(CACHE_KEY, snapshot).catch(() => {});
@@ -428,8 +434,54 @@ export async function saveSettings(sheetId: string, model: Model, values: Record
   if (missing.length) await append(sheetId, `${tab(SETTINGS_TAB)}!A:C`, missing);
 }
 
-export async function addTest(sheetId: string, t: Omit<TestDef, 'row'>): Promise<void> {
+export async function addTest(sheetId: string, t: Omit<TestDef, 'row'>, model?: Model): Promise<void> {
+  await ensureTestHeader(sheetId, model);
   await append(sheetId, `${tab(TESTS_TAB)}!A:A`, [testToRow(t)]);
+}
+
+/** Adds several tests in one write (the starter pairs). */
+export async function addTests(sheetId: string, ts: Omit<TestDef, 'row'>[], model?: Model): Promise<void> {
+  if (!ts.length) return;
+  await ensureTestHeader(sheetId, model);
+  await append(sheetId, `${tab(TESTS_TAB)}!A:A`, ts.map(testToRow));
+}
+
+/** Newer columns (and_source…) are added to the Tests header the first time they're needed. */
+async function ensureTestHeader(sheetId: string, model?: Model): Promise<void> {
+  const head = (model?.snapshot.testsRows[0] ?? []).map((h) => String(h ?? '').trim().toLowerCase());
+  if (model && TEST_COLUMNS.every((c, i) => head[i] === c)) return;
+  // The existing columns are the first ones in the same order, so writing the whole header is safe.
+  if (model && head.length && TEST_COLUMNS.slice(0, head.length).some((c, i) => head[i] !== c)) return;
+  await batchUpdateValues(sheetId, [{ range: `${tab(TESTS_TAB)}!A1`, values: [[...TEST_COLUMNS]] }]);
+}
+
+/** Sets a test's status, e.g. Archived or Planned. */
+export async function setTestStatus(sheetId: string, t: TestDef, status: string): Promise<void> {
+  const col = String.fromCharCode(65 + TEST_COLUMNS.indexOf('status'));
+  await batchUpdateValues(sheetId, [{ range: `${tab(TESTS_TAB)}!${col}${t.row}`, values: [[status]] }]);
+}
+
+// ---- Findings tab ----
+
+/**
+ * Writes finding records: updates rows that exist (by key) and appends new
+ * ones, creating the tab the first time.
+ */
+export async function saveFindings(sheetId: string, model: Model, recs: Omit<FindingRecord, 'row'>[]): Promise<void> {
+  if (!recs.length) return;
+  if (!model.snapshot.tabs.includes(FINDINGS_TAB)) {
+    const tabs = await sheetTitles(sheetId);
+    if (!tabs.includes(FINDINGS_TAB)) {
+      await addTab(sheetId, FINDINGS_TAB);
+      await batchUpdateValues(sheetId, [{ range: `${tab(FINDINGS_TAB)}!A1`, values: [[...FINDING_COLUMNS]] }]);
+    }
+  }
+  const byKey = new Map(model.findings.map((f) => [f.key, f]));
+  const last = String.fromCharCode(64 + FINDING_COLUMNS.length);
+  const updates = recs.filter((r) => byKey.has(r.key)).map((r) => ({ range: `${tab(FINDINGS_TAB)}!A${byKey.get(r.key)!.row}:${last}${byKey.get(r.key)!.row}`, values: [findingToRow(r)] }));
+  const fresh = recs.filter((r) => !byKey.has(r.key)).map(findingToRow);
+  if (updates.length) await batchUpdateValues(sheetId, updates);
+  if (fresh.length) await append(sheetId, `${tab(FINDINGS_TAB)}!A:${last}`, fresh);
 }
 
 // ---- Life events tab ----

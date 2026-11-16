@@ -3,10 +3,11 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'p
 import { NeedsSignIn, getToken, isSignedIn, signOut as gSignOut } from './google/auth';
 import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local';
 import {
-  addTest as storeAddTest, addLifeEvent as storeAddLifeEvent, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox,
+  addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox,
   pendingEntries, saveEntry, saveSettings as storeSaveSettings, type Model,
 } from './data/store';
 import type { LogEntry, WritePlan } from './data/write';
+import type { FindingRecord } from './data/findings';
 import type { TestDef } from './data/tests';
 import type { LifeEvent } from './data/lifeEvents';
 
@@ -24,13 +25,18 @@ interface AppCtx {
   saveLog: (e: LogEntry) => Promise<{ plan: WritePlan; queued: boolean }>;
   saveSettings: (v: Record<string, string>) => Promise<void>;
   addTest: (t: Omit<TestDef, 'row'>) => Promise<void>;
+  addTests: (ts: Omit<TestDef, 'row'>[]) => Promise<void>;
+  setTestStatus: (t: TestDef, status: string) => Promise<void>;
+  /** Writes finding records; `quiet` skips the sign-in prompt and the reload (for the daily group update). */
+  saveFindings: (recs: Omit<FindingRecord, 'row'>[], quiet?: boolean) => Promise<void>;
   addLifeEvent: (e: Omit<LifeEvent, 'row'>) => Promise<void>;
   endLifeEvent: (e: LifeEvent, to: string) => Promise<void>;
   toast: (msg: string) => void;
   toastMsg?: string;
 }
 
-const Ctx = createContext<AppCtx | null>(null);
+/** Exported so previews and tests can supply a made-up model. */
+export const Ctx = createContext<AppCtx | null>(null);
 
 export function useApp(): AppCtx {
   const c = useContext(Ctx);
@@ -172,7 +178,32 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     addTest: async (t) => {
       if (!config.healthSheetId) throw new Error('Connect your sheet first.');
       await tapSignIn();
-      await storeAddTest(config.healthSheetId, t);
+      await storeAddTest(config.healthSheetId, t, model ?? undefined);
+      await load(config.healthSheetId);
+    },
+    addTests: async (ts) => {
+      if (!config.healthSheetId) throw new Error('Connect your sheet first.');
+      await tapSignIn();
+      await storeAddTests(config.healthSheetId, ts, model ?? undefined);
+      await load(config.healthSheetId);
+    },
+    setTestStatus: async (t, status) => {
+      if (!config.healthSheetId) throw new Error('Connect your sheet first.');
+      await tapSignIn();
+      await storeSetTestStatus(config.healthSheetId, t, status);
+      await load(config.healthSheetId);
+    },
+    saveFindings: async (recs, quiet) => {
+      if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      if (quiet) {
+        if (!isSignedIn() || !navigator.onLine) return;
+        await storeSaveFindings(config.healthSheetId, model, recs);
+        // Reload so new rows are known and the next save updates them instead of adding them again.
+        await load(config.healthSheetId);
+        return;
+      }
+      await tapSignIn();
+      await storeSaveFindings(config.healthSheetId, model, recs);
       await load(config.healthSheetId);
     },
     addLifeEvent: async (e) => {

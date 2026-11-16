@@ -34,6 +34,7 @@ export const OUTCOMES: OutcomeDef[] = [
   { id: 'weight_change_next', label: 'Weight change to next morning', better: 'lower', unit: 'kg', value: change('weight', 1) },
   { id: 'weight_change_3', label: 'Weight change to 3 mornings later', better: 'lower', unit: 'kg', value: change('weight', 3) },
   { id: 'ketosis_next', label: 'Ketosis next morning', better: 'higher', value: (b, d) => numAt(b, addDays(d, 1), 'ketosis') },
+  { id: 'ketosis_2', label: 'Ketosis 2 mornings later', better: 'higher', value: (b, d) => numAt(b, addDays(d, 2), 'ketosis') },
   { id: 'ketosis_ppm_next', label: 'Ketosis ppm next morning', better: 'higher', unit: 'ppm', value: (b, d) => numAt(b, addDays(d, 1), 'ketosisPpm') },
   { id: 'ketosis_same', label: 'Ketosis that day', better: 'higher', value: (b, d) => numAt(b, d, 'ketosis') },
   { id: 'calories_same', label: 'Calories that day', better: 'lower', unit: 'kcal', value: (b, d) => numAt(b, d, 'calories') },
