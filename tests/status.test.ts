@@ -93,3 +93,13 @@ describe('Status page', () => {
     expect(st.roadmapTab).toBe(true);
   });
 });
+
+describe('Date settings', () => {
+  it('reads a saved date cell back as yyyy-mm-dd for the date box', async () => {
+    const { date } = await import('../src/data/settings');
+    expect(date('47484')).toBe('2030-01-01');
+    expect(date('2030-01-01')).toBe('2030-01-01');
+    expect(date('1/02/2030')).toBe('2030-02-01');
+    expect(date('')).toBeUndefined();
+  });
+});

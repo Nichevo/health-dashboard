@@ -78,6 +78,8 @@ export interface OuraDay {
   wake: string | null;
   daytimeHr: number | null;
   vo2max: number | null;
+  /** Skin temperature vs Oura's normal, °C. */
+  tempDev: number | null;
   /** The sync marks good nights "ok"; hours only count on those. */
   nightOk: boolean;
 }
@@ -113,6 +115,7 @@ export function parseOuraDaily(rows: unknown[][]): OuraDay[] {
       wake: toTime(get('Bedtime end')),
       daytimeHr: n('Daytime HR avg'),
       vo2max: n('VO2max'),
+      tempDev: n('Temp deviation (°C)'),
       nightOk: night === '' || night === 'ok',
     });
   }

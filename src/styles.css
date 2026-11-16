@@ -158,6 +158,7 @@ table.data td { padding: 8px 6px; border-bottom: 1px solid var(--grid); white-sp
 .status-pill.good { background: var(--good-soft); color: var(--good); }
 .status-pill.warn { background: var(--warn-bg); color: var(--warn-ink); }
 .status-pill.strong { background: var(--accent); color: #fff; }
+.status-pill.bad { background: var(--warn-bg); color: var(--bad); }
 
 /* ---------- page-specific layouts ---------- */
 /* Today: Log sits beside the summary on wide screens (Fold open, tablets, laptops). */

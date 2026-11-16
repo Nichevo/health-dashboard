@@ -7,7 +7,9 @@ import { eveningWalkDays, sleepHours, walkMinutesByDay } from '../calc/oura';
 import { parseHistory, parseOuraDaily, parseWorkouts, toDate, type HistoryDay, type OuraDay, type Workout } from './oura';
 import { parseRoadmap, type RoadmapItem } from './roadmap';
 import { parseDrinks, parseFoodDaily, parseFoodEntries, parsePlan, parsePortionFeed, parseScoreFeed, type Drink, type FoodDay, type FoodEntry, type PlanItem, type PortionDay, type PortionPattern, type ScoreGroupDay } from './food';
-import { FULL_DAY_KCAL, containerByDay, drinksByDay } from '../calc/food';
+import { CREAM_COFFEE, FULL_DAY_KCAL, containerByDay, drinksByDay, eveningMin, fastHours, toMin, usualPortions } from '../calc/food';
+import { groupOf } from './food';
+import { addDays } from './dates';
 import { TESTS_TAB, TEST_COLUMNS, parseTests, testToRow, type TestDef } from './tests';
 import { TRACKING_TAB, parseTracking, resolveColumns, type DayRow, type ResolvedColumns } from './tracking';
 import { planLogWrite, type LogEntry, type WritePlan } from './write';
@@ -121,6 +123,23 @@ function mergeOura(days: DayRow[], oura: OuraModel): void {
         'oura.steps': o.steps,
       });
     }
+    // The night after this day is the next date's row: a doze that evening shows there.
+    const next = oura.byDate.get(addDays(d.date, 1));
+    if (next?.dozes != null) d.f['oura.doze'] = next.dozes > 0 ? 1 : 0;
+    if (o?.tempDev != null) d.f['oura.tempDev'] = o.tempDev;
+    if (o?.wake) {
+      // Wake time vs the median of the 28 mornings before (needs 10 of them).
+      const prior: number[] = [];
+      for (let i = 1; i <= 28; i++) {
+        const w = eveningMin(oura.byDate.get(addDays(d.date, -i))?.wake);
+        if (w != null) prior.push(w);
+      }
+      const w = eveningMin(o.wake);
+      if (w != null && prior.length >= 10) {
+        prior.sort((a, b) => a - b);
+        d.f['oura.wakeOffMin'] = Math.abs(w - prior[Math.floor(prior.length / 2)]);
+      }
+    }
     if (hasWorkouts && (o || walks.has(d.date))) {
       d.f['oura.walkMin'] = walks.get(d.date) ?? 0;
       d.f['oura.eveningWalk'] = evening.has(d.date) ? 1 : null;
@@ -149,19 +168,29 @@ function buildFood(snapshot: Snapshot): FoodModel {
 function mergeFood(days: DayRow[], food: FoodModel, bigDayKcal: number): void {
   const container = containerByDay(food.portions, food.patterns);
   const drinks = drinksByDay(food.drinks);
+  const usual = usualPortions(food.portions, food.patterns);
+  const overUsual = new Set(food.portions.filter((p) => groupOf(p.food, food.patterns) !== CREAM_COFFEE && usual.has(p.food) && p.kcal > 1.5 * usual.get(p.food)!).map((p) => p.date));
+  const lateTea = new Map<IsoDate, number>();
+  for (const x of food.drinks) if (x.kind === 'Tea' && (toMin(x.time) ?? 0) >= 19 * 60) lateTea.set(x.date, (lateTea.get(x.date) ?? 0) + x.ml);
   for (const d of days) {
+    const fh = fastHours(d);
+    if (fh != null) d.f['fast.hours'] = fh;
     const fd = food.byDate.get(d.date);
     if (fd) {
       Object.assign(d.f, { 'food.netCarbs': fd.netCarbs, 'food.fibre': fd.fibre, 'food.kcal': fd.kcal });
       if (fd.kcal != null && fd.kcal >= FULL_DAY_KCAL) {
         const c = container.get(d.date)?.kcal ?? 0;
         d.f['food.containerKcal'] = c;
-        d.f['food.bigDay'] = c >= bigDayKcal ? 1 : null;
+        // 1 or 0 on fully logged days only, so part-logged days drop out of tests.
+        d.f['food.bigDay'] = c >= bigDayKcal ? 1 : 0;
+        d.f['food.wentBack'] = container.get(d.date)?.wentBack ? 1 : 0;
+        d.f['food.overUsual'] = overUsual.has(d.date) ? 1 : 0;
+        d.f['food.creamKcal'] = container.get(d.date)?.cream ?? 0;
       }
     }
     const dr = drinks.get(d.date);
     if (dr) {
-      Object.assign(d.f, { 'drink.totalMl': dr.total, 'drink.coffeeMl': dr.coffee, 'drink.lateMl': dr.after20, 'drink.lastCoffee': dr.lastCoffee });
+      Object.assign(d.f, { 'drink.totalMl': dr.total, 'drink.coffeeMl': dr.coffee, 'drink.lateMl': dr.after20, 'drink.lastCoffee': dr.lastCoffee, 'drink.lateTeaMl': lateTea.get(d.date) ?? 0 });
     }
   }
 }

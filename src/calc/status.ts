@@ -4,6 +4,7 @@ import type { Model } from '../data/store';
 import { isDone, type RoadmapItem } from '../data/roadmap';
 import { bpPage } from './bp';
 import { firstMonths, fromHistory } from './journeys';
+import { retestsDue } from './testKinds';
 
 // The Status page: what needs updating, what's missing, and what's planned.
 // Everything is worked out from the loaded sheet, so it is always current.
@@ -151,6 +152,10 @@ export function buildStatus(model: Model, today: IsoDate): Status {
     } else if (t.start <= today && t.end >= today) {
       updates.push({ key: `test-${t.id}`, label: `Test: ${t.name}`, how: 'Running', level: 'ok', value: `Until ${formatShort(t.end)}`, href: `#/tests/${t.id}` });
     }
+  }
+
+  for (const { test: t, dueSince } of retestsDue(model.tests, today)) {
+    updates.push({ key: `retest-${t.id}`, label: `Retest: ${t.name}`, how: `Every ${t.retestAfterDays} days · Tests`, level: 'due', value: 'Run again', sub: `due ${formatShort(dueSince)}`, href: `#/tests/new?again=${t.id}` });
   }
 
   // ---- missing ----

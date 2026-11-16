@@ -7,6 +7,8 @@ import { StatusBar } from '../ui/StatusBar';
 import { LineChart } from '../ui/LineChart';
 import { fmt, shortDate, signed } from '../ui/format';
 import { IconPlus } from '../ui/icons';
+import { retestsDue } from '../calc/testKinds';
+import { AlertView, EventView, HistoryView, cardInfo, ruleText, sourceLabel } from './testViews';
 
 const pillClass = (r: Result) => (r.verdict === 'clear' ? 'strong' : r.verdict === 'leaning' ? 'good' : r.verdict === 'early' ? 'warn' : '');
 
@@ -18,6 +20,8 @@ export function TestsPage({ sub }: { sub?: string }) {
 
 function bucket(t: TestDef, today: string): 'Active' | 'Planned' | 'Done' {
   if (/done|answered/i.test(t.status) || (t.end && t.end < today)) return 'Done';
+  if (t.kind === 'planned') return 'Planned';
+  if (t.kind === 'alert' || t.kind === 'history') return 'Active';
   if (!t.start || t.start > today) return 'Planned';
   return 'Active';
 }
@@ -30,7 +34,8 @@ function TestList() {
   const shown = tests.filter((t) => filter === 'All' || bucket(t, today) === filter);
   const groups = [...new Set(shown.map((t) => t.category))];
   // Warn when two active tests overlap: one change at a time keeps both readable.
-  const active = tests.filter((t) => bucket(t, today) === 'Active' && t.kind === 'compare' && !/always/i.test(t.notes));
+  const active = tests.filter((t) => bucket(t, today) === 'Active' && t.kind === 'compare' && !!t.end && !/always/i.test(t.notes));
+  const retests = filter === 'Active' || filter === 'All' ? retestsDue(tests, today) : [];
   return (
     <div class="page" style={{ maxWidth: '900px' }}>
       <div class="between">
@@ -41,12 +46,29 @@ function TestList() {
       <div class="seg" role="group" aria-label="Filter">
         {(['Active', 'Planned', 'Done', 'All'] as const).map((f) => <button key={f} aria-pressed={filter === f ? 'true' : 'false'} onClick={() => setFilter(f)}>{f}</button>)}
       </div>
+      {retests.map(({ test: t, dueSince }) => (
+        <div class="banner stack" key={`re-${t.id}`} style={{ gap: '6px' }}>
+          <b>Time to retest: {t.name}</b>
+          <span>Round {t.round} ended {shortDate(t.end)}; you asked to check again after {t.retestAfterDays} days (due {shortDate(dueSince)}).</span>
+          <a class="btn" href={`#/tests/new?again=${t.id}`} style={{ alignSelf: 'flex-start' }}>Start round {t.round + 1}</a>
+        </div>
+      ))}
       {active.length > 1 && <div class="alert"><b>Overlap</b><p>{active.length} tests are running at once. One change at a time keeps each result readable.</p></div>}
       {!shown.length && <div class="card muted">No {filter === 'All' ? '' : filter.toLowerCase() + ' '}tests yet. Tap New test to add one; it's saved as a row in the Tests tab of your sheet.</div>}
       {groups.map((g) => (
         <div class="stack" key={g}>
           <div class="small muted" style={{ fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase' }}>{g}</div>
           {shown.filter((t) => t.category === g).map((t) => {
+            if (t.kind !== 'compare' && model) {
+              const c = cardInfo(t, model, today);
+              return (
+                <a key={t.id} class="card stack" href={`#/tests/${t.id}`} style={{ color: 'inherit', gap: '8px' }}>
+                  <div class="between"><b>{t.name}</b><span class={`status-pill ${c.pillClass}`}>{c.pill}</span></div>
+                  <div class="small muted">{c.sub}</div>
+                  {c.progress && <div class="row"><div class="progress" style={{ flex: 1 }}><div style={{ width: `${c.progress.pct * 100}%` }} /></div><span class="small muted">{c.progress.label}</span></div>}
+                </a>
+              );
+            }
             const r = model ? evaluate(t, model.byDate, today) : null;
             const need = t.daysEachSide || 7;
             const pct = r ? Math.min(1, Math.min(r.test.length, r.comparison.length) / need) : 0;
@@ -72,11 +94,23 @@ function TestDetail({ id }: { id: string }) {
   const t = model?.tests.find((x) => x.id === id);
   if (!model || !t) return <div class="page"><a href="#/tests">‹ Tests</a><div class="card muted">Test not found.</div></div>;
   const today = todayIso();
+  if (t.kind !== 'compare') {
+    const View = t.kind === 'event' ? EventView : t.kind === 'alert' ? AlertView : t.kind === 'history' ? HistoryView : null;
+    return (
+      <div class="page" style={{ maxWidth: '900px' }}>
+        <a href="#/tests" style={{ fontWeight: 600, minHeight: '44px', display: 'flex', alignItems: 'center' }}>‹ Tests</a>
+        <h1 style={{ fontSize: '22px' }}>{t.name}</h1>
+        {View ? <View t={t} model={model} /> : <div class="card stack" style={{ gap: '6px' }}><b>{t.status || 'Planned'}</b><span class="muted">{t.notes || 'Nothing to read yet.'}</span></div>}
+        {t.kind === 'event' && <a class="btn" href={`#/tests/new?again=${t.id}`}>Run another round</a>}
+        {t.notes && View && <div class="small muted">Notes: {t.notes}</div>}
+      </div>
+    );
+  }
   const outcome = OUTCOMES.find((o) => o.id === t.outcome);
   const r = evaluate(t, model.byDate, today);
   const rounds = model.tests.filter((x) => x.name === t.name).sort((a, b) => a.round - b.round).map((x) => ({ t: x, r: evaluate(x, model.byDate, today) }));
-  const rule = t.testRule ? `${RULE_LABELS[t.testRule as Rule]}${t.testValue ? ` ${t.testValue}` : ''}` : '';
-  const source = t.testSource.replace(/^(field|supp|ex):/, '');
+  const rule = ruleText(t);
+  const source = sourceLabel(t.testSource);
   const unit = outcome?.unit ? ` ${outcome.unit}` : '';
   const sideLabel = r.better === 'test' ? 'test days better' : 'comparison days better';
   return (
@@ -141,6 +175,7 @@ function NewTest() {
     end: '',
     daysEachSide: String(base?.daysEachSide ?? 7),
     notes: '',
+    retest: String(base?.retestAfterDays || ''),
   });
   const [saving, setSaving] = useState(false);
   if (!model) return <div class="page"><StatusBar /></div>;
@@ -166,13 +201,13 @@ function NewTest() {
         id: newTestId(model.tests),
         name: f.name.trim(),
         category: f.category,
-        kind: 'compare',
+        kind: base?.kind ?? 'compare',
         status: 'Planned',
         round: base ? Math.max(...model.tests.filter((x) => x.name === base.name).map((x) => x.round)) + 1 : 1,
         testSource: f.testSource,
         testRule: rule,
         testValue: f.testValue,
-        compare: 'all other days',
+        compare: base?.compare ?? 'all other days',
         outcome: f.outcome,
         readWhen: f.readWhen,
         better: f.better,
@@ -180,6 +215,7 @@ function NewTest() {
         end: f.end || undefined,
         daysEachSide: Number(f.daysEachSide) || 7,
         notes: f.notes,
+        retestAfterDays: Number(f.retest) || 0,
       });
       toast('Test saved to your sheet.');
       location.hash = '#/tests';
@@ -222,6 +258,7 @@ function NewTest() {
           <label class="field">End (optional)<input type="date" value={f.end} onInput={set('end')} /></label>
           <label class="field">Days each side<input inputMode="numeric" value={f.daysEachSide} onInput={set('daysEachSide')} /></label>
         </div>
+        <label class="field">Remind me to run it again after (days, optional)<input inputMode="numeric" value={f.retest} onInput={set('retest')} placeholder="e.g. 90" /></label>
         <label class="field">Notes<input value={f.notes} onInput={set('notes')} /></label>
       </div>
       <div class="banner">Preview from the last 6 months: {preview.test} days would have counted as test days and {preview.comp} as comparison days.</div>

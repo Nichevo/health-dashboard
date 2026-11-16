@@ -108,7 +108,7 @@ describe('settings and tests tabs', () => {
     expect(s.stepsTarget).toBe(8000);
   });
   it('round-trips a test row', () => {
-    const t = { id: 't1', name: 'Sample', category: 'Fitness', kind: 'compare' as const, status: 'Planned', round: 1, testSource: 'Alpha', testRule: 'marked' as const, testValue: '', compare: 'all other days', outcome: 'sleep_score', readWhen: 'that_night' as const, better: 'higher' as const, start: '2026-12-01', end: '', daysEachSide: 7, notes: '' };
+    const t = { id: 't1', name: 'Sample', category: 'Fitness', kind: 'compare' as const, status: 'Planned', round: 1, testSource: 'Alpha', testRule: 'marked' as const, testValue: '', compare: 'all other days', outcome: 'sleep_score', readWhen: 'that_night' as const, better: 'higher' as const, start: '2026-12-01', end: '', daysEachSide: 7, notes: '', retestAfterDays: 0 };
     const [parsed] = parseTests([['id', 'name', 'category', 'kind', 'status', 'round', 'test_source', 'test_rule', 'test_value', 'compare', 'outcome', 'read_when', 'better', 'start', 'end', 'days_each_side', 'notes'], testToRow(t)]);
     expect(parsed).toMatchObject({ ...t, end: undefined, row: 2 });
   });
