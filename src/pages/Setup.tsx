@@ -4,7 +4,7 @@ import { useApp } from '../state';
 import { clientId, hasSignedInBefore } from '../google/auth';
 import { findHealthSheets, listSpreadsheets, type SheetFile } from '../google/drive';
 import { parseSheetId } from '../google/sheets';
-import { SETTING_SPECS } from '../data/settings';
+import { SETTING_SPECS, date as settingDate } from '../data/settings';
 import { TRACKING_FIELDS } from '../data/fields';
 import { clearLocalConfig } from '../data/local';
 import { todayIso } from '../data/dates';
@@ -19,7 +19,12 @@ export function SetupPage() {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (model) setValues(Object.fromEntries(SETTING_SPECS.map((s) => [s.key, model.settings.raw[s.key] ?? s.default ?? ''])));
+    // A date saved from here becomes a real date cell, which reads back as a day
+    // number; the date box needs yyyy-mm-dd or it shows empty (and saving again would clear it).
+    if (model) setValues(Object.fromEntries(SETTING_SPECS.map((s) => {
+      const v = model.settings.raw[s.key] ?? s.default ?? '';
+      return [s.key, s.kind === 'date' ? (settingDate(v) ?? v) : v];
+    })));
   }, [model]);
 
   const connect = async () => {

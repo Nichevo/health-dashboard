@@ -105,7 +105,8 @@ function pos(v: string | undefined): number | undefined {
   return n != null && n > 0 ? n : undefined;
 }
 
-function date(v: string | undefined): IsoDate | undefined {
+/** Reads a date setting however the sheet holds it: ISO text, a date cell, or d/m/yyyy. */
+export function date(v: string | undefined): IsoDate | undefined {
   if (!v) return undefined;
   const t = v.trim();
   if (isIsoDate(t)) return t;
