@@ -2,7 +2,8 @@ import { useState } from 'preact/hooks';
 import { useApp } from '../../state';
 import { daysBetween, todayIso } from '../../data/dates';
 import { HISTORY_COLUMNS } from '../../data/oura';
-import { atDay, byDay, byWeek, firstMonths, fromHistory, fromTracking, habits, lastDays, type Habits, type Journey } from '../../calc/journeys';
+import { atDay, byDay, byWeek, firstMonths, firstWeeks, fromHistory, fromTracking, habits, lastDays, nightSummary, nightWeeks, type Habits, type Journey, type NightLookup, type NightSummary } from '../../calc/journeys';
+import { sleepHours } from '../../calc/oura';
 import { SeriesChart, Legend, type Series } from '../../ui/SeriesChart';
 import { fmt, monthYear, shortDate, signed, tone } from '../../ui/format';
 import { Card } from './common';
@@ -18,6 +19,88 @@ const HABIT_ROWS: { label: string; get: (h: Habits) => number | null; dp: number
 ];
 
 export function JourneysTopic() {
+  const [what, setWhat] = useState<'weight' | 'sleep'>('weight');
+  return (
+    <>
+      <div class="seg wide" role="group" aria-label="Compare">
+        <button aria-pressed={what === 'weight' ? 'true' : 'false'} onClick={() => setWhat('weight')}>Weight</button>
+        <button aria-pressed={what === 'sleep' ? 'true' : 'false'} onClick={() => setWhat('sleep')}>Sleep and heart</button>
+      </div>
+      {what === 'weight' ? <WeightJourneys /> : <SleepJourneys />}
+    </>
+  );
+}
+
+const SLEEP_ROWS: { label: string; get: (s: NightSummary) => string }[] = [
+  { label: 'In bed', get: (s) => fmt(s.inBed, 1, 'h') },
+  { label: 'Asleep', get: (s) => fmt(s.asleep, 1, 'h') },
+  { label: 'Lowest HR (Oura)', get: (s) => fmt(s.lowestHr, 0) },
+  { label: 'Waking HR (phone)', get: (s) => fmt(s.morningHr, 0) },
+  { label: 'Morning BP', get: (s) => (s.bpSys != null && s.bpDia != null ? `${fmt(s.bpSys, 0)}/${fmt(s.bpDia, 0)}` : '–') },
+];
+
+function SleepJourneys() {
+  const { model } = useApp();
+  if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  const s = model.settings;
+  const start = s.ketoRestart ?? s.journeyStart;
+  if (!start) return <div class="card muted">Set your latest restart date in Settings to compare journeys.</div>;
+  const night: NightLookup = (d) => {
+    const o = model.oura.byDate.get(d);
+    return o ? { inBed: o.nightOk && o.inBedMin != null && o.inBedMin >= 180 ? o.inBedMin / 60 : null, asleep: sleepHours(o), lowestHr: o.lowestHr } : undefined;
+  };
+  const all: Journey[] = [fromTracking(model.days, start, 'Now'), ...fromHistory(model.history, night)];
+  const tones = new Map(all.map((j, i) => [j.name, TONES[i % TONES.length]]));
+  const sums = all.map((j) => ({ j, s: nightSummary(firstWeeks(j)) }));
+  const weeksIn = Math.min(12, Math.max(1, Math.floor(daysBetween(start, todayIso()) / 7) + 1));
+  const asleepNow = nightSummary(firstWeeks(all[0], weeksIn)).asleep;
+  const others = all.slice(1).map((j) => ({ j, v: nightSummary(firstWeeks(j, weeksIn)).asleep })).filter((x) => x.v != null);
+  const line = (key: 'asleep' | 'lowestHr' | 'morningHr', dash = (i: number) => i >= 2): Series[] =>
+    all.map((j, i) => ({ name: j.name, tone: tones.get(j.name)!, kind: 'line' as const, dashed: dash(i), withDots: true, points: nightWeeks(j, key) })).filter((x) => x.points.length >= 2);
+  const asleep = line('asleep');
+  const hr = [...line('lowestHr'), ...line('morningHr').map((x) => ({ ...x, dashed: true }))];
+  const noAsleep = all.filter((j) => !j.current && nightWeeks(j, 'asleep').length < 2 && nightWeeks(j, 'inBed').length >= 2).map((j) => j.name);
+  return (
+    <>
+      <Card title="Sleep and heart vs before">
+        <p style={{ margin: 0 }}>
+          {asleepNow != null ? <>First {weeksIn} {weeksIn === 1 ? 'week' : 'weeks'} of this restart: <b>{fmt(asleepNow, 1, 'h')}</b> asleep a night.</> : <>No Oura nights since the restart yet.</>}
+          {others.map(({ j, v }) => <span key={j.name}> At the same point {j.name} was <b>{fmt(v, 1, 'h')}</b>.</span>)}
+        </p>
+      </Card>
+      <Card title="Hours asleep, by week since each start" note={`Weeks with 3 or more nights.${noAsleep.length ? ` ${noAsleep.join(' and ')} only has time in bed (the sleep app then couldn't tell asleep from awake), so it is in the table but not here.` : ''}`}>
+        {asleep.length ? (
+          <>
+            <SeriesChart label="Hours asleep by week since each start" series={asleep} xFormat={(x) => `week ${x + 1}`} yFormat={(v) => v.toFixed(1)} unit="h" yLines={[{ y: 7, label: '7 h' }]} height={200} />
+            <Legend items={asleep.map((x) => ({ name: x.name, tone: x.tone }))} />
+          </>
+        ) : <p class="muted small">Not enough nights yet.</p>}
+      </Card>
+      <Card title="First 12 weeks of each journey" note="Now and 2019 on come from your Oura ring (lowest heart rate overnight). Earlier years come from the History tab (sleep app, heart rate taken by phone on waking). The two heart rates are measured differently, so compare each only with its own kind. BP needs 3 or more readings.">
+        <div class="table-wrap">
+          <table class="data">
+            <thead><tr><th />{sums.map(({ j }) => <th class="num" key={j.name}>{j.name}</th>)}</tr></thead>
+            <tbody>
+              {SLEEP_ROWS.map((r) => (
+                <tr key={r.label}><td>{r.label}</td>{sums.map(({ j, s: x }, i) => <td class="num" key={j.name}>{i === 0 ? <b>{r.get(x)}</b> : r.get(x)}</td>)}</tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+      <Card title="Heart rate across each journey" note="Weekly average. Solid = Oura's lowest overnight; dashed = taken by phone on waking. Look at the slope, not the level: falling usually means fitter and lighter.">
+        {hr.length ? (
+          <>
+            <SeriesChart label="Weekly heart rate by week since each start" series={hr} xFormat={(x) => `week ${x + 1}`} yFormat={(v) => v.toFixed(0)} unit="bpm" height={200} />
+            <Legend items={hr.map((x) => ({ name: x.name, tone: x.tone }))} />
+          </>
+        ) : <p class="muted small">Not enough nights yet.</p>}
+      </Card>
+    </>
+  );
+}
+
+function WeightJourneys() {
   const { model } = useApp();
   const [view, setView] = useState<'restart' | 'journey'>('restart');
   if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
@@ -97,7 +180,7 @@ export function JourneysTopic() {
         <Card title="Add your earlier journeys">
           <p class="small" style={{ margin: 0 }}>
             Earlier journeys come from a tab called <b>History</b> in your sheet, one row per day, with these columns: {HISTORY_COLUMNS.join(', ')}.
-            Only Journey, Date and Weight are needed. Name each journey in the Journey column (for example 2020), and it appears here.
+            Only Journey, Date and Weight are needed; the sleep and heart columns are optional. Name each journey in the Journey column (for example 2020), and it appears here.
           </p>
         </Card>
       )}

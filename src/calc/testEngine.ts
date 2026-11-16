@@ -58,10 +58,23 @@ export const OUTCOMES: OutcomeDef[] = [
   { id: 'fodmap_same', label: 'FODMAP points that day', better: 'lower', value: (b, d) => numAt(b, d, 'fodmap') },
   { id: 'kcal_same', label: 'Calories that day (FatSecret)', better: 'lower', unit: 'kcal', value: (b, d) => numAt(b, d, 'food.kcal') },
   { id: 'container_kcal_same', label: 'Container-food calories that day', better: 'lower', unit: 'kcal', value: (b, d) => numAt(b, d, 'food.containerKcal') },
+  // From the Ottai Glucose tab (glucose.*). Day figures are Full days only.
+  { id: 'glucose_avg_same', label: 'Average glucose that day', better: 'lower', unit: 'mmol/L', value: (b, d) => numAt(b, d, 'glucose.avg') },
+  { id: 'glucose_high_same', label: 'Highest glucose that day', better: 'lower', unit: 'mmol/L', value: (b, d) => numAt(b, d, 'glucose.high') },
+  { id: 'glucose_low_same', label: 'Lowest glucose that day', better: 'higher', unit: 'mmol/L', value: (b, d) => numAt(b, d, 'glucose.low') },
+  { id: 'glucose_in_range_same', label: 'Time in range (3.9–7.8) that day', better: 'higher', unit: '%', value: (b, d) => numAt(b, d, 'glucose.inRange') },
+  { id: 'glucose_breakfast_rise', label: 'Glucose rise after breakfast', better: 'lower', unit: 'mmol/L', value: (b, d) => numAt(b, d, 'glucose.breakfastRise') },
+  { id: 'glucose_lunch_rise', label: 'Glucose rise after lunch', better: 'lower', unit: 'mmol/L', value: (b, d) => numAt(b, d, 'glucose.lunchRise') },
+  { id: 'glucose_dinner_rise', label: 'Glucose rise after dinner', better: 'lower', unit: 'mmol/L', value: (b, d) => numAt(b, d, 'glucose.dinnerRise') },
+  { id: 'glucose_snack_rise', label: 'Glucose rise after a snack', better: 'lower', unit: 'mmol/L', value: (b, d) => numAt(b, d, 'glucose.snackRise') },
+  { id: 'glucose_lunch_peak', label: 'Glucose peak after lunch', better: 'lower', unit: 'mmol/L', value: (b, d) => numAt(b, d, 'glucose.lunchPeak') },
 ];
 
+/** Outcomes that only make sense on CGM days; left out of side effects unless the test is about glucose. */
+export const GLUCOSE_OUTCOMES = new Set(OUTCOMES.filter((o) => o.id.startsWith('glucose_')).map((o) => o.id));
+
 /** Outcomes still to come in later phases; listed so tests can be planned now. */
-export const COMING_OUTCOMES = ['Glucose rise (CGM)'];
+export const COMING_OUTCOMES: string[] = [];
 
 /** Oura values merged into each Tracking day, usable as test sources too. */
 export const OURA_SOURCES: { key: string; label: string }[] = [
@@ -88,6 +101,8 @@ export const FOOD_SOURCES: { key: string; label: string; kind: 'flag' | 'number'
   { key: 'food.overUsual', label: 'A portion over 1.5× usual', kind: 'flag' },
   { key: 'food.creamKcal', label: 'Cream coffee kcal', kind: 'number' },
   { key: 'fast.hours', label: 'Fast hours', kind: 'number' },
+  { key: 'glucose.avg', label: 'Average glucose (CGM)', kind: 'number' },
+  { key: 'glucose.high', label: 'Highest glucose (CGM)', kind: 'number' },
 ];
 
 export interface SourceOption {
@@ -113,6 +128,19 @@ const toMinutes = (t: string) => {
 
 const ABSENT_IS_NO = new Set(['oura.eveningWalk']);
 
+/** "2026-11-15, 2026-11-17" → ISO dates. */
+export const dateList = (v: string): IsoDate[] => v.split(/[,;\s]+/).map((x) => x.trim()).filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x));
+
+/**
+ * Comparison days limited to a date range, from the compare column:
+ * "from 2026-05-27 to 2026-06-09". Only the comparison side is limited, so
+ * a test day can be set against an earlier stretch (e.g. a past sensor).
+ */
+export function compareDates(compare: string): { from: IsoDate; to: IsoDate } | null {
+  const m = compare.trim().toLowerCase().match(/^from\s+(\d{4}-\d{2}-\d{2})\s+to\s+(\d{4}-\d{2}-\d{2})$/);
+  return m ? { from: m[1], to: m[2] } : null;
+}
+
 /**
  * A comparison limit from the Tests tab's compare column, e.g. "below 100":
  * days outside it are left out on both sides.
@@ -130,6 +158,8 @@ export function matches(day: DayRow | undefined, source: string, rule: Rule | ''
   const [kind, key] = [source.slice(0, source.indexOf(':')), source.slice(source.indexOf(':') + 1)];
   if (kind === 'supp') return day.supps[key] ?? null;
   if (kind === 'ex') return Object.values(day.ex).some((e) => (e.actual ?? 0) > 0);
+  // Planned days: "days:<what>" with rule on_dates and a list of dates.
+  if (kind === 'days') return dateList(value).includes(day.date);
   const v = day.f[key];
   // Most missing values mean "no data that day"; an evening walk is the exception.
   if (v == null) return rule === 'marked' && ABSENT_IS_NO.has(key) ? false : null;
@@ -163,6 +193,8 @@ export interface Result {
   better: 'test' | 'comparison' | null;
   /** Running gap as days were added (for "how the answer firmed up"). */
   running: { date: IsoDate; gap: number; lo: number; hi: number }[];
+  /** A short planned test, read by whether the two sides overlap. */
+  small?: boolean;
 }
 
 function stats(test: number[], comp: number[]) {
@@ -184,10 +216,12 @@ export function evaluate(t: Pick<TestDef, 'testSource' | 'testRule' | 'testValue
   const comp: number[] = [];
   const running: Result['running'] = [];
   const limit = compareFilter(t.compare ?? '');
+  const range = compareDates(t.compare ?? '');
   for (let d = t.start; d <= end; d = addDays(d, 1)) {
     const m = matches(byDate.get(d), t.testSource, t.testRule, t.testValue);
     if (m == null) continue;
     if (limit && matches(byDate.get(d), t.testSource, limit.rule, limit.value) !== true) continue;
+    if (!m && range && (d < range.from || d > range.to)) continue;
     const v = outcome.value(byDate, d);
     if (v == null) continue;
     (m ? test : comp).push(v);
@@ -202,6 +236,17 @@ export function evaluate(t: Pick<TestDef, 'testSource' | 'testRule' | 'testValue
   let better: Result['better'] = null;
   if (test.length >= 3 && comp.length >= 3) verdict = 'early';
   const need = t.daysEachSide || 7;
+  // A short planned test (3 days or fewer a side) can't use the usual
+  // uncertainty, so it only leans when every test day beats every other day.
+  if (need <= 3 && test.length >= need && comp.length >= need) {
+    const hi = (xs: number[]) => Math.max(...xs);
+    const lo = (xs: number[]) => Math.min(...xs);
+    const testHigher = lo(test) > hi(comp);
+    const testLower = hi(test) < lo(comp);
+    verdict = testHigher || testLower ? 'leaning' : 'none';
+    if (verdict === 'leaning') better = testHigher === (want === 'higher') ? 'test' : 'comparison';
+    return { test, comparison: comp, testMean: s.tm, compMean: s.cm, gap: s.gap, se: s.se, z: s.z, verdict, better, running, small: true };
+  }
   if (test.length >= need && comp.length >= need && s.z != null) {
     const az = Math.abs(s.z);
     verdict = az >= 2 ? 'clear' : az >= 1 ? 'leaning' : 'none';

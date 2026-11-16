@@ -4,7 +4,7 @@ import { otherEffects, type Answer, type Effect } from '../calc/answers';
 import type { Model } from '../data/store';
 import { RULE_LABELS, type Rule, type TestDef } from '../data/tests';
 import { TRACKING_FIELDS } from '../data/fields';
-import { FOOD_SOURCES, OURA_SOURCES } from '../calc/testEngine';
+import { FOOD_SOURCES, OURA_SOURCES, dateList } from '../calc/testEngine';
 import { RECOVERY, evaluateAlert, evaluateEvent, illness, seasonal, supplementMarkers, type AlertResult, type EventResult } from '../calc/testKinds';
 import { READ_LABEL } from '../calc/food';
 import { LineChart } from '../ui/LineChart';
@@ -25,7 +25,7 @@ const EXTRA_LABELS: Record<string, string> = {
 
 export function sourceLabel(id: string): string {
   const [kind, key] = [id.slice(0, id.indexOf(':')), id.slice(id.indexOf(':') + 1)];
-  if (kind === 'supp') return key;
+  if (kind === 'supp' || kind === 'days') return key;
   if (EXTRA_LABELS[key]) return EXTRA_LABELS[key];
   if (key === 'oura.sleepScore') return 'Sleep score';
   if (kind === 'ex') return 'Any strength exercise';
@@ -37,6 +37,7 @@ const FLAGS = new Set(FOOD_SOURCES.filter((f) => f.kind === 'flag').map((f) => `
 export const ruleText = (t: Pick<TestDef, 'testRule' | 'testValue' | 'testSource'>) => {
   // Yes/no values read better as "yes" or "no" than "at least 1" / "below 1".
   if (FLAGS.has(t.testSource) && t.testValue === '1') return t.testRule === 'at_least' ? '(yes)' : t.testRule === 'below' ? '(no)' : '';
+  if (t.testRule === 'on_dates') return `on ${dateList(t.testValue).map((d) => shortDate(d)).join(', ')}`;
   return t.testRule ? `${RULE_LABELS[t.testRule as Rule]}${t.testValue && t.testRule !== 'marked' ? ` ${t.testValue}` : ''}` : '';
 };
 const per = (n: number, unit: string) => `${n} ${n === 1 ? unit.replace(/s$/, '') : unit}`;
@@ -47,7 +48,7 @@ const changeText = (a: AlertResult) => (a.change == null ? '–' : a.pct ? `${si
 /** What the list card shows for a test that isn't a compare test. */
 export function cardInfo(t: TestDef, model: Model, today: IsoDate): { pill: string; pillClass: string; sub: string; progress?: { pct: number; label: string } } {
   if (t.kind === 'event') {
-    const r = evaluateEvent(t, model.byDate, today);
+    const r = evaluateEvent(t, model.testByDate, today);
     const rec = RECOVERY.find((x) => x.id === t.outcome);
     return {
       pill: r.status === 'not_started' ? (t.start && t.start > today ? `Starts ${shortDate(t.start)}` : 'No events yet') : r.status === 'enough' ? 'Enough data' : `${r.counted} of ${r.target} events`,
@@ -57,7 +58,7 @@ export function cardInfo(t: TestDef, model: Model, today: IsoDate): { pill: stri
     };
   }
   if (t.kind === 'alert') {
-    const a = evaluateAlert(t, model.byDate, today);
+    const a = evaluateAlert(t, model.testByDate, today);
     return {
       pill: a.state === 'rising' ? 'Rising' : a.state === 'quiet' ? 'Quiet' : 'No data',
       pillClass: a.state === 'rising' ? 'bad' : a.state === 'quiet' ? 'good' : '',
@@ -70,7 +71,7 @@ export function cardInfo(t: TestDef, model: Model, today: IsoDate): { pill: stri
 
 export function EventView({ t, model }: { t: TestDef; model: Model }) {
   const today = todayIso();
-  const r: EventResult = evaluateEvent(t, model.byDate, today);
+  const r: EventResult = evaluateEvent(t, model.testByDate, today);
   const rec = RECOVERY.find((x) => x.id === t.outcome);
   const unit = rec?.unit ?? 'days';
   const done = r.events.filter((e) => !e.waiting && e.days != null).map((e) => e.days!);
@@ -99,7 +100,7 @@ export function EventView({ t, model }: { t: TestDef; model: Model }) {
 }
 
 export function AlertView({ t, model }: { t: TestDef; model: Model }) {
-  const a = evaluateAlert(t, model.byDate, todayIso());
+  const a = evaluateAlert(t, model.testByDate, todayIso());
   const roll = a.series.map((s, i) => {
     const w = a.series.slice(Math.max(0, i - 6), i + 1).map((x) => x.value).filter((v): v is number => v != null);
     return { date: s.date, dot: s.value, line: w.length ? w.reduce((x, y) => x + y, 0) / w.length : null };
@@ -200,7 +201,7 @@ export function AnswerBanner({ a }: { a: Answer }) {
 const READ_WORD = (e: Effect) => (e.verdict === 'better' ? (e.read === 'clear' ? 'Better' : 'Leaning better') : e.verdict === 'worse' ? (e.read === 'clear' ? 'Worse' : 'Leaning worse') : e.read === 'few' ? 'Too few' : '–');
 
 export function EffectsTable({ t, model }: { t: TestDef; model: Model }) {
-  const rows = otherEffects(t, model.byDate, todayIso());
+  const rows = otherEffects(t, model.testByDate, todayIso());
   if (!rows.length) return null;
   const dp = (e: Effect) => (Math.abs(e.test ?? 0) >= 100 || Math.abs(e.other ?? 0) >= 100 ? 0 : e.unit === 'kg' ? 2 : 1);
   return (
@@ -227,13 +228,13 @@ const EVENT_TONES = ['var(--accent)', 'var(--goal)', 'var(--good)', 'var(--s4, #
 
 /** One line per event: the value each morning after, relative to the event morning. */
 export function EventLines({ t, model }: { t: TestDef; model: Model }) {
-  const r = evaluateEvent(t, model.byDate, todayIso());
+  const r = evaluateEvent(t, model.testByDate, todayIso());
   const key = t.outcome === 'ketosis_back' ? 'ketosis' : 'weight';
   const evs = r.events.slice(0, 6).map((e) => {
-    const base = model.byDate.get(e.date)?.f[key];
+    const base = model.testByDate.get(e.date)?.f[key];
     const pts: { k: number; v: number }[] = [];
     for (let k = 0; k <= 7; k++) {
-      const v = model.byDate.get(addDays(e.date, k))?.f[key];
+      const v = model.testByDate.get(addDays(e.date, k))?.f[key];
       if (typeof v === 'number' && (key === 'ketosis' || typeof base === 'number')) pts.push({ k, v: key === 'ketosis' ? v : v - (base as number) });
     }
     return { date: e.date, pts };
@@ -268,7 +269,7 @@ export function EventLines({ t, model }: { t: TestDef; model: Model }) {
 
 /** A small line of the alert's 56 days, with a mark where the two windows meet. */
 export function Spark({ t, model }: { t: TestDef; model: Model }) {
-  const a = evaluateAlert(t, model.byDate, todayIso());
+  const a = evaluateAlert(t, model.testByDate, todayIso());
   const pts = a.series.map((s, i) => ({ i, v: s.value })).filter((p): p is { i: number; v: number } => p.v != null);
   if (pts.length < 4) return null;
   const W = 120, H = 32;

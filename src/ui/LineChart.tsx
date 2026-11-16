@@ -17,12 +17,20 @@ interface Props {
   unit?: string;
   label: string;
   format?: (n: number) => string;
+  /** Shaded date ranges (life events). */
+  bands?: Band[];
+}
+
+export interface Band {
+  x0: number;
+  x1: number;
+  kind: string;
 }
 
 const PAD = { l: 36, r: 10, t: 10, b: 22 };
 
 /** Dots plus a line with gaps, an optional dashed goal, and tap/hover to read values. */
-export function LineChart({ points, goal, height = 220, unit = '', label, format = (n) => n.toFixed(1) }: Props) {
+export function LineChart({ points, goal, height = 220, unit = '', label, format = (n) => n.toFixed(1), bands = [] }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -69,7 +77,7 @@ export function LineChart({ points, goal, height = 220, unit = '', label, format
       cur += `${cmd}${sx(xs[i]).toFixed(1)},${sy(p.line).toFixed(1)}`;
     });
     if (cur) paths.push(cur);
-    return { xs, sx, sy, paths, ticks, H };
+    return { xs, sx, sy, paths, ticks, H, x0, x1 };
   }, [points, goal, height, W]);
 
   if (!geo) return <div ref={box} class="muted small">No data yet.</div>;
@@ -110,6 +118,7 @@ export function LineChart({ points, goal, height = 220, unit = '', label, format
             <text x={PAD.l - 6} y={geo.sy(t) + 4} text-anchor="end">{format(t)}</text>
           </g>
         ))}
+        <Bands bands={bands} x0={geo.x0} x1={geo.x1} sx={geo.sx} top={PAD.t} bottom={geo.H - PAD.b} />
         {goal != null && <line class="goal" x1={PAD.l} x2={W - PAD.r} y1={geo.sy(goal)} y2={geo.sy(goal)} />}
         {points.map((p, i) => (p.dot != null ? <circle key={i} class="dot" cx={geo.sx(geo.xs[i])} cy={geo.sy(p.dot)} r={3} /> : null))}
         {geo.paths.map((d, i) => <path key={i} class="line" d={d} />)}
@@ -127,5 +136,25 @@ export function LineChart({ points, goal, height = 220, unit = '', label, format
         )}
       </div>
     </div>
+  );
+}
+
+/** Shaded x-ranges with a kind label; x in the chart's own units, half a unit either side. */
+export function Bands({ bands, x0, x1, sx, top, bottom }: { bands: Band[]; x0: number; x1: number; sx: (x: number) => number; top: number; bottom: number }) {
+  return (
+    <>
+      {bands.map((b, i) => {
+        const a = Math.max(b.x0 - 0.5, x0);
+        const z = Math.min(b.x1 + 0.5, x1);
+        if (z <= a) return null;
+        const w = sx(z) - sx(a);
+        return (
+          <g key={i}>
+            <rect class={`band ${b.kind.toLowerCase()}`} x={sx(a)} y={top} width={Math.max(w, 2)} height={bottom - top} />
+            {w > 34 && <text class="band-label" x={sx(a) + 3} y={top + 11}>{b.kind}</text>}
+          </g>
+        );
+      })}
+    </>
   );
 }

@@ -13,6 +13,15 @@ export interface JourneyDay {
   carbs: number | null;
   ketosis: number | null;
   fastHours: number | null;
+  /** Sleep and heart, from Oura (now and 2019 on) or the History tab's sleep-app columns. */
+  inBed?: number | null;
+  asleep?: number | null;
+  /** Oura's lowest overnight heart rate. */
+  lowestHr?: number | null;
+  /** Heart rate taken on waking (History tab). Never mixed with lowestHr. */
+  morningHr?: number | null;
+  bpSys?: number | null;
+  bpDia?: number | null;
 }
 
 export interface Journey {
@@ -22,6 +31,7 @@ export interface Journey {
   current: boolean;
 }
 
+const okHr = (v: number | null) => (v != null && v >= 35 && v <= 120 ? v : null);
 const okKg = (v: number | null) => (v != null && v >= 40 && v <= 200 ? v : null);
 
 export function fromTracking(days: DayRow[], start: IsoDate, name = 'Now'): Journey {
@@ -32,11 +42,20 @@ export function fromTracking(days: DayRow[], start: IsoDate, name = 'Now'): Jour
     current: true,
     days: days
       .filter((d) => d.date >= start)
-      .map((d) => ({ date: d.date, weight: okKg(n(d.f.weight)), calories: n(d.f.calories), carbs: n(d.f.carbs), ketosis: n(d.f.ketosis), fastHours: n(d.f.fastHours) })),
+      .map((d) => ({
+        date: d.date, weight: okKg(n(d.f.weight)), calories: n(d.f.calories), carbs: n(d.f.carbs), ketosis: n(d.f.ketosis), fastHours: n(d.f.fastHours),
+        inBed: n(d.f['oura.inBedHours']), asleep: n(d.f['oura.sleepHours']), lowestHr: n(d.f['oura.lowestHr']), morningHr: null,
+        bpSys: n(d.f.bpAmSys), bpDia: n(d.f.bpAmDia),
+      })),
   };
 }
 
-export function fromHistory(rows: HistoryDay[]): Journey[] {
+/** Sleep and lowest HR for a date from Oura, used where the History tab has none. */
+export interface NightLookup {
+  (date: IsoDate): { inBed: number | null; asleep: number | null; lowestHr: number | null } | undefined;
+}
+
+export function fromHistory(rows: HistoryDay[], night: NightLookup = () => undefined): Journey[] {
   const by = new Map<string, HistoryDay[]>();
   for (const r of rows) by.set(r.journey, [...(by.get(r.journey) ?? []), r]);
   return [...by.entries()]
@@ -44,7 +63,19 @@ export function fromHistory(rows: HistoryDay[]): Journey[] {
       name,
       start: ds[0].date,
       current: false,
-      days: ds.map((d) => ({ date: d.date, weight: okKg(d.weight), calories: d.calories, carbs: d.carbs, ketosis: d.ketosis, fastHours: d.fastHours })),
+      days: ds.map((d) => {
+        const o = night(d.date);
+        const fromApp = d.inBed != null || d.asleep != null || d.morningHr != null;
+        return {
+          date: d.date, weight: okKg(d.weight), calories: d.calories, carbs: d.carbs, ketosis: d.ketosis, fastHours: d.fastHours,
+          // A row's own sleep-app values win; Oura fills in only when the row has none.
+          inBed: d.inBed ?? (fromApp ? null : o?.inBed ?? null),
+          asleep: d.asleep ?? (fromApp ? null : o?.asleep ?? null),
+          lowestHr: fromApp ? null : o?.lowestHr ?? null,
+          morningHr: okHr(d.morningHr),
+          bpSys: d.bpSys, bpDia: d.bpDia,
+        };
+      }),
     }))
     .sort((a, b) => (a.start < b.start ? 1 : -1));
 }
@@ -126,4 +157,51 @@ export function firstMonths(j: Journey, months = 6): JourneyDay[] {
 export function lastDays(j: Journey, today: IsoDate, n = 28): JourneyDay[] {
   const from = addDays(today, -(n - 1));
   return j.days.filter((d) => d.date >= from && d.date <= today);
+}
+
+// ---------- sleep and heart ----------
+
+export type NightKey = 'inBed' | 'asleep' | 'lowestHr' | 'morningHr' | 'bpSys' | 'bpDia';
+
+/** Weekly average of one sleep or heart value, by week since the start. */
+export function nightWeeks(j: Journey, key: NightKey, maxWeek = 12): { x: number; y: number }[] {
+  const weeks = new Map<number, number[]>();
+  for (const d of j.days) {
+    const v = d[key];
+    if (v == null || d.date < j.start) continue;
+    const w = Math.floor(daysBetween(j.start, d.date) / 7);
+    if (w >= maxWeek) continue;
+    weeks.set(w, [...(weeks.get(w) ?? []), v]);
+  }
+  // A week needs 3 nights to count.
+  return [...weeks.entries()].filter(([, v]) => v.length >= 3).sort(([a], [b]) => a - b).map(([x, v]) => ({ x, y: mean(v)! }));
+}
+
+export interface NightSummary {
+  inBed: number | null;
+  asleep: number | null;
+  lowestHr: number | null;
+  morningHr: number | null;
+  bpSys: number | null;
+  bpDia: number | null;
+  /** Readings behind each value. */
+  n: Record<NightKey, number>;
+}
+
+/** Averages over a stretch of days; BP needs 3 readings and the rest 7 nights, or it shows as missing. */
+export function nightSummary(days: JourneyDay[]): NightSummary {
+  const keys: NightKey[] = ['inBed', 'asleep', 'lowestHr', 'morningHr', 'bpSys', 'bpDia'];
+  const n = {} as Record<NightKey, number>;
+  const out = { n } as NightSummary;
+  for (const k of keys) {
+    const xs = days.map((d) => d[k]).filter((v): v is number => v != null);
+    n[k] = xs.length;
+    out[k] = xs.length >= (k === 'bpSys' || k === 'bpDia' ? 3 : 7) ? mean(xs) : null;
+  }
+  return out;
+}
+
+export function firstWeeks(j: Journey, weeks = 12): JourneyDay[] {
+  const end = addDays(j.start, weeks * 7 - 1);
+  return j.days.filter((d) => d.date >= j.start && d.date <= end);
 }

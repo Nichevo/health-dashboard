@@ -1,7 +1,7 @@
 import { addDays, formatShort, todayIso, type IsoDate } from '../data/dates';
 import type { DayRow } from '../data/tracking';
 import type { TestDef } from '../data/tests';
-import { OUTCOMES, compareFilter, evaluate, matches } from './testEngine';
+import { GLUCOSE_OUTCOMES, OUTCOMES, compareDates, compareFilter, evaluate, matches } from './testEngine';
 import { RECOVERY, evaluateAlert, evaluateEvent } from './testKinds';
 import { difference, type Read } from './food';
 
@@ -42,10 +42,12 @@ export function splitDays(t: Pick<TestDef, 'testSource' | 'testRule' | 'testValu
   if (!t.start || t.start > today) return { test, comp };
   const end = t.end && t.end < today ? t.end : today;
   const limit = compareFilter(t.compare ?? '');
+  const range = compareDates(t.compare ?? '');
   for (let d = t.start; d <= end; d = addDays(d, 1)) {
     const m = matches(byDate.get(d), t.testSource, t.testRule, t.testValue);
     if (m == null) continue;
     if (limit && matches(byDate.get(d), t.testSource, limit.rule, limit.value) !== true) continue;
+    if (!m && range && (d < range.from || d > range.to)) continue;
     (m ? test : comp).push(d);
   }
   return { test, comp };
@@ -69,7 +71,9 @@ export interface Effect {
 export function otherEffects(t: TestDef, byDate: Map<IsoDate, DayRow>, today = todayIso()): Effect[] {
   const { test, comp } = splitDays(t, byDate, today);
   const out: Effect[] = [];
+  const glucoseTest = GLUCOSE_OUTCOMES.has(t.outcome);
   for (const o of OUTCOMES) {
+    if (GLUCOSE_OUTCOMES.has(o.id) && !glucoseTest && o.id !== t.outcome) continue;
     const a = test.map((d) => o.value(byDate, d)).filter((v): v is number => v != null);
     const b = comp.map((d) => o.value(byDate, d)).filter((v): v is number => v != null);
     if (a.length < 3 || b.length < 3) continue;
@@ -106,6 +110,12 @@ function compareAnswer(t: TestDef, byDate: Map<IsoDate, DayRow>, today: IsoDate)
   if (r.verdict === 'not_started') {
     const starts = t.start && t.start > today;
     return { tone: 'info', tag: starts ? 'Planned' : 'Waiting', title: starts ? `Starts ${formatShort(t.start!)}` : 'No days to read yet', line: starts ? 'Nothing to read until it starts.' : 'No days in the period have both the test value and the outcome yet.', short: starts ? 'Not started' : 'No days yet' };
+  }
+  if (r.small && (r.verdict === 'leaning' || r.verdict === 'none')) {
+    const few = `${plural(r.test.length, 'test day')} vs ${plural(r.comparison.length, 'other day')}`;
+    if (r.verdict === 'none') return { tone: 'none', tag: TONE_TAG.none, title: 'Either is fine', line: nums, sub: `The days overlap, so no clear difference from ${few}.`, short: `Either is fine · ${lc(label)} about the same` };
+    const forTest = r.better === 'test';
+    return { tone: 'lean', tag: TONE_TAG.lean, title: `Probably: ${forTest ? lc(t.name) : `not ${lc(t.name)}`}`, line: nums, sub: `Every ${forTest ? 'test' : 'other'} day did better than every ${forTest ? 'other' : 'test'} day, but that's from only ${few}. Repeat it to be sure.`, short: `Probably ${forTest ? 'yes' : 'not'} · ${shortGap}` };
   }
   if (r.verdict === 'collecting' || r.verdict === 'early') {
     const need = t.daysEachSide || 7;

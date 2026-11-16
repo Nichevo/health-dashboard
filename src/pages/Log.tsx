@@ -4,6 +4,7 @@ import { addDays, formatWithDay, todayIso, isIsoDate, type IsoDate } from '../da
 import { TRACKING_FIELDS } from '../data/fields';
 import type { LogEntry } from '../data/write';
 import { StatusBar } from '../ui/StatusBar';
+import { LifeEventsCard } from './LifeEvents';
 
 const str = (v: unknown) => (v == null ? '' : String(v));
 
@@ -162,6 +163,7 @@ export function LogPage({ date: param }: { date?: string }) {
       </div>
       <StatusBar />
       <LogForm date={date} />
+      <LifeEventsCard date={date} />
     </div>
   );
 }

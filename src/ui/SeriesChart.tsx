@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { Bands, type Band } from './LineChart';
 
 // A small chart for several series on a numeric x-axis (days since a start,
 // date serials, week numbers...). Series can be lines, dots or bars. Tap or
@@ -30,11 +31,13 @@ interface Props {
   zero?: boolean;
   /** Stack the bar series on top of each other, in order, instead of overlapping them. */
   stack?: boolean;
+  /** Shaded x-ranges (life events), in x units. */
+  bands?: Band[];
 }
 
 const PAD = { l: 40, r: 10, t: 12, b: 22 };
 
-export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n) => String(Math.round(n * 10) / 10), unit = '', yLines = [], xLines = [], zero, stack }: Props) {
+export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n) => String(Math.round(n * 10) / 10), unit = '', yLines = [], xLines = [], zero, stack, bands = [] }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
@@ -72,7 +75,7 @@ export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n
     const right = W - PAD.r - bw / 2;
     const sx = (x: number) => left + ((x - x0) / (x1 - x0)) * (right - left);
     const sy = (y: number) => PAD.t + (1 - (y - y0) / (y1 - y0)) * (height - PAD.t - PAD.b);
-    return { xs, sx, sy, ticks, bw, base: sy(Math.max(y0, Math.min(0, y1))) };
+    return { xs, sx, sy, ticks, bw, base: sy(Math.max(y0, Math.min(0, y1))), x0, x1 };
   }, [series, yLines, zero, stack, height, W]);
 
   if (!geo) return <div ref={box} class="muted small">No data yet.</div>;
@@ -122,6 +125,7 @@ export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n
             <text x={PAD.l - 6} y={geo.sy(t) + 4} text-anchor="end">{yFormat(t)}</text>
           </g>
         ))}
+        <Bands bands={bands} x0={geo.x0} x1={geo.x1} sx={geo.sx} top={PAD.t} bottom={height - PAD.b} />
         {xLines.map((l) => (
           <g key={`x${l.x}`}>
             <line class="mark" x1={geo.sx(l.x)} x2={geo.sx(l.x)} y1={PAD.t} y2={height - PAD.b} />

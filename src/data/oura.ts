@@ -151,9 +151,16 @@ export interface HistoryDay {
   ketosis: number | null;
   fastHours: number | null;
   steps: number | null;
+  /** Night ending that morning, from a sleep app (optional columns). */
+  inBed: number | null;
+  asleep: number | null;
+  /** Heart rate taken on waking (e.g. by phone camera); not the same as Oura's lowest overnight. */
+  morningHr: number | null;
+  bpSys: number | null;
+  bpDia: number | null;
 }
 
-export const HISTORY_COLUMNS = ['Journey', 'Date', 'Weight (kg)', 'Calories', 'Carbs', 'Ketosis', 'Fast hours', 'Steps'] as const;
+export const HISTORY_COLUMNS = ['Journey', 'Date', 'Weight (kg)', 'Calories', 'Carbs', 'Ketosis', 'Fast hours', 'Steps', 'In bed (h)', 'Asleep (h)', 'Morning HR', 'BP sys', 'BP dia'] as const;
 
 export function parseHistory(rows: unknown[][]): HistoryDay[] {
   const t = readTable(rows);
@@ -172,6 +179,11 @@ export function parseHistory(rows: unknown[][]): HistoryDay[] {
       ketosis: n('Ketosis') ?? n('Ketosis Level'),
       fastHours: n('Fast hours'),
       steps: n('Steps'),
+      inBed: n('In bed (h)'),
+      asleep: n('Asleep (h)'),
+      morningHr: n('Morning HR'),
+      bpSys: n('BP sys'),
+      bpDia: n('BP dia'),
     });
   }
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
