@@ -241,3 +241,17 @@ td.num, th.num { text-align: right; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 .settings-section { grid-column: 1 / -1; font-size: 14px; font-weight: 600; margin: 10px 0 0; color: var(--ink-2); }
+
+/* Status page */
+.status-row { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--grid); color: inherit; min-height: 44px; }
+.status-row:last-of-type { border-bottom: 0; }
+.status-row .grow { flex: 1; min-width: 0; }
+.status-row .end { text-align: right; flex: none; max-width: 45%; }
+.status-row .val { font-size: 13px; font-weight: 600; }
+.status-row .val.due, .status-row .val.late { color: var(--warn-ink); }
+.status-row .val.late { color: var(--bad); }
+.dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--muted); }
+.dot.ok { background: var(--good); }
+.dot.due { background: var(--goal); }
+.dot.late { background: var(--bad); }
+.dot.plan { background: var(--accent); }

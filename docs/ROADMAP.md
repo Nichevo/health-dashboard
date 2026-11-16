@@ -16,7 +16,14 @@ Build phases agreed from the spec and mockups.
    from a History tab in the sheet (columns: Journey, Date, Weight (kg),
    Calories, Carbs, Ketosis, Fast hours, Steps). Oura values are available to
    tests as sources and outcomes. A new device can pick the sheet from a list.
+   **Status page (done)**: under Settings. Shows what needs updating (each
+   feed's last date vs a rhythm set in Settings), what's missing (empty
+   settings, missing tabs, gaps in the data, journeys without food data) and
+   what's planned, read from an optional Roadmap tab in the sheet (Item, Area,
+   Status, Notes). Today links to it when something is due.
 3. **Food**: FatSecret daily and entries (food detail, read live), histamine
    and FODMAP, portion control, fasting page, drinks, supplements vs plan.
 4. **Tests, deeper**: event and alert tests, CGM glucose tests, history
    questions, retest reminders.
+5. **Past journeys, deeper**: compare sleep, heart rate and blood pressure
+   across journeys, not just weight and food.

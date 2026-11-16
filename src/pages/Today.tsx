@@ -5,6 +5,7 @@ import { bpPage, overLabel } from '../calc/bp';
 import { walkMinutesByDay } from '../calc/oura';
 import { rolling7, weightHeadline, weighIns } from '../calc/weight';
 import { evaluate, VERDICT_LABEL } from '../calc/testEngine';
+import { buildStatus } from '../calc/status';
 import { LogForm } from './Log';
 import { LineChart } from '../ui/LineChart';
 import { StatusBar } from '../ui/StatusBar';
@@ -49,6 +50,9 @@ export function TodayPage() {
   const running = model.tests
     .filter((t) => t.kind === 'compare' && t.start && t.start <= today && (!t.end || t.end >= addDays(today, -7)))
     .map((t) => ({ t, r: evaluate(t, model.byDate, today) }));
+
+  // Weigh-in and BP already have their own lines above; the rest go via Status.
+  const others = buildStatus(model, today).updates.filter((u) => (u.level === 'due' || u.level === 'late') && u.key !== 'weight' && u.key !== 'bp');
 
   const logStatus = [todayRow?.f.weight != null ? 'Weight done' : 'Weight to do', todayRow?.f.bpAmSys != null ? 'BP done' : 'BP to do'].join(' · ');
 
@@ -114,6 +118,13 @@ export function TodayPage() {
               <b>Needs attention</b>
               {attention.map((a) => <p key={a}>{a}</p>)}
             </div>
+          )}
+
+          {others.length > 0 && (
+            <a class="banner between" href="#/setup/status" style={{ color: 'inherit' }}>
+              <span><b>Status:</b> {others.map((u) => `${u.label} ${u.value.toLowerCase()}`).join(' · ')}</span>
+              <span aria-hidden="true">›</span>
+            </a>
           )}
         </div>
         <aside class="side" aria-label="Log today">

@@ -5,6 +5,7 @@ import { buildHeaderMap, type HeaderMap } from './headers';
 import { SETTINGS_TAB, defaultSettingsRows, parseSettings, type Settings } from './settings';
 import { eveningWalkDays, sleepHours, walkMinutesByDay } from '../calc/oura';
 import { parseHistory, parseOuraDaily, parseWorkouts, type HistoryDay, type OuraDay, type Workout } from './oura';
+import { parseRoadmap, type RoadmapItem } from './roadmap';
 import { TESTS_TAB, TEST_COLUMNS, parseTests, testToRow, type TestDef } from './tests';
 import { TRACKING_TAB, parseTracking, resolveColumns, type DayRow, type ResolvedColumns } from './tracking';
 import { planLogWrite, type LogEntry, type WritePlan } from './write';
@@ -24,6 +25,8 @@ export interface Snapshot {
   ouraDailyRows?: unknown[][];
   ouraWorkoutRows?: unknown[][];
   historyRows?: unknown[][];
+  /** The optional Roadmap tab: what's planned. */
+  roadmapRows?: unknown[][];
   tabs: string[];
 }
 
@@ -43,6 +46,7 @@ export interface Model {
   tests: TestDef[];
   oura: OuraModel;
   history: HistoryDay[];
+  roadmap: RoadmapItem[];
 }
 
 const CACHE_KEY = 'hd.snapshot';
@@ -67,6 +71,7 @@ export function buildModel(snapshot: Snapshot): Model {
     tests: parseTests(snapshot.testsRows),
     oura,
     history: parseHistory(snapshot.historyRows ?? []),
+    roadmap: parseRoadmap(snapshot.roadmapRows ?? []),
   };
 }
 
@@ -131,9 +136,9 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
     `${tab(SETTINGS_TAB)}!A1:C`,
     `${tab(TESTS_TAB)}!A1:Z`,
   ]);
-  // Second round: the Oura and History tabs, by the names in Settings.
+  // Second round: the Oura, History and Roadmap tabs, by the names in Settings.
   const names = parseSettings(settings.values ?? []).tabs;
-  const extra = [names.ouraDaily, names.ouraWorkouts, names.history];
+  const extra = [names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap];
   const present = extra.filter((t) => tabs.includes(t));
   const got = await batchGet(sheetId, present.map((t) => `${tab(t)}!A1:AZ`));
   const rowsOf = (t: string) => got[present.indexOf(t)]?.values ?? [];
@@ -147,6 +152,7 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
     ouraDailyRows: present.includes(names.ouraDaily) ? rowsOf(names.ouraDaily) : [],
     ouraWorkoutRows: present.includes(names.ouraWorkouts) ? rowsOf(names.ouraWorkouts) : [],
     historyRows: present.includes(names.history) ? rowsOf(names.history) : [],
+    roadmapRows: present.includes(names.roadmap) ? rowsOf(names.roadmap) : [],
     tabs,
   };
   await set(CACHE_KEY, snapshot).catch(() => {});

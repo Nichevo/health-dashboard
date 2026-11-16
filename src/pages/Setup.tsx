@@ -7,6 +7,8 @@ import { parseSheetId } from '../google/sheets';
 import { SETTING_SPECS } from '../data/settings';
 import { TRACKING_FIELDS } from '../data/fields';
 import { clearLocalConfig } from '../data/local';
+import { todayIso } from '../data/dates';
+import { buildStatus } from '../calc/status';
 
 export function SetupPage() {
   const app = useApp();
@@ -59,6 +61,8 @@ export function SetupPage() {
       <p class="muted" style={{ margin: 0 }}>Everything here stays on this device or in your own Google account. None of it is stored with the app's code.</p>
 
       {missingClient && <div class="alert"><b>Google sign-in isn't configured</b><p>This build has no Google client ID. See docs/SETUP-GOOGLE.md.</p></div>}
+      {model && <StatusLink />}
+
       {error && <div class="alert" role="alert"><b>Something went wrong</b><p>{error}</p></div>}
 
       <div class="card stack">
@@ -155,5 +159,20 @@ function SheetPicker({ onPick }: { onPick: (id: string) => void }) {
       ))}
       <div class="small muted">Or paste a link:</div>
     </div>
+  );
+}
+
+function StatusLink() {
+  const { model } = useApp();
+  if (!model) return null;
+  const st = buildStatus(model, todayIso());
+  return (
+    <a class="card between" href="#/setup/status" style={{ color: 'inherit' }}>
+      <div>
+        <h2 style={{ margin: 0 }}>Status</h2>
+        <div class="small muted">What needs updating, what's missing, and what's planned</div>
+      </div>
+      <span class={`status-pill${st.toDo ? ' warn' : ' good'}`}>{st.toDo ? `${st.toDo} to do` : 'Up to date'} ›</span>
+    </a>
   );
 }
