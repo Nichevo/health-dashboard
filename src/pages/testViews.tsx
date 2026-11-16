@@ -1,5 +1,6 @@
 import type { IsoDate } from '../data/dates';
-import { todayIso } from '../data/dates';
+import { addDays, todayIso } from '../data/dates';
+import { otherEffects, type Answer, type Effect } from '../calc/answers';
 import type { Model } from '../data/store';
 import { RULE_LABELS, type Rule, type TestDef } from '../data/tests';
 import { TRACKING_FIELDS } from '../data/fields';
@@ -175,4 +176,109 @@ export function HistoryView({ t, model }: { t: TestDef; model: Model }) {
     );
   }
   return <div class="card muted">{t.notes || 'This question has no calculation yet.'}</div>;
+}
+
+// ---------- answers ----------
+
+/** Renders an answer line, bolding the <b>…</b> parts. Text only: nothing is parsed as HTML. */
+export function AnswerText({ text }: { text: string }) {
+  const parts = text.split(/<b>(.*?)<\/b>/g);
+  return <>{parts.map((p, i) => (i % 2 ? <b key={i}>{p}</b> : p))}</>;
+}
+
+export function AnswerBanner({ a }: { a: Answer }) {
+  return (
+    <div class={`answer ${a.tone}`} role="status">
+      <div class="tag">{a.tag}</div>
+      <div class="title">{a.title}</div>
+      <div class="line"><AnswerText text={a.line} /></div>
+      {a.sub && <div class="sub">{a.sub}</div>}
+    </div>
+  );
+}
+
+const READ_WORD = (e: Effect) => (e.verdict === 'better' ? (e.read === 'clear' ? 'Better' : 'Leaning better') : e.verdict === 'worse' ? (e.read === 'clear' ? 'Worse' : 'Leaning worse') : e.read === 'few' ? 'Too few' : '–');
+
+export function EffectsTable({ t, model }: { t: TestDef; model: Model }) {
+  const rows = otherEffects(t, model.byDate, todayIso());
+  if (!rows.length) return null;
+  const dp = (e: Effect) => (Math.abs(e.test ?? 0) >= 100 || Math.abs(e.other ?? 0) >= 100 ? 0 : e.unit === 'kg' ? 2 : 1);
+  return (
+    <div class="card">
+      <h2>What else changed on those days</h2>
+      <div class="table-wrap"><table class="data effects">
+        <thead><tr><th>Measure</th><th>Test</th><th>Other</th><th class="opt">Gap</th><th>Read</th></tr></thead>
+        <tbody>{rows.map((e) => (
+          <tr key={e.id} class={e.main ? 'main' : ''}>
+            <td>{e.label}{e.main && <span class="main-tag">main</span>}</td>
+            <td>{fmt(e.test, dp(e))}</td><td class="muted">{fmt(e.other, dp(e))}</td><td class="opt">{signed(e.gap, dp(e))}</td>
+            <td class={`read ${e.verdict ?? ''}`}>{READ_WORD(e)}</td>
+          </tr>
+        ))}</tbody>
+      </table></div>
+      <div class="small muted">Test days vs the other days in the same period, on every measure the app has. Better or Worse needs the gap to be twice its uncertainty; Leaning, once; at least 5 days a side. One test can turn up chance findings, so treat a side effect as a lead for a new test.</div>
+    </div>
+  );
+}
+
+// ---------- charts from the mockups ----------
+
+const EVENT_TONES = ['var(--accent)', 'var(--goal)', 'var(--good)', 'var(--s4, #7a5cc4)', 'var(--bad)', 'var(--muted)'];
+
+/** One line per event: the value each morning after, relative to the event morning. */
+export function EventLines({ t, model }: { t: TestDef; model: Model }) {
+  const r = evaluateEvent(t, model.byDate, todayIso());
+  const key = t.outcome === 'ketosis_back' ? 'ketosis' : 'weight';
+  const evs = r.events.slice(0, 6).map((e) => {
+    const base = model.byDate.get(e.date)?.f[key];
+    const pts: { k: number; v: number }[] = [];
+    for (let k = 0; k <= 7; k++) {
+      const v = model.byDate.get(addDays(e.date, k))?.f[key];
+      if (typeof v === 'number' && (key === 'ketosis' || typeof base === 'number')) pts.push({ k, v: key === 'ketosis' ? v : v - (base as number) });
+    }
+    return { date: e.date, pts };
+  }).filter((e) => e.pts.length > 1);
+  if (!evs.length) return null;
+  const W = 340, H = 150, L = 30, B = 20;
+  const ys = evs.flatMap((e) => e.pts.map((p) => p.v)).concat(key === 'ketosis' ? [4] : [0]);
+  const lo = Math.min(...ys), hi = Math.max(...ys), span = hi - lo || 1;
+  const x = (k: number) => L + (k / 7) * (W - L - 8);
+  const y = (v: number) => 8 + (1 - (v - lo) / span) * (H - B - 8);
+  const ref = key === 'ketosis' ? 4 : 0;
+  return (
+    <div class="card">
+      <h2>{key === 'ketosis' ? 'Ketosis after each event' : 'Weight after each event'}</h2>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={`${key} after each event, by days after`}>
+        <line x1={L} x2={W - 8} y1={y(ref)} y2={y(ref)} stroke="var(--goal)" stroke-dasharray="5 4" />
+        <text x={L - 4} y={y(hi) + 4} text-anchor="end" font-size="10" fill="var(--muted)">{key === 'ketosis' ? fmt(hi, 0) : signed(hi, 1)}</text>
+        <text x={L - 4} y={y(lo) + 4} text-anchor="end" font-size="10" fill="var(--muted)">{key === 'ketosis' ? fmt(lo, 0) : signed(lo, 1)}</text>
+        {Array.from({ length: 8 }, (_, k) => <text key={k} x={x(k)} y={H - 4} text-anchor="middle" font-size="10" fill="var(--muted)">{k}</text>)}
+        {evs.map((e, i) => (
+          <g key={e.date}>
+            <polyline points={e.pts.map((p) => `${x(p.k)},${y(p.v)}`).join(' ')} fill="none" stroke={EVENT_TONES[i]} stroke-width="2" />
+            {e.pts.map((p) => <circle key={p.k} cx={x(p.k)} cy={y(p.v)} r="2.5" fill={EVENT_TONES[i]} />)}
+          </g>
+        ))}
+      </svg>
+      <div class="legend">{evs.map((e, i) => <span key={e.date}><i class="dot" style={{ background: EVENT_TONES[i] }} />{shortDate(e.date)}</span>)}</div>
+      <div class="small muted">{key === 'ketosis' ? 'Ketosis Level each day after the event; the dashed line is 4.' : 'kg above or below that morning, by mornings after. The dashed line is that morning.'} Latest {evs.length} events.</div>
+    </div>
+  );
+}
+
+/** A small line of the alert's 56 days, with a mark where the two windows meet. */
+export function Spark({ t, model }: { t: TestDef; model: Model }) {
+  const a = evaluateAlert(t, model.byDate, todayIso());
+  const pts = a.series.map((s, i) => ({ i, v: s.value })).filter((p): p is { i: number; v: number } => p.v != null);
+  if (pts.length < 4) return null;
+  const W = 120, H = 32;
+  const lo = Math.min(...pts.map((p) => p.v)), hi = Math.max(...pts.map((p) => p.v)), span = hi - lo || 1;
+  // A 7-point running average keeps daily noise from hiding the trend.
+  const sm = pts.map((p, j) => ({ i: p.i, v: pts.slice(Math.max(0, j - 6), j + 1).reduce((s, q) => s + q.v, 0) / Math.min(j + 1, 7) }));
+  return (
+    <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true" style={{ flex: 'none' }}>
+      <line x1={W / 2} x2={W / 2} y1="0" y2={H} stroke="var(--grid)" />
+      <polyline points={sm.map((p) => `${(p.i / 55) * W},${2 + (1 - (p.v - lo) / span) * (H - 4)}`).join(' ')} fill="none" stroke={a.state === 'rising' ? 'var(--bad)' : 'var(--accent)'} stroke-width="2" />
+    </svg>
+  );
 }
