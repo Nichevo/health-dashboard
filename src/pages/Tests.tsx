@@ -7,10 +7,10 @@ import { StatusBar } from '../ui/StatusBar';
 import { LineChart } from '../ui/LineChart';
 import { fmt, shortDate, signed } from '../ui/format';
 import { IconPlus } from '../ui/icons';
-import { retestsDue } from '../calc/testKinds';
-import { AlertView, AnswerBanner, AnswerText, EffectsTable, EventLines, EventView, HistoryView, Spark, cardInfo, ruleText, sourceLabel } from './testViews';
-import { answerFor, otherEffects } from '../calc/answers';
+import { AlertView, AnswerBanner, AnswerText, EffectsTable, EventLines, EventView, HistoryView, Spark, cardInfo, historyAnswer, ruleText, sourceLabel } from './testViews';
+import { answerFor, otherEffects, thenAndNow, type ThenNow } from '../calc/answers';
 import { eventsBetween } from '../data/lifeEvents';
+import { isWarning } from './Warnings';
 import { findIdeas, ideaSources, type Idea } from '../calc/ideas';
 
 const pillClass = (r: Result) => (r.verdict === 'clear' ? 'strong' : r.verdict === 'leaning' ? 'good' : r.verdict === 'early' ? 'warn' : '');
@@ -33,12 +33,12 @@ function TestList() {
   const { model } = useApp();
   const [filter, setFilter] = useState<'Active' | 'Ideas' | 'Planned' | 'Done' | 'All'>(location.hash.includes('ideas') ? 'Ideas' : 'Active');
   const today = todayIso();
-  const tests = model?.tests ?? [];
+  // Early warnings aren't experiments: they live on Today and Trends.
+  const tests = (model?.tests ?? []).filter((t) => !isWarning(t));
   const shown = tests.filter((t) => filter === 'All' || bucket(t, today) === filter);
   const groups = [...new Set(shown.map((t) => t.category))];
   // Warn when two active tests overlap: one change at a time keeps both readable.
   const active = tests.filter((t) => bucket(t, today) === 'Active' && t.kind === 'compare' && !!t.end && !/always/i.test(t.notes));
-  const retests = filter === 'Active' || filter === 'All' ? retestsDue(tests, today) : [];
   return (
     <div class="page" style={{ maxWidth: '900px' }}>
       <div class="between">
@@ -49,13 +49,6 @@ function TestList() {
       <div class="seg" role="group" aria-label="Filter">
         {(['Active', 'Ideas', 'Planned', 'Done', 'All'] as const).map((f) => <button key={f} aria-pressed={filter === f ? 'true' : 'false'} onClick={() => setFilter(f)}>{f}</button>)}
       </div>
-      {retests.map(({ test: t, dueSince }) => (
-        <div class="banner stack" key={`re-${t.id}`} style={{ gap: '6px' }}>
-          <b>Time to retest: {t.name}</b>
-          <span>Round {t.round} ended {shortDate(t.end)}; you asked to check again after {t.retestAfterDays} days (due {shortDate(dueSince)}).</span>
-          <a class="btn" href={`#/tests/new?again=${t.id}`} style={{ alignSelf: 'flex-start' }}>Start round {t.round + 1}</a>
-        </div>
-      ))}
       {filter === 'Ideas' && <Ideas />}
       {filter !== 'Ideas' && active.length > 1 && <div class="alert"><b>Overlap</b><p>{active.length} tests are running at once. One change at a time keeps each result readable.</p></div>}
       {filter !== 'Ideas' && !shown.length && <div class="card muted">No {filter === 'All' ? '' : filter.toLowerCase() + ' '}tests yet. Tap New test to add one; it's saved as a row in the Tests tab of your sheet.</div>}
@@ -64,7 +57,8 @@ function TestList() {
           <div class="small muted" style={{ fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase' }}>{g}</div>
           {shown.filter((t) => t.category === g).map((t) => {
             if (!model) return null;
-            const a = answerFor(t, model.tests, model.testByDate, sourceLabel, today);
+            const a = t.kind === 'history' ? historyAnswer(t, model) : answerFor(t, model.tests, model.testByDate, sourceLabel, today);
+            const conf = t.kind === 'compare' ? confidenceText(thenAndNow(t, model.testByDate, today), t.name) : null;
             const c = t.kind === 'compare' ? null : cardInfo(t, model, today);
             const r = t.kind === 'compare' ? evaluate(t, model.testByDate, today) : null;
             const need = t.daysEachSide || 7;
@@ -77,6 +71,7 @@ function TestList() {
               <a key={t.id} class={`card stack test-card ${a.tone}`} href={`#/tests/${t.id}`} style={{ color: 'inherit', gap: '6px' }}>
                 <div class="between"><b>{t.name}</b>{pill && <span class={`status-pill ${pill.cls}`}>{pill.text}</span>}</div>
                 <div class="answer-short"><AnswerText text={a.tone === 'clear' || a.tone === 'lean' || a.tone === 'watch' || a.tone === 'none' ? `<b>${a.short.split(' · ')[0]}</b>${a.short.includes(' · ') ? ` · ${a.short.split(' · ').slice(1).join(' · ')}` : ''}` : a.short} /></div>
+                {conf && <div class="small conf-line">{conf}</div>}
                 {t.kind === 'alert' ? (
                   <div class="between"><span class="small muted">{c?.sub}</span><Spark t={t} model={model} /></div>
                 ) : (
@@ -158,11 +153,10 @@ function TestDetail({ id }: { id: string }) {
       <div class="page" style={{ maxWidth: '900px' }}>
         <a href="#/tests" style={{ fontWeight: 600, minHeight: '44px', display: 'flex', alignItems: 'center' }}>‹ Tests</a>
         <h1 style={{ fontSize: '22px' }}>{t.name}</h1>
-        {t.kind !== 'history' && <AnswerBanner a={answerFor(t, model.tests, model.testByDate, sourceLabel, today)} />}
+        <AnswerBanner a={t.kind === 'history' ? historyAnswer(t, model) : answerFor(t, model.tests, model.testByDate, sourceLabel, today)} />
         {View ? <View t={t} model={model} /> : <div class="card stack" style={{ gap: '6px' }}><b>{t.status || 'Planned'}</b><span class="muted">{t.notes || 'Nothing to read yet.'}</span></div>}
         {t.kind === 'event' && <EventLines t={t} model={model} />}
         {t.kind !== 'history' && <LeftOut t={t} model={full!} keepAll={keepAll} setKeepAll={setKeepAll} />}
-        {t.kind === 'event' && <a class="btn" href={`#/tests/new?again=${t.id}`}>Run another round</a>}
         {t.notes && View && <div class="small muted">Notes: {t.notes}</div>}
       </div>
     );
@@ -182,6 +176,7 @@ function TestDetail({ id }: { id: string }) {
         </div>
       </div>
       <AnswerBanner a={answerFor(t, model.tests, model.testByDate, sourceLabel, today)} />
+      <ThenNowCard tn={thenAndNow(t, model.testByDate, today)} name={t.name} outcome={outcome?.label ?? t.outcome} unit={outcome?.unit ?? ''} />
       <LeftOut t={t} model={full!} keepAll={keepAll} setKeepAll={setKeepAll} />
       <EffectsTable t={t} model={model} />
       {r.running.length > 1 && (
@@ -203,8 +198,47 @@ function TestDetail({ id }: { id: string }) {
           </table></div>
         </div>
       )}
-      <a class="btn" href={`#/tests/new?again=${t.id}`}>Run another round</a>
       {t.notes && <div class="small muted">Notes: {t.notes}</div>}
+    </div>
+  );
+}
+
+const READ_TEXT = { clear: 'Clear', leaning: 'Leaning', none: 'No clear gap', few: 'Too few days' } as const;
+
+export function confidenceText(tn: ThenNow | null, name: string): string | null {
+  const c = tn?.confidence;
+  if (!c) return null;
+  if (c.word === 'Low') return `Confidence low: no clear direction yet (${c.days} days)`;
+  return `Confidence ${c.word.toLowerCase()}, ${Math.round(c.sure * 100)}%: ${c.better === 'test' ? lcFirst(name) + ' helps' : 'better without ' + lcFirst(name)}`;
+}
+
+/** Earlier years, the last 12 months and this test, pooled into one confidence figure. */
+function ThenNowCard({ tn, name, outcome, unit }: { tn: ThenNow | null; name: string; outcome: string; unit: string }) {
+  if (!tn || !tn.rows.length) return null;
+  const c = tn.confidence;
+  const dp = Math.max(...tn.rows.map((r) => Math.abs(r.gap ?? 0))) >= 20 ? 0 : 1;
+  return (
+    <div class="card">
+      <div class="card-title"><h2>What all your data says</h2>{c && <span class={`status-pill ${c.word === 'Very high' || c.word === 'High' ? 'strong' : c.word === 'Good' ? 'good' : c.word === 'Some' ? 'warn' : ''}`}>Confidence: {c.word}</span>}</div>
+      {c && (
+        <div class="conf">
+          <div class="conf-bar" aria-hidden="true"><i style={{ width: `${Math.round(((c.sure - 0.5) / 0.5) * 100)}%` }} /></div>
+          <div>
+            <b>{Math.round(c.sure * 100)}% sure</b> that {c.better === 'test' ? <>days with <b>{lcFirst(name)}</b> do better</> : <>you do better <b>without {lcFirst(name)}</b></>} on {lcFirst(outcome)}, pooling {c.days} days from your history and this test.
+          </div>
+        </div>
+      )}
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>Period</th><th class="opt">Dates</th><th class="num">Gap</th><th class="num">Days</th><th>Read</th></tr></thead>
+        <tbody>{tn.rows.map((r) => (
+          <tr key={r.label}>
+            <td>{r.label}</td><td class="opt muted">{shortDate(r.from)} {r.from.slice(2, 4)} – {shortDate(r.to)} {r.to.slice(2, 4)}</td>
+            <td class="num">{signed(r.gap, dp)}{unit && r.gap != null ? ` ${unit}` : ''}</td><td class="num">{r.test} vs {r.other}</td><td>{READ_TEXT[r.read]}</td>
+          </tr>
+        ))}</tbody>
+      </table></div>
+      <div class="small"><b>Then and now:</b> {tn.line}</div>
+      <div class="small muted">Gap is test days minus other days. Each period is read on its own, then all of them are pooled, so new days build on what your history already showed rather than starting from zero. 50% means no idea, 95%+ is a firm answer. Past years weren't a planned test, so other changes can blur them; the test period is the cleanest read.</div>
     </div>
   );
 }

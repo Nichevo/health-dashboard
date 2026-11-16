@@ -25,7 +25,8 @@ function useRoute(): string {
 function Router() {
   const route = useRoute();
   const { config, toastMsg } = useApp();
-  const [section, ...rest] = route.split('/');
+  // Query strings (#/tests/new?again=s1) are read by the page itself, not the path.
+  const [section, ...rest] = route.split('?')[0].split('/');
   const needsSetup = !config.healthSheetId;
   let page;
   if (!needsSetup && section === 'setup' && rest[0] === 'status') page = <StatusPage />;

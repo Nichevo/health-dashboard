@@ -195,6 +195,8 @@ export interface Result {
   running: { date: IsoDate; gap: number; lo: number; hi: number }[];
   /** A short planned test, read by whether the two sides overlap. */
   small?: boolean;
+  /** How many of the other days come from before the test started. */
+  before?: number;
 }
 
 function stats(test: number[], comp: number[]) {
@@ -230,6 +232,22 @@ export function evaluate(t: Pick<TestDef, 'testSource' | 'testRule' | 'testValue
       if (s.gap != null && s.se != null) running.push({ date: d, gap: s.gap, lo: s.gap - 2 * s.se, hi: s.gap + 2 * s.se });
     }
   }
+  // A block test (say, electrolytes every day for a week) leaves almost no
+  // "other days" inside its own dates, so borrow non-test days from just
+  // before it started, up to 28 days back, until there are enough.
+  const need0 = t.daysEachSide || 7;
+  let before = 0;
+  if (!range && !limit && comp.length < need0) {
+    for (let k = 1; k <= 28 && comp.length < need0; k++) {
+      const d = addDays(t.start, -k);
+      const m = matches(byDate.get(d), t.testSource, t.testRule, t.testValue);
+      if (m !== false) continue;
+      const v = outcome.value(byDate, d);
+      if (v == null) continue;
+      comp.push(v);
+      before++;
+    }
+  }
   const s = stats(test, comp);
   const want = t.better || outcome.better;
   let verdict: Verdict = test.length || comp.length ? 'collecting' : 'not_started';
@@ -245,14 +263,14 @@ export function evaluate(t: Pick<TestDef, 'testSource' | 'testRule' | 'testValue
     const testLower = hi(test) < lo(comp);
     verdict = testHigher || testLower ? 'leaning' : 'none';
     if (verdict === 'leaning') better = testHigher === (want === 'higher') ? 'test' : 'comparison';
-    return { test, comparison: comp, testMean: s.tm, compMean: s.cm, gap: s.gap, se: s.se, z: s.z, verdict, better, running, small: true };
+    return { test, comparison: comp, testMean: s.tm, compMean: s.cm, gap: s.gap, se: s.se, z: s.z, verdict, better, running, small: true, before };
   }
   if (test.length >= need && comp.length >= need && s.z != null) {
     const az = Math.abs(s.z);
     verdict = az >= 2 ? 'clear' : az >= 1 ? 'leaning' : 'none';
     if (verdict !== 'none' && s.gap != null) better = (s.gap > 0) === (want === 'higher') ? 'test' : 'comparison';
   }
-  return { test, comparison: comp, testMean: s.tm, compMean: s.cm, gap: s.gap, se: s.se, z: s.z, verdict, better, running };
+  return { test, comparison: comp, testMean: s.tm, compMean: s.cm, gap: s.gap, se: s.se, z: s.z, verdict, better, running, before };
 }
 
 export const VERDICT_LABEL: Record<Verdict, string> = {

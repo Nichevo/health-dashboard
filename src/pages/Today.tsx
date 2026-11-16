@@ -1,3 +1,4 @@
+import { WarningsCard } from './Warnings';
 import { useApp } from '../state';
 import { addDays, daysBetween, formatWithDay, todayIso } from '../data/dates';
 import { fastSummary, foodSummary, strengthFor } from '../calc/summary';
@@ -53,7 +54,7 @@ export function TodayPage() {
   for (const t of model.tests) {
     if (t.kind !== 'alert' || /done|off/i.test(t.status)) continue;
     const a = evaluateAlert(t, model.testByDate, today);
-    if (a.state === 'rising') attention.push(`Early warning, ${t.name}: ${a.change != null ? (a.pct ? `${a.change > 0 ? '+' : ''}${a.change.toFixed(0)}%` : `${a.change > 0 ? '+' : ''}${a.change.toFixed(1)}`) : ''} on the 28 days before. See Tests.`);
+    if (a.state === 'rising') attention.push(`Early warning, ${t.name}: ${a.change != null ? (a.pct ? `${a.change > 0 ? '+' : ''}${a.change.toFixed(0)}%` : `${a.change > 0 ? '+' : ''}${a.change.toFixed(1)}`) : ''} on the 28 days before. See Early warnings below.`);
   }
   const running = model.tests
     .filter((t) => t.kind === 'compare' && t.start && t.start <= today && (!t.end || t.end >= addDays(today, -7)))
@@ -73,6 +74,8 @@ export function TodayPage() {
       <StatusBar />
       <div class="today">
         <div class="stack" style={{ gap: '14px' }}>
+          <WarningsCard />
+
           {(() => { const dow = (new Date().getDay() + 6) % 7; return dow >= 6 || dow === 0; })() && <WeekCard model={model} />}
           <a class="cta" href="#/log">
             <div>

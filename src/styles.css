@@ -347,3 +347,11 @@ ul.week-lines li { display: flex; gap: 10px; align-items: center; border-bottom:
 details.week summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; gap: 6px; list-style: none; }
 details.week[open] summary { margin-bottom: 10px; }
 .chart .xgrid { stroke-dasharray: 2 3; }
+
+/* Confidence across history and the test */
+.conf { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 10px; }
+.conf-bar { height: 8px; border-radius: 4px; background: var(--grid); overflow: hidden; }
+.conf-bar i { display: block; height: 100%; background: var(--good); border-radius: 4px; }
+.conf-line { color: var(--muted); }
+.warn-row { padding: 6px 0; border-top: 1px solid var(--grid); }
+.warn-row:first-of-type { border-top: 0; }

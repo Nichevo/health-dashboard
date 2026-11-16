@@ -111,6 +111,19 @@ function compareAnswer(t: TestDef, byDate: Map<IsoDate, DayRow>, today: IsoDate)
     const starts = t.start && t.start > today;
     return { tone: 'info', tag: starts ? 'Planned' : 'Waiting', title: starts ? `Starts ${formatShort(t.start!)}` : 'No days to read yet', line: starts ? 'Nothing to read until it starts.' : 'No days in the period have both the test value and the outcome yet.', short: starts ? 'Not started' : 'No days yet' };
   }
+  const ended = !!t.end && t.end < today;
+  const pre = r.before ? ` ${r.before} of the other days ${r.before === 1 ? 'is' : 'are'} from just before it started.` : '';
+  if (ended && (r.verdict === 'collecting' || r.verdict === 'early')) {
+    const need = t.daysEachSide || 7;
+    return {
+      tone: 'info',
+      tag: 'Ended, too few days',
+      title: 'Not enough days for an answer',
+      line: r.verdict === 'early' ? `What it got: ${nums}` : `It got ${plural(r.test.length, 'test day')} and ${plural(r.comparison.length, 'other day')} with the outcome recorded.`,
+      sub: `An answer needs ${need} of each.${pre} Run it again, or move the end date later.`,
+      short: `Too few days · ${r.test.length} test vs ${r.comparison.length} other`,
+    };
+  }
   if (r.small && (r.verdict === 'leaning' || r.verdict === 'none')) {
     const few = `${plural(r.test.length, 'test day')} vs ${plural(r.comparison.length, 'other day')}`;
     if (r.verdict === 'none') return { tone: 'none', tag: TONE_TAG.none, title: 'Either is fine', line: nums, sub: `The days overlap, so no clear difference from ${few}.`, short: `Either is fine · ${lc(label)} about the same` };
@@ -167,4 +180,119 @@ export function answerFor(t: TestDef, all: TestDef[], byDate: Map<IsoDate, DayRo
   if (t.kind === 'alert') return alertAnswer(t, byDate, today, label(t.testSource));
   if (t.kind === 'history') return { tone: 'info', tag: 'From your history', title: t.name, line: t.notes || 'Worked out from the years in your sheet.', short: 'Answer ready' };
   return { tone: 'info', tag: t.status || 'Planned', title: t.status || 'Planned', line: t.notes || 'Nothing to read yet.', short: t.status || 'Planned' };
+}
+
+const HISTORY_MIN = 10;
+
+// ---------- then and now ----------
+
+export interface EraRow {
+  label: string;
+  from: IsoDate;
+  to: IsoDate;
+  gap: number | null;
+  lo: number | null;
+  hi: number | null;
+  test: number;
+  other: number;
+  better: 'test' | 'comparison' | null;
+  read: 'clear' | 'leaning' | 'none' | 'few';
+}
+
+export interface ThenNow {
+  rows: EraRow[];
+  /** How the recent effect compares with the earlier one. */
+  change: 'stronger' | 'weaker' | 'same' | 'reversed' | null;
+  line: string;
+  confidence: Confidence | null;
+}
+
+export interface Confidence {
+  /** 0.5 to 1: how sure all the days together make the direction. */
+  sure: number;
+  better: 'test' | 'comparison';
+  gap: number;
+  days: number;
+  word: 'Low' | 'Some' | 'Good' | 'High' | 'Very high';
+}
+
+/** Normal CDF (Abramowitz and Stegun 7.1.26), accurate to about 1e-7. */
+function phi(z: number) {
+  const t = 1 / (1 + 0.3275911 * Math.abs(z) / Math.SQRT2);
+  const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-(z * z) / 2);
+  return z >= 0 ? (1 + y) / 2 : (1 - y) / 2;
+}
+
+/**
+ * Pools periods that don't overlap (inverse-variance weights), so each new
+ * day adds to what history already showed instead of starting again.
+ */
+export function pooledConfidence(rows: EraRow[], want: 'higher' | 'lower'): Confidence | null {
+  let w = 0;
+  let wg = 0;
+  let days = 0;
+  for (const r of rows) {
+    if (r.gap == null || r.hi == null || r.test < 3 || r.other < 3) continue;
+    const se = (r.hi - r.gap) / 2;
+    if (!se) continue;
+    w += 1 / (se * se);
+    wg += r.gap / (se * se);
+    days += r.test + r.other;
+  }
+  if (!w) return null;
+  const gap = wg / w;
+  const z = gap * Math.sqrt(w);
+  const sure = phi(Math.abs(z));
+  const better = (gap > 0) === (want === 'higher') ? 'test' : 'comparison';
+  const word = sure >= 0.99 ? 'Very high' : sure >= 0.95 ? 'High' : sure >= 0.85 ? 'Good' : sure >= 0.7 ? 'Some' : 'Low';
+  return { sure, better, gap, days, word };
+}
+
+/**
+ * The same comparison over earlier years, the last 12 months, and the test's
+ * own dates, so you can see whether a past lesson still holds, has grown, or
+ * has faded, without rerunning the test.
+ */
+export function thenAndNow(t: TestDef, byDate: Map<IsoDate, DayRow>, today = todayIso()): ThenNow | null {
+  if (t.kind !== 'compare' || t.testRule === 'on_dates' || t.testSource.startsWith('days:')) return null;
+  let first: IsoDate | null = null;
+  for (const d of byDate.keys()) if (!first || d < first) first = d;
+  if (!first) return null;
+  const started = !!t.start && t.start <= today;
+  const recentEnd = started ? addDays(t.start!, -1) : addDays(today, -1);
+  const recentStart = addDays(recentEnd, -364);
+  const earlierEnd = addDays(recentStart, -1);
+  const era = (label: string, from: IsoDate, to: IsoDate, need: number): EraRow | null => {
+    if (to < from) return null;
+    const r = evaluate({ ...t, start: from, end: to, daysEachSide: need }, byDate, today);
+    if (!r.test.length && !r.comparison.length) return null;
+    const enough = r.test.length >= need && r.comparison.length >= need;
+    const read: EraRow['read'] = !enough ? 'few' : r.verdict === 'clear' ? 'clear' : r.verdict === 'leaning' ? 'leaning' : 'none';
+    return { label, from, to, gap: r.gap, lo: r.se != null && r.gap != null ? r.gap - 2 * r.se : null, hi: r.se != null && r.gap != null ? r.gap + 2 * r.se : null, test: r.test.length, other: r.comparison.length, better: r.better, read };
+  };
+  const rows = [
+    era('Earlier years', first, earlierEnd, HISTORY_MIN),
+    era('Last 12 months', recentStart < first ? first : recentStart, recentEnd, HISTORY_MIN),
+    started ? era('This test', t.start!, t.end && t.end < today ? t.end : today, t.daysEachSide || 7) : null,
+  ].filter((x): x is EraRow => !!x);
+  const [a, b] = [rows.find((r) => r.label === 'Earlier years'), rows.find((r) => r.label === 'Last 12 months')];
+  let change: ThenNow['change'] = null;
+  let line = 'Not enough days in both the earlier years and the last 12 months to compare them yet.';
+  if (a && b && a.read !== 'few' && b.read !== 'few' && a.gap != null && b.gap != null && a.hi != null && b.hi != null) {
+    const seA = (a.hi - a.gap) / 2;
+    const seB = (b.hi - b.gap) / 2;
+    const se = Math.sqrt(seA * seA + seB * seB);
+    const diff = b.gap - a.gap;
+    if (Math.sign(a.gap) !== Math.sign(b.gap) && a.read !== 'none' && b.read !== 'none') change = 'reversed';
+    else if (!se || Math.abs(diff) < 2 * se) change = 'same';
+    else change = Math.abs(b.gap) > Math.abs(a.gap) ? 'stronger' : 'weaker';
+    line = {
+      same: 'The last 12 months look like the earlier years: the past lesson still holds.',
+      stronger: 'The effect is stronger in the last 12 months than in earlier years.',
+      weaker: 'The effect is weaker in the last 12 months than in earlier years.',
+      reversed: 'The effect has flipped: the last 12 months go the other way from earlier years.',
+    }[change];
+  }
+  const want = (t.better || OUTCOMES.find((o) => o.id === t.outcome)?.better || 'higher') as 'higher' | 'lower';
+  return { rows, change, line, confidence: pooledConfidence(rows, want) };
 }

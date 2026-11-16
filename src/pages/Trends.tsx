@@ -23,6 +23,7 @@ import { SupplementsTopic } from './trends/Supplements';
 import { GlucoseTopic } from './trends/Glucose';
 import type { FunctionComponent } from 'preact';
 import { eventBands } from '../ui/bands';
+import { TopicWarnings } from './Warnings';
 
 const PAGES: Record<string, FunctionComponent> = {
   weight: () => <WeightTopic />,
@@ -92,6 +93,7 @@ export function TrendsPage({ topic }: { topic: string }) {
           ))}
         </nav>
         <div class="stack" style={{ gap: '14px', minWidth: 0 }}>
+          <TopicWarnings topic={current.id} />
           <P />
         </div>
       </div>
