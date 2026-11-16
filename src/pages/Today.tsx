@@ -1,4 +1,5 @@
 import { WarningsCard } from './Warnings';
+import { FindingNews } from './FindingNews';
 import { useApp } from '../state';
 import { addDays, daysBetween, formatWithDay, todayIso } from '../data/dates';
 import { fastSummary, foodSummary, strengthFor } from '../calc/summary';
@@ -75,6 +76,7 @@ export function TodayPage() {
       <div class="today">
         <div class="stack" style={{ gap: '14px' }}>
           <WarningsCard />
+          <FindingNews />
 
           {(() => { const dow = (new Date().getDay() + 6) % 7; return dow >= 6 || dow === 0; })() && <WeekCard model={model} />}
           <a class="cta" href="#/log">

@@ -1,27 +1,30 @@
 import { useMemo, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { addDays, todayIso } from '../data/dates';
-import { CATEGORIES, READ_WHEN_LABELS, RULE_LABELS, newTestId, type ReadWhen, type Rule, type TestDef } from '../data/tests';
+import { CATEGORIES, READ_WHEN_LABELS, RULE_LABELS, isArchived, newTestId, type ReadWhen, type Rule, type TestDef } from '../data/tests';
 import { COMING_OUTCOMES, OUTCOMES, VERDICT_LABEL, evaluate, matches, sourceOptions, type Result } from '../calc/testEngine';
 import { StatusBar } from '../ui/StatusBar';
 import { LineChart } from '../ui/LineChart';
-import { fmt, shortDate, signed } from '../ui/format';
+import { shortDate, signed } from '../ui/format';
 import { IconPlus } from '../ui/icons';
-import { AlertView, AnswerBanner, AnswerText, EffectsTable, EventLines, EventView, HistoryView, Spark, cardInfo, historyAnswer, ruleText, sourceLabel } from './testViews';
-import { answerFor, otherEffects, thenAndNow, type ThenNow } from '../calc/answers';
+import { AlertView, AnswerBanner, AnswerText, EffectsTable, EventLines, EventView, HistoryView, cardInfo, historyAnswer, ruleText, sourceLabel } from './testViews';
+import { answerFor, otherEffects, pooledConfidence, thenAndNow, type ThenNow } from '../calc/answers';
+import { BigPct, ConfBar, FindingDetail, FindingsTab, PairView } from './Findings';
+import { MAX_ACTIVE_PAIRS } from '../calc/findings';
 import { eventsBetween } from '../data/lifeEvents';
 import { isWarning } from './Warnings';
-import { findIdeas, ideaSources, type Idea } from '../calc/ideas';
 
 const pillClass = (r: Result) => (r.verdict === 'clear' ? 'strong' : r.verdict === 'leaning' ? 'good' : r.verdict === 'early' ? 'warn' : '');
 
 export function TestsPage({ sub }: { sub?: string }) {
   if (sub === 'new') return <NewTest />;
+  if (sub?.startsWith('f~')) return <FindingDetail k={sub.slice(2)} />;
   if (sub) return <TestDetail id={sub} />;
   return <TestList />;
 }
 
-function bucket(t: TestDef, today: string): 'Active' | 'Planned' | 'Done' {
+function bucket(t: TestDef, today: string): 'Active' | 'Planned' | 'Done' | 'Archived' {
+  if (isArchived(t)) return 'Archived';
   if (/done|answered/i.test(t.status) || (t.end && t.end < today)) return 'Done';
   if (t.kind === 'planned') return 'Planned';
   if (t.kind === 'alert' || t.kind === 'history') return 'Active';
@@ -29,14 +32,14 @@ function bucket(t: TestDef, today: string): 'Active' | 'Planned' | 'Done' {
   return 'Active';
 }
 
+const FOCUS_SECTIONS = [['Active', 'Running'], ['Planned', 'Planned'], ['Done', 'Done'], ['Archived', 'Archived']] as const;
+
 function TestList() {
   const { model } = useApp();
-  const [filter, setFilter] = useState<'Active' | 'Ideas' | 'Planned' | 'Done' | 'All'>(location.hash.includes('ideas') ? 'Ideas' : 'Active');
+  const [tabSel, setTab] = useState<'Findings' | 'Focused tests'>(location.hash.includes('focused') ? 'Focused tests' : 'Findings');
   const today = todayIso();
-  // Early warnings aren't experiments: they live on Today and Trends.
-  const tests = (model?.tests ?? []).filter((t) => !isWarning(t));
-  const shown = tests.filter((t) => filter === 'All' || bucket(t, today) === filter);
-  const groups = [...new Set(shown.map((t) => t.category))];
+  // Early warnings live on Today and Trends; history questions and combinations sit with Findings.
+  const tests = (model?.tests ?? []).filter((t) => !isWarning(t) && t.kind !== 'history' && t.kind !== 'pair');
   // Warn when two active tests overlap: one change at a time keeps both readable.
   const active = tests.filter((t) => bucket(t, today) === 'Active' && t.kind === 'compare' && !!t.end && !/always/i.test(t.notes));
   return (
@@ -46,94 +49,57 @@ function TestList() {
         <a class="btn primary" href="#/tests/new"><IconPlus />New test</a>
       </div>
       <StatusBar />
-      <div class="seg" role="group" aria-label="Filter">
-        {(['Active', 'Ideas', 'Planned', 'Done', 'All'] as const).map((f) => <button key={f} aria-pressed={filter === f ? 'true' : 'false'} onClick={() => setFilter(f)}>{f}</button>)}
+      <div class="seg" role="group" aria-label="Section">
+        {(['Findings', 'Focused tests'] as const).map((f) => <button key={f} aria-pressed={tabSel === f ? 'true' : 'false'} onClick={() => setTab(f)}>{f}</button>)}
       </div>
-      {filter === 'Ideas' && <Ideas />}
-      {filter !== 'Ideas' && active.length > 1 && <div class="alert"><b>Overlap</b><p>{active.length} tests are running at once. One change at a time keeps each result readable.</p></div>}
-      {filter !== 'Ideas' && !shown.length && <div class="card muted">No {filter === 'All' ? '' : filter.toLowerCase() + ' '}tests yet. Tap New test to add one; it's saved as a row in the Tests tab of your sheet.</div>}
-      {filter !== 'Ideas' && groups.map((g) => (
-        <div class="stack" key={g}>
-          <div class="small muted" style={{ fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase' }}>{g}</div>
-          {shown.filter((t) => t.category === g).map((t) => {
-            if (!model) return null;
-            const a = t.kind === 'history' ? historyAnswer(t, model) : answerFor(t, model.tests, model.testByDate, sourceLabel, today);
-            const conf = t.kind === 'compare' ? confidenceText(thenAndNow(t, model.testByDate, today), t.name) : null;
-            const c = t.kind === 'compare' ? null : cardInfo(t, model, today);
-            const r = t.kind === 'compare' ? evaluate(t, model.testByDate, today) : null;
-            const need = t.daysEachSide || 7;
-            const outcome = OUTCOMES.find((o) => o.id === t.outcome)?.label ?? t.outcome;
-            // The clearest side effect, if any, for the card's last line.
-            const also = r && (r.verdict === 'clear' || r.verdict === 'leaning' || r.verdict === 'none') ? otherEffects(t, model.testByDate, today).find((e) => !e.main && e.verdict) : undefined;
-            const progress = c?.progress ?? (r && r.verdict !== 'not_started' && r.verdict !== 'clear' && r.verdict !== 'leaning' && r.verdict !== 'none' ? { pct: Math.min(1, Math.min(r.test.length, r.comparison.length) / need), label: `${r.test.length} vs ${r.comparison.length} days` } : undefined);
-            const pill = c ? { text: c.pill, cls: c.pillClass } : r ? { text: bucket(t, today) === 'Planned' && t.start ? `Starts ${shortDate(t.start)}` : VERDICT_LABEL[r.verdict], cls: pillClass(r) } : null;
-            return (
-              <a key={t.id} class={`card stack test-card ${a.tone}`} href={`#/tests/${t.id}`} style={{ color: 'inherit', gap: '6px' }}>
-                <div class="between"><b>{t.name}</b>{pill && <span class={`status-pill ${pill.cls}`}>{pill.text}</span>}</div>
-                <div class="answer-short"><AnswerText text={a.tone === 'clear' || a.tone === 'lean' || a.tone === 'watch' || a.tone === 'none' ? `<b>${a.short.split(' · ')[0]}</b>${a.short.includes(' · ') ? ` · ${a.short.split(' · ').slice(1).join(' · ')}` : ''}` : a.short} /></div>
-                {conf && <div class="small conf-line">{conf}</div>}
-                {t.kind === 'alert' ? (
-                  <div class="between"><span class="small muted">{c?.sub}</span><Spark t={t} model={model} /></div>
-                ) : (
-                  <div class="small muted">{also ? `Also: ${also.label.toLowerCase()} ${also.verdict === 'better' ? 'better' : 'worse'} (${signed(also.gap, 1)})` : c ? c.sub : `${outcome}${t.round > 1 ? ` · Round ${t.round}` : ''}`}</div>
-                )}
-                {progress && <div class="row"><div class="progress" style={{ flex: 1 }}><div style={{ width: `${progress.pct * 100}%` }} /></div><span class="small muted">{progress.label}</span></div>}
-              </a>
-            );
-          })}
-        </div>
-      ))}
+      {tabSel === 'Findings' && <FindingsTab />}
+      {tabSel === 'Focused tests' && <div class="small muted">Things you change on purpose to check a finding. Test days add to what your history already showed, so the % keeps building.</div>}
+      {tabSel === 'Focused tests' && active.length > 1 && <div class="alert"><b>Overlap</b><p>{active.length} tests are running at once. One change at a time keeps each result readable.</p></div>}
+      {tabSel === 'Focused tests' && !tests.length && <div class="card muted">No focused tests yet. Tap New test, or Make it a focused test on any finding.</div>}
+      {tabSel === 'Focused tests' && FOCUS_SECTIONS.map(([b, title]) => {
+        const shown = tests.filter((t) => bucket(t, today) === b);
+        if (!shown.length) return null;
+        return (
+          <div class="stack" key={b}>
+            <div class="section-label">{title} ({shown.length})</div>
+            {shown.map((t) => <FocusedCard key={t.id} t={t} />)}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-const DISMISS_KEY = 'hd.ideas.dismissed';
-function dismissed(): Record<string, string> {
-  try { return JSON.parse(localStorage.getItem(DISMISS_KEY) ?? '{}') as Record<string, string>; } catch { return {}; }
-}
-
-/** Up to 5 test ideas from the last year of your own data. */
-function Ideas() {
+function FocusedCard({ t }: { t: TestDef }) {
   const { model } = useApp();
   const today = todayIso();
-  const [hidden, setHidden] = useState(dismissed);
-  const ideas = useMemo(() => {
-    if (!model) return [];
-    const src = ideaSources(model.cols.supplements.map((c) => c.name), model.settings);
-    return findIdeas(model.testByDate, src, model.tests, today, 8);
-  }, [model, today]);
   if (!model) return null;
-  const cut = addDays(today, -90);
-  const shown = ideas.filter((i) => !(hidden[i.key] && hidden[i.key] > cut)).slice(0, 5);
-  const notNow = (key: string) => {
-    const next = { ...hidden, [key]: today };
-    setHidden(next);
-    try { localStorage.setItem(DISMISS_KEY, JSON.stringify(next)); } catch { /* private mode: hide for this visit only */ }
-  };
-  const dp = (i: Idea) => (Math.abs(i.test) >= 20 ? 0 : 1);
+  const a = answerFor(t, model.tests, model.testByDate, sourceLabel, today);
+  const tn = t.kind === 'compare' ? thenAndNow(t, model.testByDate, today) : null;
+  const sure = tn?.confidence?.sure ?? null;
+  const c = t.kind === 'compare' ? null : cardInfo(t, model, today);
+  const r = t.kind === 'compare' ? evaluate(t, model.testByDate, today) : null;
+  const need = t.daysEachSide || 7;
+  const outcome = OUTCOMES.find((o) => o.id === t.outcome)?.label ?? t.outcome;
+  const also = r && (r.verdict === 'clear' || r.verdict === 'leaning' || r.verdict === 'none') ? otherEffects(t, model.testByDate, today).find((e) => !e.main && e.verdict) : undefined;
+  const progress = c?.progress ?? (r && r.verdict !== 'not_started' && r.verdict !== 'clear' && r.verdict !== 'leaning' && r.verdict !== 'none' ? { pct: Math.min(1, Math.min(r.test.length, r.comparison.length) / need), label: `${r.test.length} vs ${r.comparison.length} days` } : undefined);
+  const pill = c ? { text: c.pill, cls: c.pillClass } : r ? { text: bucket(t, today) === 'Planned' && t.start ? `Starts ${shortDate(t.start)}` : VERDICT_LABEL[r.verdict], cls: pillClass(r) } : null;
+  const history = tn?.rows.filter((x) => x.label !== 'This test') ?? [];
+  const histConf = history.length ? pooledConfidence(history, (t.better || OUTCOMES.find((o) => o.id === t.outcome)?.better || 'higher') as 'higher' | 'lower') : null;
   return (
-    <>
-      <div class="small muted">Links found in your own last 12 months. Each is only a lead: a test runs it properly, on and off days, so you know it isn't chance.</div>
-      {!shown.length && <div class="card muted">No strong links right now. Ideas need at least 15 days with and 15 without a habit, and a gap 2.5 times its uncertainty.</div>}
-      {shown.map((i) => {
-        const params = new URLSearchParams({ name: i.src.name, source: i.src.source, rule: i.src.rule, value: i.src.value, outcome: i.outcome });
-        return (
-          <div class="card stack" key={i.key} style={{ gap: '8px' }}>
-            <div class="between"><b>{i.src.name}: {lcFirst(i.outcomeLabel)}</b><span class={`status-pill ${i.strength === 'strong' ? 'good' : 'warn'}`}>{i.strength === 'strong' ? 'Strong link' : 'Some link'}</span></div>
-            <div>
-              On days you {i.src.phrase}, {lcFirst(i.outcomeLabel)} was <b>{fmt(i.test, dp(i), i.unit)}</b> vs <b>{fmt(i.other, dp(i), i.unit)}</b> on other days
-              {' '}(<span class={i.better ? 'good' : 'bad'}>{signed(i.gap, dp(i))}, {i.better ? 'better' : 'worse'}</span>).
-            </div>
-            <div class="small muted">{i.n[0]} vs {i.n[1]} days. Suggested test: 2 weeks on and off, {lcFirst(i.outcomeLabel)}.</div>
-            <div class="row">
-              <a class="btn primary" href={`#/tests/new?${params.toString()}`}>Try this test</a>
-              <button class="btn" onClick={() => notNow(i.key)}>Not now</button>
-            </div>
-          </div>
-        );
-      })}
-      <div class="banner small">How ideas are found: every habit you log (supplements, exercise, walking, food, drinks, timing) is compared with sleep, HRV, heart rate, stress, weight, ketosis and BP, the same way a test does. Only gaps at least 2.5 times their uncertainty are kept, one per habit, with habits already being tested last. Not now hides an idea for 90 days. Life events you leave out of tests are left out here too.</div>
-    </>
+    <a class={`card stack test-card ${a.tone}`} href={`#/tests/${t.id}`} style={{ color: 'inherit', gap: '6px' }}>
+      <div class="finding-main">
+        {t.kind === 'compare' && <BigPct sure={sure} />}
+        <div class="stack" style={{ gap: '6px', minWidth: 0, flex: 1 }}>
+          <div class="between" style={{ alignItems: 'flex-start' }}><b>{t.name}</b>{pill && <span class={`status-pill ${pill.cls}`}>{pill.text}</span>}</div>
+          <div class="answer-short"><AnswerText text={a.tone === 'clear' || a.tone === 'lean' || a.tone === 'watch' || a.tone === 'none' ? `<b>${a.short.split(' · ')[0]}</b>${a.short.includes(' · ') ? ` · ${a.short.split(' · ').slice(1).join(' · ')}` : ''}` : a.short} /></div>
+          {sure != null && <ConfBar sure={sure} />}
+          {histConf && tn?.rows.some((x) => x.label === 'This test') && <div class="small muted">Was {Math.min(99, Math.round(histConf.sure * 100))}% from your history alone</div>}
+          <div class="small muted">{also ? `Also: ${also.label.toLowerCase()} ${also.verdict === 'better' ? 'better' : 'worse'} (${signed(also.gap, 1)})` : c ? c.sub : outcome}</div>
+          {progress && <div class="row"><div class="progress" style={{ flex: 1 }}><div style={{ width: `${progress.pct * 100}%` }} /></div><span class="small muted">{progress.label}</span></div>}
+        </div>
+      </div>
+    </a>
   );
 }
 
@@ -147,6 +113,16 @@ function TestDetail({ id }: { id: string }) {
   const t = model?.tests.find((x) => x.id === id);
   if (!model || !t) return <div class="page"><a href="#/tests">‹ Tests</a><div class="card muted">Test not found.</div></div>;
   const today = todayIso();
+  const back = <a href={t.kind === 'compare' || t.kind === 'event' || t.kind === 'planned' ? '#/tests?focused' : '#/tests'} style={{ fontWeight: 600, minHeight: '44px', display: 'flex', alignItems: 'center' }}>‹ Tests</a>;
+  if (t.kind === 'pair') {
+    return (
+      <div class="page" style={{ maxWidth: '900px' }}>
+        {back}
+        <h1 style={{ fontSize: '22px' }}>{t.name}</h1>
+        <PairView t={t} />
+      </div>
+    );
+  }
   if (t.kind !== 'compare') {
     const View = t.kind === 'event' ? EventView : t.kind === 'alert' ? AlertView : t.kind === 'history' ? HistoryView : null;
     return (
@@ -157,6 +133,7 @@ function TestDetail({ id }: { id: string }) {
         {View ? <View t={t} model={model} /> : <div class="card stack" style={{ gap: '6px' }}><b>{t.status || 'Planned'}</b><span class="muted">{t.notes || 'Nothing to read yet.'}</span></div>}
         {t.kind === 'event' && <EventLines t={t} model={model} />}
         {t.kind !== 'history' && <LeftOut t={t} model={full!} keepAll={keepAll} setKeepAll={setKeepAll} />}
+        {t.kind === 'event' && <ArchiveButton t={t} />}
         {t.notes && View && <div class="small muted">Notes: {t.notes}</div>}
       </div>
     );
@@ -168,7 +145,7 @@ function TestDetail({ id }: { id: string }) {
   const source = sourceLabel(t.testSource);
   return (
     <div class="page" style={{ maxWidth: '900px' }}>
-      <a href="#/tests" style={{ fontWeight: 600, minHeight: '44px', display: 'flex', alignItems: 'center' }}>‹ Tests</a>
+      {back}
       <div>
         <h1 style={{ fontSize: '22px' }}>{t.name}</h1>
         <div class="muted small" style={{ marginTop: '4px' }}>
@@ -198,9 +175,25 @@ function TestDetail({ id }: { id: string }) {
           </table></div>
         </div>
       )}
+      <ArchiveButton t={t} />
       {t.notes && <div class="small muted">Notes: {t.notes}</div>}
     </div>
   );
+}
+
+/** Archive keeps the row and its result; restore puts it back where it was. */
+function ArchiveButton({ t }: { t: TestDef }) {
+  const { setTestStatus, toast } = useApp();
+  const [busy, setBusy] = useState(false);
+  const archived = isArchived(t);
+  const go = async () => {
+    setBusy(true);
+    try {
+      await setTestStatus(t, archived ? 'Planned' : 'Archived');
+      toast(archived ? 'Restored.' : 'Archived. It keeps its result and you can restore it.');
+    } catch (e) { toast((e as Error).message); } finally { setBusy(false); }
+  };
+  return <button class="btn" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={go}>{archived ? 'Restore' : 'Archive'}</button>;
 }
 
 const READ_TEXT = { clear: 'Clear', leaning: 'Leaning', none: 'No clear gap', few: 'Too few days' } as const;
@@ -209,7 +202,7 @@ export function confidenceText(tn: ThenNow | null, name: string): string | null 
   const c = tn?.confidence;
   if (!c) return null;
   if (c.word === 'Low') return `Confidence low: no clear direction yet (${c.days} days)`;
-  return `Confidence ${c.word.toLowerCase()}, ${Math.round(c.sure * 100)}%: ${c.better === 'test' ? lcFirst(name) + ' helps' : 'better without ' + lcFirst(name)}`;
+  return `Confidence ${c.word.toLowerCase()}, ${Math.min(99, Math.round(c.sure * 100))}%: ${c.better === 'test' ? lcFirst(name) + ' helps' : 'better without ' + lcFirst(name)}`;
 }
 
 /** Earlier years, the last 12 months and this test, pooled into one confidence figure. */
@@ -224,7 +217,7 @@ function ThenNowCard({ tn, name, outcome, unit }: { tn: ThenNow | null; name: st
         <div class="conf">
           <div class="conf-bar" aria-hidden="true"><i style={{ width: `${Math.round(((c.sure - 0.5) / 0.5) * 100)}%` }} /></div>
           <div>
-            <b>{Math.round(c.sure * 100)}% sure</b> that {c.better === 'test' ? <>days with <b>{lcFirst(name)}</b> do better</> : <>you do better <b>without {lcFirst(name)}</b></>} on {lcFirst(outcome)}, pooling {c.days} days from your history and this test.
+            <b>{Math.min(99, Math.round(c.sure * 100))}% sure</b> that {c.better === 'test' ? <>days with <b>{lcFirst(name)}</b> do better</> : <>you do better <b>without {lcFirst(name)}</b></>} on {lcFirst(outcome)}, pooling {c.days} days from your history and this test.
           </div>
         </div>
       )}
@@ -288,7 +281,9 @@ function NewTest() {
     end: q.get('outcome') && !base ? addDays(today, 14) : '',
     daysEachSide: String(base?.daysEachSide ?? 7),
     notes: '',
-    retest: String(base?.retestAfterDays || ''),
+    andSource: '',
+    andRule: '' as Rule | '',
+    andValue: '',
   });
   const [saving, setSaving] = useState(false);
   if (!model) return <div class="page"><StatusBar /></div>;
@@ -296,6 +291,11 @@ function NewTest() {
   const src = sources.find((s) => s.id === f.testSource);
   const rules: Rule[] = src?.kind === 'flag' ? ['marked'] : src?.kind === 'time' ? ['before_time', 'after_time'] : ['at_least', 'below', 'marked'];
   const rule = rules.includes(f.testRule) ? f.testRule : rules[0];
+  const src2 = sources.find((s) => s.id === f.andSource);
+  const rules2: Rule[] = src2?.kind === 'flag' ? ['marked'] : src2?.kind === 'time' ? ['before_time', 'after_time'] : ['at_least', 'below', 'marked'];
+  const rule2 = rules2.includes(f.andRule as Rule) ? (f.andRule as Rule) : rules2[0];
+  const pair = !!f.andSource;
+  const activePairs = model.tests.filter((t) => t.kind === 'pair' && !isArchived(t)).length;
   const preview = model.days.filter((d) => d.date >= addDays(today, -180)).reduce(
     (acc, d) => {
       const m = matches(d, f.testSource, rule, f.testValue);
@@ -308,14 +308,15 @@ function NewTest() {
 
   const save = async () => {
     if (!f.name.trim()) return toast('Give the test a name.');
+    if (pair && activePairs >= MAX_ACTIVE_PAIRS) return toast(`${MAX_ACTIVE_PAIRS} combinations are already being watched. Archive one in Findings first.`);
     setSaving(true);
     try {
       await addTest({
         id: newTestId(model.tests),
         name: f.name.trim(),
         category: f.category,
-        kind: base?.kind ?? 'compare',
-        status: 'Planned',
+        kind: pair ? 'pair' : base?.kind ?? 'compare',
+        status: pair ? 'Watching' : 'Planned',
         round: base ? Math.max(...model.tests.filter((x) => x.name === base.name).map((x) => x.round)) + 1 : 1,
         testSource: f.testSource,
         testRule: rule,
@@ -328,10 +329,11 @@ function NewTest() {
         end: f.end || undefined,
         daysEachSide: Number(f.daysEachSide) || 7,
         notes: f.notes,
-        retestAfterDays: Number(f.retest) || 0,
+        retestAfterDays: 0,
+        ...(pair ? { andSource: f.andSource, andRule: rule2, andValue: f.andValue, category: 'Combinations', daysEachSide: 15 } : {}),
       });
-      toast('Test saved to your sheet.');
-      location.hash = '#/tests';
+      toast(pair ? 'Combination saved. It shows under Findings.' : 'Test saved to your sheet.');
+      location.hash = pair ? '#/tests' : '#/tests?focused';
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e));
     } finally {
@@ -354,7 +356,14 @@ function NewTest() {
           <label class="field">Rule<select value={rule} onChange={set('testRule')}>{rules.map((r) => <option key={r} value={r}>{RULE_LABELS[r]}</option>)}</select></label>
           {rule !== 'marked' && <label class="field" style={{ gridColumn: '1 / -1' }}>{rule.endsWith('time') ? 'Time (HH:MM)' : 'Value'}<input value={f.testValue} onInput={set('testValue')} inputMode={rule.endsWith('time') ? 'text' : 'decimal'} /></label>}
         </div>
-        <div class="small muted">Compared with: all other days in the test period.</div>
+        <label class="field">And also (optional, makes it a combination)<select value={f.andSource} onChange={(e) => setF({ ...f, andSource: (e.target as HTMLSelectElement).value, andRule: '' })}><option value="">Nothing else</option>{sources.filter((s) => s.id !== f.testSource).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
+        {pair && (
+          <div class="form-grid">
+            <label class="field">Rule<select value={rule2} onChange={set('andRule')}>{rules2.map((r) => <option key={r} value={r}>{RULE_LABELS[r]}</option>)}</select></label>
+            {rule2 !== 'marked' && <label class="field">{rule2.endsWith('time') ? 'Time (HH:MM)' : 'Value'}<input value={f.andValue} onInput={set('andValue')} inputMode={rule2.endsWith('time') ? 'text' : 'decimal'} /></label>}
+          </div>
+        )}
+        <div class="small muted">{pair ? `A combination is read from all your days as a 2×2: both, each alone, neither. It shows under Findings (${activePairs} of ${MAX_ACTIVE_PAIRS} in use).` : 'Compared with: all other days in the test period, plus your history.'}</div>
       </div>
       <div class="card stack">
         <div class="section-label">2. What should change?</div>
@@ -371,7 +380,6 @@ function NewTest() {
           <label class="field">End (optional)<input type="date" value={f.end} onInput={set('end')} /></label>
           <label class="field">Days each side<input inputMode="numeric" value={f.daysEachSide} onInput={set('daysEachSide')} /></label>
         </div>
-        <label class="field">Remind me to run it again after (days, optional)<input inputMode="numeric" value={f.retest} onInput={set('retest')} placeholder="e.g. 90" /></label>
         <label class="field">Notes<input value={f.notes} onInput={set('notes')} /></label>
       </div>
       <div class="banner">Preview from the last 6 months: {preview.test} days would have counted as test days and {preview.comp} as comparison days.</div>
