@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { addDays } from '../src/data/dates';
 import type { DayRow } from '../src/data/tracking';
 import type { TestDef } from '../src/data/tests';
-import { findAll, groupChanges, prepare, readPair, type Habit } from '../src/calc/findings';
+import { findAll, groupChanges, habitEffects, prepare, readPair, type Habit } from '../src/calc/findings';
+import { OUTCOMES } from '../src/calc/testEngine';
+import { habitCat, keyParts, measureCat } from '../src/calc/categories';
 
 const day = (date: string, f: Record<string, number | string | null>, supps: Record<string, boolean> = {}): DayRow => ({ date, row: 0, f, ex: {}, supps }) as DayRow;
 const mapOf = (ds: DayRow[]) => new Map(ds.map((d) => [d.date, d]));
@@ -83,5 +85,28 @@ describe('Findings', () => {
     expect(groupChanges(saved, found, TODAY)).toEqual([]);
     const changed = groupChanges(saved.map((r) => ({ ...r, group: 'building' as const })), found, TODAY);
     expect(changed.some((r) => r.group === 'confirmed' && r.since === TODAY)).toBe(true);
+  });
+
+  it('lists what else changes on habit days, findings or not', () => {
+    // Pill lifts sleep score and has no link to hours asleep.
+    const ds = days(900, (i, d) => day(d, { 'oura.sleepScore': 75 + noise(i) + (i % 2 === 1 ? 6 : 0), 'oura.sleepHours': 7 + noise(i * 3) / 10 }, { Pill: i % 2 === 0, Other: true }));
+    const p = prepare(mapOf(ds), TODAY, OUTCOMES.map((o) => o.id));
+    const fx = habitEffects(p, pill, []);
+    const score = fx.find((e) => e.outcome === 'sleep_score_night')!;
+    expect(score.helps).toBe(true);
+    expect(score.sure).toBeGreaterThan(0.99);
+    const hours = fx.find((e) => e.outcome === 'sleep_hours_night')!;
+    expect(hours.group).toBeNull();
+    expect(fx[0].sure).toBeGreaterThanOrEqual(fx[fx.length - 1].sure);
+  });
+
+  it('puts findings into measure and habit categories', () => {
+    expect(measureCat('hrv_night')).toBe('Sleep');
+    expect(measureCat('weight_change_3')).toBe('Weight');
+    expect(measureCat('bp_am_sys_next')).toBe('Heart and stress');
+    expect(habitCat('supp:Pill')).toBe('Supplements');
+    expect(habitCat('field:drink.lateMl')).toBe('Drinks');
+    expect(habitCat('field:oura.walkMin')).toBe('Exercise and walking');
+    expect(keyParts('field:fast.hours|at_least|20&field:food.netCarbs|below|50>ketosis_next')).toEqual({ sources: ['field:fast.hours', 'field:food.netCarbs'], outcome: 'ketosis_next' });
   });
 });

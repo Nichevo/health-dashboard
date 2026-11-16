@@ -37,11 +37,14 @@ const FOCUS_SECTIONS = [['Active', 'Running'], ['Planned', 'Planned'], ['Done', 
 function TestList() {
   const { model } = useApp();
   const [tabSel, setTab] = useState<'Findings' | 'Focused tests'>(location.hash.includes('focused') ? 'Focused tests' : 'Findings');
+  const [cat, setCat] = useState('');
   const today = todayIso();
   // Early warnings live on Today and Trends; history questions and combinations sit with Findings.
-  const tests = (model?.tests ?? []).filter((t) => !isWarning(t) && t.kind !== 'history' && t.kind !== 'pair');
+  const focusedAll = (model?.tests ?? []).filter((t) => !isWarning(t) && t.kind !== 'history' && t.kind !== 'pair');
+  const cats = [...new Set(focusedAll.map((t) => t.category || 'Other'))].sort();
+  const tests = cat ? focusedAll.filter((t) => (t.category || 'Other') === cat) : focusedAll;
   // Warn when two active tests overlap: one change at a time keeps both readable.
-  const active = tests.filter((t) => bucket(t, today) === 'Active' && t.kind === 'compare' && !!t.end && !/always/i.test(t.notes));
+  const active = focusedAll.filter((t) => bucket(t, today) === 'Active' && t.kind === 'compare' && !!t.end && !/always/i.test(t.notes));
   return (
     <div class="page" style={{ maxWidth: '900px' }}>
       <div class="between">
@@ -54,8 +57,13 @@ function TestList() {
       </div>
       {tabSel === 'Findings' && <FindingsTab />}
       {tabSel === 'Focused tests' && <div class="small muted">Things you change on purpose to check a finding. Test days add to what your history already showed, so the % keeps building.</div>}
+      {tabSel === 'Focused tests' && cats.length > 1 && (
+        <div class="chips" role="group" aria-label="Category">
+          {['', ...cats].map((c) => <button key={c || 'all'} class="chip" aria-pressed={cat === c ? 'true' : 'false'} onClick={() => setCat(c)}>{c || 'All'}</button>)}
+        </div>
+      )}
       {tabSel === 'Focused tests' && active.length > 1 && <div class="alert"><b>Overlap</b><p>{active.length} tests are running at once. One change at a time keeps each result readable.</p></div>}
-      {tabSel === 'Focused tests' && !tests.length && <div class="card muted">No focused tests yet. Tap New test, or Make it a focused test on any finding.</div>}
+      {tabSel === 'Focused tests' && !focusedAll.length && <div class="card muted">No focused tests yet. Tap New test, or Make it a focused test on any finding.</div>}
       {tabSel === 'Focused tests' && FOCUS_SECTIONS.map(([b, title]) => {
         const shown = tests.filter((t) => bucket(t, today) === b);
         if (!shown.length) return null;
