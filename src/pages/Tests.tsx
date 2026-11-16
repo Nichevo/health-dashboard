@@ -5,10 +5,11 @@ import { CATEGORIES, READ_WHEN_LABELS, RULE_LABELS, newTestId, type ReadWhen, ty
 import { COMING_OUTCOMES, OUTCOMES, VERDICT_LABEL, evaluate, matches, sourceOptions, type Result } from '../calc/testEngine';
 import { StatusBar } from '../ui/StatusBar';
 import { LineChart } from '../ui/LineChart';
-import { fmt, shortDate, signed } from '../ui/format';
+import { shortDate, signed } from '../ui/format';
 import { IconPlus } from '../ui/icons';
 import { retestsDue } from '../calc/testKinds';
-import { AlertView, EventView, HistoryView, cardInfo, ruleText, sourceLabel } from './testViews';
+import { AlertView, AnswerBanner, AnswerText, EffectsTable, EventLines, EventView, HistoryView, Spark, cardInfo, ruleText, sourceLabel } from './testViews';
+import { answerFor, otherEffects } from '../calc/answers';
 
 const pillClass = (r: Result) => (r.verdict === 'clear' ? 'strong' : r.verdict === 'leaning' ? 'good' : r.verdict === 'early' ? 'warn' : '');
 
@@ -59,27 +60,26 @@ function TestList() {
         <div class="stack" key={g}>
           <div class="small muted" style={{ fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase' }}>{g}</div>
           {shown.filter((t) => t.category === g).map((t) => {
-            if (t.kind !== 'compare' && model) {
-              const c = cardInfo(t, model, today);
-              return (
-                <a key={t.id} class="card stack" href={`#/tests/${t.id}`} style={{ color: 'inherit', gap: '8px' }}>
-                  <div class="between"><b>{t.name}</b><span class={`status-pill ${c.pillClass}`}>{c.pill}</span></div>
-                  <div class="small muted">{c.sub}</div>
-                  {c.progress && <div class="row"><div class="progress" style={{ flex: 1 }}><div style={{ width: `${c.progress.pct * 100}%` }} /></div><span class="small muted">{c.progress.label}</span></div>}
-                </a>
-              );
-            }
-            const r = model ? evaluate(t, model.byDate, today) : null;
+            if (!model) return null;
+            const a = answerFor(t, model.tests, model.byDate, sourceLabel, today);
+            const c = t.kind === 'compare' ? null : cardInfo(t, model, today);
+            const r = t.kind === 'compare' ? evaluate(t, model.byDate, today) : null;
             const need = t.daysEachSide || 7;
-            const pct = r ? Math.min(1, Math.min(r.test.length, r.comparison.length) / need) : 0;
             const outcome = OUTCOMES.find((o) => o.id === t.outcome)?.label ?? t.outcome;
+            // The clearest side effect, if any, for the card's last line.
+            const also = r && (r.verdict === 'clear' || r.verdict === 'leaning' || r.verdict === 'none') ? otherEffects(t, model.byDate, today).find((e) => !e.main && e.verdict) : undefined;
+            const progress = c?.progress ?? (r && r.verdict !== 'not_started' && r.verdict !== 'clear' && r.verdict !== 'leaning' && r.verdict !== 'none' ? { pct: Math.min(1, Math.min(r.test.length, r.comparison.length) / need), label: `${r.test.length} vs ${r.comparison.length} days` } : undefined);
+            const pill = c ? { text: c.pill, cls: c.pillClass } : r ? { text: bucket(t, today) === 'Planned' && t.start ? `Starts ${shortDate(t.start)}` : VERDICT_LABEL[r.verdict], cls: pillClass(r) } : null;
             return (
-              <a key={t.id} class="card stack" href={`#/tests/${t.id}`} style={{ color: 'inherit', gap: '8px' }}>
-                <div class="between"><b>{t.name}</b>{r && <span class={`status-pill ${pillClass(r)}`}>{bucket(t, today) === 'Planned' && t.start ? `Starts ${shortDate(t.start)}` : VERDICT_LABEL[r.verdict]}</span>}</div>
-                <div class="small muted">{outcome}{t.round > 1 ? ` · Round ${t.round}` : ''}</div>
-                {r && r.verdict !== 'not_started' && (
-                  <div class="row"><div class="progress" style={{ flex: 1 }}><div style={{ width: `${pct * 100}%` }} /></div><span class="small muted">{r.test.length} vs {r.comparison.length} days</span></div>
+              <a key={t.id} class={`card stack test-card ${a.tone}`} href={`#/tests/${t.id}`} style={{ color: 'inherit', gap: '6px' }}>
+                <div class="between"><b>{t.name}</b>{pill && <span class={`status-pill ${pill.cls}`}>{pill.text}</span>}</div>
+                <div class="answer-short"><AnswerText text={a.tone === 'clear' || a.tone === 'lean' || a.tone === 'watch' || a.tone === 'none' ? `<b>${a.short.split(' · ')[0]}</b>${a.short.includes(' · ') ? ` · ${a.short.split(' · ').slice(1).join(' · ')}` : ''}` : a.short} /></div>
+                {t.kind === 'alert' ? (
+                  <div class="between"><span class="small muted">{c?.sub}</span><Spark t={t} model={model} /></div>
+                ) : (
+                  <div class="small muted">{also ? `Also: ${also.label.toLowerCase()} ${also.verdict === 'better' ? 'better' : 'worse'} (${signed(also.gap, 1)})` : c ? c.sub : `${outcome}${t.round > 1 ? ` · Round ${t.round}` : ''}`}</div>
                 )}
+                {progress && <div class="row"><div class="progress" style={{ flex: 1 }}><div style={{ width: `${progress.pct * 100}%` }} /></div><span class="small muted">{progress.label}</span></div>}
               </a>
             );
           })}
@@ -100,7 +100,9 @@ function TestDetail({ id }: { id: string }) {
       <div class="page" style={{ maxWidth: '900px' }}>
         <a href="#/tests" style={{ fontWeight: 600, minHeight: '44px', display: 'flex', alignItems: 'center' }}>‹ Tests</a>
         <h1 style={{ fontSize: '22px' }}>{t.name}</h1>
+        {t.kind !== 'history' && <AnswerBanner a={answerFor(t, model.tests, model.byDate, sourceLabel, today)} />}
         {View ? <View t={t} model={model} /> : <div class="card stack" style={{ gap: '6px' }}><b>{t.status || 'Planned'}</b><span class="muted">{t.notes || 'Nothing to read yet.'}</span></div>}
+        {t.kind === 'event' && <EventLines t={t} model={model} />}
         {t.kind === 'event' && <a class="btn" href={`#/tests/new?again=${t.id}`}>Run another round</a>}
         {t.notes && View && <div class="small muted">Notes: {t.notes}</div>}
       </div>
@@ -111,8 +113,6 @@ function TestDetail({ id }: { id: string }) {
   const rounds = model.tests.filter((x) => x.name === t.name).sort((a, b) => a.round - b.round).map((x) => ({ t: x, r: evaluate(x, model.byDate, today) }));
   const rule = ruleText(t);
   const source = sourceLabel(t.testSource);
-  const unit = outcome?.unit ? ` ${outcome.unit}` : '';
-  const sideLabel = r.better === 'test' ? 'test days better' : 'comparison days better';
   return (
     <div class="page" style={{ maxWidth: '900px' }}>
       <a href="#/tests" style={{ fontWeight: 600, minHeight: '44px', display: 'flex', alignItems: 'center' }}>‹ Tests</a>
@@ -122,15 +122,8 @@ function TestDetail({ id }: { id: string }) {
           Test days: {source} {rule} · vs {t.compare} · outcome: {outcome?.label ?? t.outcome} ({(t.better || outcome?.better) === 'lower' ? 'lower' : 'higher'} is better){t.readWhen ? ` · read ${READ_WHEN_LABELS[t.readWhen as ReadWhen]}` : ''}
         </div>
       </div>
-      <div class="card stack" style={{ gap: '6px' }}>
-        <div class={`small ${r.verdict === 'clear' || r.verdict === 'leaning' ? 'good' : 'muted'}`} style={{ fontWeight: 600, textTransform: 'uppercase' }}>{VERDICT_LABEL[r.verdict]}{r.better ? `: ${sideLabel}` : ''}</div>
-        {r.testMean != null && r.compMean != null ? (
-          <div>Test days averaged <b>{fmt(r.testMean, 2)}{unit}</b> vs <b>{fmt(r.compMean, 2)}{unit}</b> on comparison days, a gap of {signed(r.gap, 2)}{r.z != null ? ` (${fmt(Math.abs(r.z), 1)}× its uncertainty)` : ''}.</div>
-        ) : (
-          <div class="muted">{t.start && t.start > today ? `Starts ${shortDate(t.start)}.` : 'Not enough days on both sides yet.'}</div>
-        )}
-        <div class="small muted">{r.test.length} test days, {r.comparison.length} comparison days · target {t.daysEachSide} each · early read at 3 each</div>
-      </div>
+      <AnswerBanner a={answerFor(t, model.tests, model.byDate, sourceLabel, today)} />
+      <EffectsTable t={t} model={model} />
       {r.running.length > 1 && (
         <div class="card">
           <h2>How the answer firmed up</h2>
