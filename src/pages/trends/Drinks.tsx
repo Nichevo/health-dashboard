@@ -42,7 +42,8 @@ export function DrinksTopic() {
       </div>
 
       <Card title="What you drink a day" note={`Weekly, per logged day, from the ${s.tabs.drinks} tab. Faded weeks have under 4 logged days. Times are when drinks were logged.`}>
-        <SeriesChart label="Drinks per day each week, by type" series={series} stack xFormat={xDate} yFormat={(n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}L` : n.toFixed(0))} unit="ml" height={200} />
+        <SeriesChart label="Drinks per day each week, by type" series={series} stack xFormat={xDate}
+            xDates yFormat={(n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}L` : n.toFixed(0))} unit="ml" height={200} />
         <Legend items={kinds.map((x) => ({ name: x.name, tone: x.tone, kind: 'bar' as const }))} />
       </Card>
 
@@ -52,6 +53,7 @@ export function DrinksTopic() {
             label="Millilitres after 20:00 per day, each week"
             series={[{ name: 'After 20:00', tone: 's3', kind: 'bars', points: weeks.map((w) => ({ x: dayX(w.week), y: w.after20, faded: w.days < 4 })) }]}
             xFormat={xDate}
+            xDates
             yFormat={(n) => n.toFixed(0)}
             unit="ml"
             zero

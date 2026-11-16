@@ -7,13 +7,14 @@ import { mean } from '../../calc/stats';
 import { SeriesChart } from '../../ui/SeriesChart';
 import { Tile } from '../../ui/Tile';
 import { fmt, shortDate, signed } from '../../ui/format';
-import { Card, Meter, NoOura, dayX, xDate } from './common';
+import { Card, Meter, NoOura, RangePicker, dayX, useChartRange, xDate } from './common';
 
 const DAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
 export function ActivityTopic() {
   const { model } = useApp();
   const [weekBack, setWeekBack] = useState(0);
+  const range = useChartRange('6M');
   if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
   if (!model.oura.days.length && !model.oura.workouts.length) return <NoOura />;
   const s = model.settings;
@@ -22,7 +23,10 @@ export function ActivityTopic() {
   const yesterday = addDays(today, -1);
   const walks = walkMinutesByDay(model.oura.workouts);
   const evening = eveningWalkDays(model.oura.workouts);
-  const from = addDays(weekStart(today), -26 * 7);
+  const gridFrom = addDays(weekStart(today), -26 * 7);
+  const rangeFrom = range.from(today);
+  const firstOura = [...model.oura.byDate.keys()].sort()[0] ?? gridFrom;
+  const from = rangeFrom ? (rangeFrom < gridFrom ? weekStart(rangeFrom) : gridFrom) : weekStart(firstOura < gridFrom ? firstOura : gridFrom);
   const days = activityDays(model.oura.byDate, walks, model.byDate, from, today, targets);
   const byDate = new Map(days.map((d) => [d.date, d]));
   const todayRow = byDate.get(today)!;
@@ -39,7 +43,15 @@ export function ActivityTopic() {
 
   const gridStart = addDays(weekStart(today), -7 * weekBack);
   const gridDays: (ActivityDay | null)[] = Array.from({ length: 7 }, (_, i) => byDate.get(addDays(gridStart, i)) ?? null);
-  const weeks = activityWeekly(days.filter((d) => d.date <= yesterday), targets);
+  const weeks = activityWeekly(days.filter((d) => d.date <= yesterday && d.date >= (rangeFrom ? weekStart(rangeFrom) : '')), targets);
+  const daily = days.filter((d) => d.date <= yesterday && d.date >= rangeFrom);
+  const walkPoints = range.daily
+    ? daily.map((d) => ({ x: dayX(d.date), y: d.walkMin }))
+    : weeks.filter((w) => w.walkMin != null).map((w) => ({ x: dayX(w.week), y: w.walkMin!, faded: w.days < 4 }));
+  const stepPoints = range.daily
+    ? daily.filter((d) => d.steps != null).map((d) => ({ x: dayX(d.date), y: d.steps! }))
+    : weeks.filter((w) => w.steps != null).map((w) => ({ x: dayX(w.week), y: w.steps! }));
+  const per = range.daily ? 'day' : 'week';
   const ws = walkSleep(model.oura.byDate, walks, evening, s.baselineStart ?? addDays(today, -120), addDays(today, -2));
 
   const cell = (d: ActivityDay | null, hit: (d: ActivityDay) => Hit, text: (d: ActivityDay) => string) => {
@@ -83,25 +95,31 @@ export function ActivityTopic() {
         </div>
       </Card>
 
+      <div class="card-title" style={{ marginTop: '4px' }}>
+        <h2>Walking and steps</h2>
+        <RangePicker id={range.id} setId={range.setId} />
+      </div>
       <div class="two-col">
-        <Card title="Walking by week" note={`Minutes a day; dashed line is your ${targets.walkMin} min target. Faded weeks have under 4 days of data.`}>
+        <Card title={`Walking by ${per}`} note={range.daily ? `Minutes each day; dashed line is your ${targets.walkMin} min target.` : `Minutes a day; dashed line is your ${targets.walkMin} min target. Faded weeks have under 4 days of data.`}>
           <SeriesChart
-            label="Walking minutes a day by week"
-            series={[{ name: 'Walking', tone: 's1', kind: 'bars', points: weeks.filter((w) => w.walkMin != null).map((w) => ({ x: dayX(w.week), y: w.walkMin!, faded: w.days < 4 })) }]}
+            label={`Walking minutes a day by ${per}`}
+            series={[{ name: 'Walking', tone: 's1', kind: 'bars', points: walkPoints }]}
             yLines={[{ y: targets.walkMin }]}
             xFormat={xDate}
+            xDates
             yFormat={(n) => n.toFixed(0)}
             unit="min"
             zero
             height={180}
           />
         </Card>
-        <Card title="Steps by week" note={`Steps a day; dashed line is ${fmt(targets.steps, 0)}.`}>
+        <Card title={`Steps by ${per}`} note={`Steps a day; dashed line is ${fmt(targets.steps, 0)}.`}>
           <SeriesChart
-            label="Steps a day by week"
-            series={[{ name: 'Steps', tone: 's4', kind: 'line', points: weeks.filter((w) => w.steps != null).map((w) => ({ x: dayX(w.week), y: w.steps! })), gap: 14 }]}
+            label={`Steps a day by ${per}`}
+            series={[{ name: 'Steps', tone: 's4', kind: 'line', points: stepPoints, gap: range.daily ? 2 : 14, withDots: range.daily }]}
             yLines={[{ y: targets.steps }]}
             xFormat={xDate}
+            xDates
             yFormat={(n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : n.toFixed(0))}
             height={180}
           />

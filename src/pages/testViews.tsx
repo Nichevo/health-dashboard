@@ -5,7 +5,7 @@ import type { Model } from '../data/store';
 import { RULE_LABELS, type Rule, type TestDef } from '../data/tests';
 import { TRACKING_FIELDS } from '../data/fields';
 import { FOOD_SOURCES, OURA_SOURCES, dateList } from '../calc/testEngine';
-import { RECOVERY, evaluateAlert, evaluateEvent, illness, seasonal, supplementMarkers, type AlertResult, type EventResult } from '../calc/testKinds';
+import { RECOVERY, evaluateAlert, evaluateEvent, illness, seasonal, supplementMarkers, type AlertResult, type EventResult, type MarkerRow } from '../calc/testKinds';
 import { READ_LABEL } from '../calc/food';
 import { LineChart } from '../ui/LineChart';
 import { Tile } from '../ui/Tile';
@@ -65,7 +65,10 @@ export function cardInfo(t: TestDef, model: Model, today: IsoDate): { pill: stri
       sub: `${sourceLabel(t.testSource)}: ${fmtAlert(a, a.now)} vs ${fmtAlert(a, a.before)} · early warning`,
     };
   }
-  if (t.kind === 'history') return { pill: 'Answer ready', pillClass: 'good', sub: t.notes || 'From the years in your sheet' };
+  if (t.kind === 'history') {
+    const a = historyAnswer(t, model);
+    return { pill: a.tone === 'info' ? 'No answer yet' : 'From history', pillClass: a.tone === 'info' ? '' : 'good', sub: t.notes || 'From the years in your sheet' };
+  }
   return { pill: t.status || 'Planned', pillClass: '', sub: t.notes };
 }
 
@@ -123,6 +126,62 @@ export function AlertView({ t, model }: { t: TestDef; model: Model }) {
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** The real answer for a history question, worked out from the sheet. */
+export function historyAnswer(t: TestDef, model: Model): Answer {
+  const oura = model.oura.days;
+  const none = (why: string): Answer => ({ tone: 'info', tag: 'From your history', title: 'No answer yet', line: why, short: why });
+  if (t.outcome === 'seasonal') {
+    const s = seasonal(oura);
+    const scored = s.rows.filter((r) => r.sleep != null && r.nights >= 10);
+    if (scored.length < 6) return none('Needs at least 10 nights in 6 or more months of Oura sleep.');
+    const best = scored.reduce((a, b) => (b.sleep! > a.sleep! ? b : a));
+    const worst = scored.reduce((a, b) => (b.sleep! < a.sleep! ? b : a));
+    const gap = best.sleep! - worst.sleep!;
+    return {
+      tone: gap >= 3 ? 'clear' : 'none',
+      tag: 'From your history',
+      title: gap >= 3 ? `You sleep best in ${MONTHS[best.month - 1]}, worst in ${MONTHS[worst.month - 1]}` : 'Sleep is about the same all year',
+      line: `Average sleep score <b>${fmt(best.sleep, 0)}</b> in ${MONTHS[best.month - 1]} vs <b>${fmt(worst.sleep, 0)}</b> in ${MONTHS[worst.month - 1]}, ${shortDate(s.from)} ${s.from?.slice(0, 4)} to ${shortDate(s.to)} ${s.to?.slice(0, 4)}.`,
+      short: gap >= 3 ? `Best ${MONTHS[best.month - 1]} · worst ${MONTHS[worst.month - 1]}, ${fmt(gap, 0)} points apart` : `About the same all year · ${fmt(gap, 0)} points between months`,
+    };
+  }
+  if (t.outcome === 'illness') {
+    const r = illness(oura, Number(t.testValue) || 0.5);
+    if (r.episodes.length < 3) return none(`Only ${r.episodes.length} warm runs so far; needs 3.`);
+    const warns = (r.hrChange ?? 0) >= 1 || (r.hrvChange ?? 0) <= -3;
+    return {
+      tone: warns ? 'clear' : 'none',
+      tag: 'From your history',
+      title: warns ? 'Your body gives a warning before you get sick' : 'No clear warning before you get sick',
+      line: `Over ${r.episodes.length} warm runs, in the 3 nights before: lowest heart rate <b>${signed(r.hrChange, 1)} bpm</b>, HRV <b>${signed(r.hrvChange, 1)} ms</b>, against the 4 weeks before.`,
+      short: `${warns ? 'Warning signs' : 'No clear signs'} · HR ${signed(r.hrChange, 1)}, HRV ${signed(r.hrvChange, 1)} before ${r.episodes.length} warm runs`,
+    };
+  }
+  if (t.outcome === 'supplement_markers') {
+    const col = t.testSource.replace(/^supp:/, '') || 'Antihistamine';
+    const r = supplementMarkers(model.days, model.oura.byDate, col);
+    if (!r.since) return none(`${col} has never been marked in your sheet.`);
+    const found = r.rows.filter((x) => x.read === 'clear' || x.read === 'leaning');
+    const dp = (x: MarkerRow) => (Math.abs(x.taken ?? 0) >= 20 ? 0 : 1);
+    if (!found.length) {
+      const few = r.rows.every((x) => x.read === 'few');
+      return { tone: few ? 'info' : 'none', tag: 'From your history', title: few ? 'Too few days to tell' : `No clear marker on ${col.toLowerCase()} days`, line: `${r.taken} ${col.toLowerCase()} days vs ${r.not} other days since ${shortDate(r.since)} ${r.since.slice(0, 4)}.`, short: few ? `Too few days · ${r.taken} ${col.toLowerCase()} days` : `No clear marker · ${r.taken} vs ${r.not} days` };
+    }
+    const top = found[0];
+    return {
+      tone: top.read === 'clear' ? 'clear' : 'lean',
+      tag: 'From your history',
+      title: `${col} days show different ${found.map((x) => x.label.toLowerCase()).join(', ')}`,
+      line: found.map((x) => `${x.label} <b>${fmt(x.taken, dp(x))}</b> vs <b>${fmt(x.not, dp(x))}</b>`).join('; ') + ` (${r.taken} vs ${r.not} days).`,
+      sub: 'Plain averages from your sheet: a marker to watch, not proof of cause.',
+      short: `${READ_LABEL[top.read]} · ${lcFirstV(top.label)} ${fmt(top.taken, dp(top))} vs ${fmt(top.not, dp(top))}`,
+    };
+  }
+  return none(t.notes || 'This question has no calculation yet.');
+}
+
+const lcFirstV = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 export function HistoryView({ t, model }: { t: TestDef; model: Model }) {
   const oura = model.oura.days;

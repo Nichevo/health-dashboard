@@ -39,6 +39,7 @@ export function FastingTopic() {
           series={[{ name: 'Average fast', tone: 's1', kind: 'bars', points: recent.filter((w) => w.avg != null).map((w) => ({ x: dayX(w.week), y: w.avg!, faded: w.fasts < 4 })) }]}
           yLines={[{ y: goal }]}
           xFormat={xDate}
+            xDates
           yFormat={(n) => n.toFixed(0)}
           unit="h"
           zero

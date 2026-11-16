@@ -81,6 +81,7 @@ export function HistamineTopic() {
             ...(antiDays.length ? [{ name: 'Antihistamine', tone: 's2' as const, kind: 'dots' as const, points: antiDays.map((d) => ({ x: dayX(d), y: yMin })) }] : []),
           ]}
           xFormat={xDate}
+            xDates
           yFormat={(n) => n.toFixed(0)}
           zero
           height={210}

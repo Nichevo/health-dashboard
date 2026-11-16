@@ -2,7 +2,7 @@ import { Fragment } from 'preact';
 import { useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { addDays, todayIso, weekStart, type IsoDate } from '../data/dates';
-import { bmiHeadline, bmiWeekly, rolling7, weightHeadline, weighIns } from '../calc/weight';
+import { BMI_ZONES, bmiHeadline, bmiWeekly, rolling7, weightHeadline, weighIns } from '../calc/weight';
 import { mean } from '../calc/stats';
 import type { DayRow } from '../data/tracking';
 import { LineChart } from '../ui/LineChart';
@@ -23,6 +23,7 @@ import { SupplementsTopic } from './trends/Supplements';
 import { GlucoseTopic } from './trends/Glucose';
 import type { FunctionComponent } from 'preact';
 import { eventBands } from '../ui/bands';
+import { TopicWarnings } from './Warnings';
 
 const PAGES: Record<string, FunctionComponent> = {
   weight: () => <WeightTopic />,
@@ -92,6 +93,7 @@ export function TrendsPage({ topic }: { topic: string }) {
           ))}
         </nav>
         <div class="stack" style={{ gap: '14px', minWidth: 0 }}>
+          <TopicWarnings topic={current.id} />
           <P />
         </div>
       </div>
@@ -183,8 +185,8 @@ function WeightTopic() {
         <div class="two-col">
           <div class="card">
             <h2>BMI by week</h2>
-            <LineChart label="Weekly BMI" points={bmiWeeks.filter((b) => b.week >= from).map((b, i, arr) => ({ date: b.week, line: b.bmi, breakBefore: i > 0 && addDays(arr[i - 1].week, 35) < b.week }))} goal={25} format={(n) => n.toFixed(1)} height={180} />
-            <div class="small muted">Dashed line is BMI 25. BMI can't tell fat from muscle, so read it alongside body fat.</div>
+            <LineChart label="Weekly BMI" points={bmiWeeks.filter((b) => b.week >= from).map((b, i, arr) => ({ date: b.week, line: b.bmi, breakBefore: i > 0 && addDays(arr[i - 1].week, 35) < b.week }))} goal={25} zones={BMI_ZONES} format={(n) => n.toFixed(1)} height={200} />
+            <div class="small muted">Shading shows the standard adult BMI ranges: under 18.5 underweight, 18.5 to 25 healthy, 25 to 30 overweight, then obese classes I to III. The dashed line is BMI 25. BMI can't tell fat from muscle, so read it alongside body fat.</div>
           </div>
           <div class="stack">
             <Tile label="BMI, latest week" value={fmt(bmiHead.latest?.bmi, 1)} sub={`${bmiHead.band} · ${signed(bmiHead.change4w, 1)} on 4 weeks before`} />

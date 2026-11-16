@@ -1,4 +1,6 @@
 import type { ComponentChildren } from 'preact';
+import { useState } from 'preact/hooks';
+import { addDays } from '../../data/dates';
 import type { Compare } from '../../calc/oura';
 import { isoToSerial, serialToIso, type IsoDate } from '../../data/dates';
 import { fmt, monthYear, shortDate, signed, tone } from '../../ui/format';
@@ -6,6 +8,30 @@ import { fmt, monthYear, shortDate, signed, tone } from '../../ui/format';
 export const dayX = (d: IsoDate) => isoToSerial(d);
 export const xDate = (x: number) => shortDate(serialToIso(x));
 export const xMonth = (x: number) => monthYear(serialToIso(x));
+
+export const CHART_RANGES = [
+  { id: '1M', days: 30 },
+  { id: '3M', days: 91 },
+  { id: '6M', days: 182 },
+  { id: '1Y', days: 365 },
+  { id: 'All', days: 0 },
+];
+
+/** A chart time range: the chosen id, its first date ('' for All), and whether it is short enough to show single days. */
+export function useChartRange(initial = '6M') {
+  const [id, setId] = useState(initial);
+  const r = CHART_RANGES.find((x) => x.id === id) ?? CHART_RANGES[2];
+  const from = (today: IsoDate) => (r.days ? addDays(today, -r.days) : '');
+  return { id, setId, from, daily: r.days > 0 && r.days <= 31 };
+}
+
+export function RangePicker({ id, setId }: { id: string; setId: (id: string) => void }) {
+  return (
+    <div class="seg" role="group" aria-label="Range">
+      {CHART_RANGES.map((r) => <button key={r.id} aria-pressed={id === r.id ? 'true' : 'false'} onClick={() => setId(r.id)}>{r.id}</button>)}
+    </div>
+  );
+}
 
 export function Card({ title, children, note, right }: { title: string; children: ComponentChildren; note?: ComponentChildren; right?: ComponentChildren }) {
   return (
