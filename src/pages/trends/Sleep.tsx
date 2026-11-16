@@ -4,13 +4,14 @@ import { SLEEP_ROWS, compare, dozeSummary, fromEveningMinutes, sleepByWeekday, s
 import { SeriesChart } from '../../ui/SeriesChart';
 import { Tile } from '../../ui/Tile';
 import { fmt, shortDate } from '../../ui/format';
-import { Card, CompareTable, NoOura, dayX, xDate } from './common';
+import { Card, CompareTable, NoOura, RangePicker, dayX, useChartRange, xDate } from './common';
 import { eventBands } from '../../ui/bands';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export function SleepTopic() {
   const { model } = useApp();
+  const range = useChartRange('6M');
   if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
   const days = model.oura.days;
   if (!days.length) return <NoOura />;
@@ -22,6 +23,10 @@ export function SleepTopic() {
   const rows = SLEEP_ROWS.map((r) => ({ label: r.label, c: compare(days, r.get, end, baseline), dp: r.dp, unit: r.unit, higherIsBetter: r.higherIsBetter }));
   const doze = dozeSummary(days, end);
   const weeks = sleepWeekly(days.filter((d) => d.date >= addDays(today, -26 * 7))).filter((w) => w.nights >= 4);
+  const from = range.from(today);
+  const chartPoints = range.daily
+    ? days.filter((d) => d.date >= from && d.sleepScore != null).map((d) => ({ x: dayX(d.date), y: d.sleepScore! }))
+    : sleepWeekly(days.filter((d) => d.date >= from)).filter((w) => w.nights >= 4 && w.score != null).map((w) => ({ x: dayX(w.week), y: w.score! }));
   const byDay = sleepByWeekday(days, addDays(today, -26 * 7));
   const last = days[days.length - 1];
 
@@ -39,13 +44,18 @@ export function SleepTopic() {
       </Card>
 
       <div class="two-col">
-        <Card title="Weekly sleep score" note="Weeks with 4+ nights. Dashed line at 80.">
+        <Card
+          title={range.daily ? 'Nightly sleep score' : 'Weekly sleep score'}
+          right={<RangePicker id={range.id} setId={range.setId} />}
+          note={range.daily ? 'Each night. Dashed line at 80.' : 'Weekly average, weeks with 4+ nights. Dashed line at 80.'}
+        >
           <SeriesChart
-            label="Weekly average sleep score"
-            series={[{ name: 'Score', tone: 's1', kind: 'line', points: weeks.filter((w) => w.score != null).map((w) => ({ x: dayX(w.week), y: w.score! })), gap: 14 }]}
+            label={range.daily ? 'Nightly sleep score' : 'Weekly average sleep score'}
+            series={[{ name: 'Score', tone: 's1', kind: 'line', points: chartPoints, gap: range.daily ? 2 : 14, withDots: range.daily }]}
             yLines={[{ y: 80 }]}
             bands={eventBands(model.lifeEvents)}
             xFormat={xDate}
+            xDates
             yFormat={(n) => n.toFixed(0)}
           />
         </Card>

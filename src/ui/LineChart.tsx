@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { isoToSerial, type IsoDate } from '../data/dates';
+import { dateTicks } from './dateTicks';
 import { shortDate } from './format';
 
 export interface Point {
@@ -19,6 +20,16 @@ interface Props {
   format?: (n: number) => string;
   /** Shaded date ranges (life events). */
   bands?: Band[];
+  /** Shaded value ranges across the whole chart, such as BMI categories. */
+  zones?: Zone[];
+}
+
+export interface Zone {
+  from: number;
+  to: number;
+  label: string;
+  /** CSS class suffix that sets the colour: zone-<kind>. */
+  kind: string;
 }
 
 export interface Band {
@@ -30,7 +41,7 @@ export interface Band {
 const PAD = { l: 36, r: 10, t: 10, b: 22 };
 
 /** Dots plus a line with gaps, an optional dashed goal, and tap/hover to read values. */
-export function LineChart({ points, goal, height = 220, unit = '', label, format = (n) => n.toFixed(1), bands = [] }: Props) {
+export function LineChart({ points, goal, height = 220, unit = '', label, format = (n) => n.toFixed(1), bands = [], zones = [] }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -77,7 +88,7 @@ export function LineChart({ points, goal, height = 220, unit = '', label, format
       cur += `${cmd}${sx(xs[i]).toFixed(1)},${sy(p.line).toFixed(1)}`;
     });
     if (cur) paths.push(cur);
-    return { xs, sx, sy, paths, ticks, H, x0, x1 };
+    return { xs, sx, sy, paths, ticks, H, x0, x1, y0, y1 };
   }, [points, goal, height, W]);
 
   if (!geo) return <div ref={box} class="muted small">No data yet.</div>;
@@ -112,24 +123,45 @@ export function LineChart({ points, goal, height = 220, unit = '', label, format
         onPointerDown={(e) => pick(e.clientX)}
         onPointerLeave={() => setHover(null)}
       >
+        {zones.map((z) => {
+          const lo = Math.max(z.from, geo.y0);
+          const hi = Math.min(z.to, geo.y1);
+          if (hi <= lo) return null;
+          const top = geo.sy(hi);
+          const h = geo.sy(lo) - top;
+          return (
+            <g key={z.label}>
+              <rect class={`zone zone-${z.kind}`} x={PAD.l} y={top} width={W - PAD.l - PAD.r} height={h} />
+              {h > 13 && <text class="zone-label" x={W - PAD.r - 4} y={top + 12} text-anchor="end">{z.label}</text>}
+            </g>
+          );
+        })}
         {geo.ticks.map((t) => (
           <g key={t}>
             <line class="grid" x1={PAD.l} x2={W - PAD.r} y1={geo.sy(t)} y2={geo.sy(t)} />
             <text x={PAD.l - 6} y={geo.sy(t) + 4} text-anchor="end">{format(t)}</text>
           </g>
         ))}
+        {dateTicks(geo.x0, geo.x1, W - PAD.l - PAD.r).map((t) => <line key={`g${t.x}`} class="grid xgrid" x1={geo.sx(t.x)} x2={geo.sx(t.x)} y1={PAD.t} y2={geo.H - PAD.b} />)}
         <Bands bands={bands} x0={geo.x0} x1={geo.x1} sx={geo.sx} top={PAD.t} bottom={geo.H - PAD.b} />
         {goal != null && <line class="goal" x1={PAD.l} x2={W - PAD.r} y1={geo.sy(goal)} y2={geo.sy(goal)} />}
         {points.map((p, i) => (p.dot != null ? <circle key={i} class="dot" cx={geo.sx(geo.xs[i])} cy={geo.sy(p.dot)} r={3} /> : null))}
         {geo.paths.map((d, i) => <path key={i} class="line" d={d} />)}
         {hover != null && <line class="cursor" x1={geo.sx(geo.xs[hover])} x2={geo.sx(geo.xs[hover])} y1={PAD.t} y2={geo.H - PAD.b} />}
-        <text x={PAD.l} y={geo.H - 4}>{shortDate(points[0].date)}</text>
-        <text x={W - PAD.r} y={geo.H - 4} text-anchor="end">{shortDate(points[points.length - 1].date)}</text>
+        {dateTicks(geo.x0, geo.x1, W - PAD.l - PAD.r).map((t) => {
+          const x = geo.sx(t.x);
+          const anchor = x < PAD.l + 24 ? 'start' : x > W - PAD.r - 24 ? 'end' : 'middle';
+          return (
+            <g key={t.x}>
+              <text x={x} y={geo.H - 4} text-anchor={anchor}>{t.label}</text>
+            </g>
+          );
+        })}
       </svg>
       <div class="chart-tip" aria-live="polite">
         {h && (
           <span>
-            <b>{shortDate(h.date)}</b>
+            <b>{shortDate(h.date)}{geo.x1 - geo.x0 > 300 ? ` ${h.date.slice(0, 4)}` : ''}</b>
             {h.dot != null && <> · {format(h.dot)}{unit && ` ${unit}`}</>}
             {h.line != null && <span class="muted"> · avg {format(h.line)}</span>}
           </span>

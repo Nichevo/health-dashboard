@@ -91,6 +91,7 @@ export function HeartTopic() {
           ]}
           xLines={starts.map((d) => ({ x: dayX(d) }))}
           xFormat={xMonth}
+          xDates
           yFormat={(n) => n.toFixed(0)}
           unit="bpm"
           height={200}

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Bands, type Band } from './LineChart';
+import { dateTicks } from './dateTicks';
+import { serialToIso } from '../data/dates';
 
 // A small chart for several series on a numeric x-axis (days since a start,
 // date serials, week numbers...). Series can be lines, dots or bars. Tap or
@@ -33,11 +35,13 @@ interface Props {
   stack?: boolean;
   /** Shaded x-ranges (life events), in x units. */
   bands?: Band[];
+  /** x values are date serials: label the axis with spread-out dates (months and years on long views). */
+  xDates?: boolean;
 }
 
 const PAD = { l: 40, r: 10, t: 12, b: 22 };
 
-export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n) => String(Math.round(n * 10) / 10), unit = '', yLines = [], xLines = [], zero, stack, bands = [] }: Props) {
+export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n) => String(Math.round(n * 10) / 10), unit = '', yLines = [], xLines = [], zero, stack, bands = [], xDates }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
@@ -125,6 +129,7 @@ export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n
             <text x={PAD.l - 6} y={geo.sy(t) + 4} text-anchor="end">{yFormat(t)}</text>
           </g>
         ))}
+        {xDates && dateTicks(geo.x0, geo.x1, W - PAD.l - PAD.r).map((t) => <line key={`g${t.x}`} class="grid xgrid" x1={geo.sx(t.x)} x2={geo.sx(t.x)} y1={PAD.t} y2={height - PAD.b} />)}
         <Bands bands={bands} x0={geo.x0} x1={geo.x1} sx={geo.sx} top={PAD.t} bottom={height - PAD.b} />
         {xLines.map((l) => (
           <g key={`x${l.x}`}>
@@ -155,11 +160,26 @@ export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n
           s.points.map((p) => <circle key={`${s.name}${p.x}`} class={`sdot ${s.tone}${s.kind === 'open' ? ' open' : ''}`} cx={geo.sx(p.x)} cy={geo.sy(p.y)} r={3.5} />),
         )}
         {hover != null && <line class="cursor" x1={geo.sx(hx)} x2={geo.sx(hx)} y1={PAD.t} y2={height - PAD.b} />}
-        <text x={PAD.l} y={height - 4}>{xFormat(geo.xs[0])}</text>
-        <text x={W - PAD.r} y={height - 4} text-anchor="end">{xFormat(geo.xs[geo.xs.length - 1])}</text>
+        {xDates ? (
+          dateTicks(geo.x0, geo.x1, W - PAD.l - PAD.r).map((t) => {
+            const x = geo.sx(t.x);
+            const anchor = x < PAD.l + 24 ? 'start' : x > W - PAD.r - 24 ? 'end' : 'middle';
+            return (
+              <g key={t.x}>
+                <text x={x} y={height - 4} text-anchor={anchor}>{t.label}</text>
+              </g>
+            );
+          })
+        ) : (
+          spreadTicks(geo.xs, geo.sx, xFormat).map((x) => {
+            const px = geo.sx(x);
+            const anchor = px < PAD.l + 24 ? 'start' : px > W - PAD.r - 24 ? 'end' : 'middle';
+            return <text key={x} x={px} y={height - 4} text-anchor={anchor}>{xFormat(x)}</text>;
+          })
+        )}
       </svg>
       <div class="chart-tip" aria-live="polite">
-        <b>{xFormat(hx)}</b>
+        <b>{tipLabel(xFormat(hx), hx, !!xDates && geo.x1 - geo.x0 > 300)}</b>
         {readout.map(({ s, p }) => <span key={s.name}> · <span class="muted">{s.name}</span> {yFormat(p!.y)}{unit && ` ${unit}`}</span>)}
       </div>
     </div>
@@ -172,4 +192,22 @@ export function Legend({ items }: { items: { name: string; tone: Series['tone'];
       {items.map((i) => <span key={i.name}><i class={`${i.kind ?? 'line'} ${i.tone}`} />{i.name}</span>)}
     </div>
   );
+}
+
+/** Add the year to a date label on long charts, unless it already has one. */
+function tipLabel(label: string, x: number, long: boolean) {
+  return long && !/\d{4}/.test(label) ? `${label} ${serialToIso(x).slice(0, 4)}` : label;
+}
+
+/** Label as many of the real x values as fit without overlapping, always keeping the first. */
+function spreadTicks(xs: number[], sx: (x: number) => number, fmt: (x: number) => string): number[] {
+  if (!xs.length) return [];
+  const longest = Math.max(...xs.map((x) => fmt(x).length));
+  const gap = longest * 6.5 + 14;
+  const out = [xs[0]];
+  for (const x of xs.slice(1)) if (sx(x) - sx(out[out.length - 1]) >= gap) out.push(x);
+  // Swap the last pick for the very last value when it fits, so the end of the axis is labelled.
+  const last = xs[xs.length - 1];
+  if (out[out.length - 1] !== last && out.length > 1 && sx(last) - sx(out[out.length - 2]) >= gap) out[out.length - 1] = last;
+  return out;
 }

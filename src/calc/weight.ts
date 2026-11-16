@@ -86,6 +86,14 @@ export const BMI_BANDS = [
   { name: 'Obese III', from: 40 },
 ] as const;
 
+/** BMI categories as chart zones, coloured from healthy (green) to obese (red). */
+export const BMI_ZONES = BMI_BANDS.map((b, i) => ({
+  from: b.from,
+  to: BMI_BANDS[i + 1]?.from ?? 100,
+  label: b.name,
+  kind: ['under', 'healthy', 'over', 'obese1', 'obese2', 'obese3'][i],
+}));
+
 export const bmi = (kg: number, heightM: number) => kg / (heightM * heightM);
 
 export function bmiBand(value: number) {

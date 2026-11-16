@@ -86,6 +86,7 @@ export function FoodTopic() {
           ]}
           yLines={[{ y: s.netCarbsLimit }]}
           xFormat={xDate}
+            xDates
           yFormat={(n) => n.toFixed(0)}
           unit="g"
           zero

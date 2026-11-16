@@ -62,6 +62,7 @@ export function BpTopic() {
           yLines={[{ y: limits.sys, label: String(limits.sys) }, { y: limits.dia, label: String(limits.dia) }]}
           bands={eventBands(model.lifeEvents)}
           xFormat={xDate}
+            xDates
           yFormat={(n) => n.toFixed(0)}
           height={220}
         />

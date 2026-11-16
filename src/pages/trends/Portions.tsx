@@ -71,7 +71,8 @@ export function PortionsTopic() {
       </div>
 
       <Card title="Container foods each week" note={`kcal per fully logged day, last 26 weeks. Weeks with under 3 logged days are left out. A big day is ${s.bigDayKcal}+ kcal from these foods; cream coffee is never counted. Patterns and groups come from the ${s.tabs.portions} tab.`}>
-        <SeriesChart label="Container-food kcal per day each week, by group" series={series} stack xFormat={xDate} yFormat={(n) => n.toFixed(0)} unit="kcal" height={210} yLines={base?.kcal ? [{ y: Math.round(base.kcal), label: 'base' }] : []} />
+        <SeriesChart label="Container-food kcal per day each week, by group" series={series} stack xFormat={xDate}
+            xDates yFormat={(n) => n.toFixed(0)} unit="kcal" height={210} yLines={base?.kcal ? [{ y: Math.round(base.kcal), label: 'base' }] : []} />
         <Legend items={series.map((x) => ({ name: x.name, tone: x.tone, kind: 'bar' as const }))} />
       </Card>
 
