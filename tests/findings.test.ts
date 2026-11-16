@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { addDays } from '../src/data/dates';
 import type { DayRow } from '../src/data/tracking';
 import type { TestDef } from '../src/data/tests';
-import { findAll, groupChanges, habitEffects, prepare, readPair, type Habit } from '../src/calc/findings';
+import { bodyHabits, findAll, groupChanges, habitEffects, prepare, readPair, switchesOf, type Habit } from '../src/calc/findings';
 import { OUTCOMES } from '../src/calc/testEngine';
 import { habitCat, keyParts, measureCat } from '../src/calc/categories';
 
@@ -108,5 +108,37 @@ describe('Findings', () => {
     expect(habitCat('field:drink.lateMl')).toBe('Drinks');
     expect(habitCat('field:oura.walkMin')).toBe('Exercise and walking');
     expect(keyParts('field:fast.hours|at_least|20&field:food.netCarbs|below|50>ketosis_next')).toEqual({ sources: ['field:fast.hours', 'field:food.netCarbs'], outcome: 'ketosis_next' });
+  });
+
+  it('finds a build-up around starts and stops, where day-to-day reads see nothing', () => {
+    // Pill in 70-day blocks on and off; sleep score climbs 6 points over the first 2 weeks of a block and fades after.
+    let level = 0;
+    const ds = days(840, (i, d) => {
+      const on = Math.floor(i / 70) % 2 === 1;
+      level = on ? Math.min(6, level + 0.45) : Math.max(0, level - 0.45);
+      return day(d, { 'oura.sleepScore': 75 + noise(i) + level }, { Pill: on, Other: true });
+    });
+    const on = ds.map((x) => x.supps.Pill);
+    expect(switchesOf(on).length).toBeGreaterThanOrEqual(6);
+    const r = findAll(mapOf(ds), [pill], [], TODAY);
+    const b = r.findings.find((x) => x.kind === 'buildup' && x.outcome === 'sleep_score_night')!;
+    expect(b.group).toBe('confirmed');
+    expect(b.helps).toBe(true);
+    expect(b.habit.name).toBe('Pill, taken regularly');
+  });
+
+  it('reads body states as starting points and skips restating them', () => {
+    // A long night (more hours) means more steps that day.
+    const ds = days(500, (i, d) => {
+      const h = 6 + ((i * 7) % 5) * 0.5;
+      return day(d, { 'oura.sleepHours': h, 'oura.steps': 6000 + (h >= 7.5 ? 2500 : 0) + noise(i) * 200 });
+    });
+    const hs = bodyHabits(mapOf(ds), TODAY);
+    const long = hs.find((h) => h.name.startsWith('Long night'))!;
+    expect(long.outcomes).not.toContain('sleep_hours_night');
+    const r = findAll(mapOf(ds), hs, [], TODAY);
+    const f = r.findings.find((x) => x.kind === 'body' && x.habit.name.startsWith('Long night') && x.outcome === 'steps_same')!;
+    expect(f).toBeDefined();
+    expect(f.gap).toBeGreaterThan(0);
   });
 });
