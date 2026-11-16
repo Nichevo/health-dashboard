@@ -25,7 +25,9 @@ export interface Settings {
   bpBaselineEnd?: IsoDate;
   bpMorningsPerWeek: number;
   /** Tab names, in case they're renamed in the sheet. */
-  tabs: { ouraDaily: string; ouraWorkouts: string; history: string };
+  tabs: { ouraDaily: string; ouraWorkouts: string; history: string; roadmap: string };
+  /** Status page: days after which each feed counts as due (manual) or behind (automatic). */
+  due: { weight: number; food: number; ketosis: number; measures: number; oura: number };
   /** Overrides for TRACKING_FIELDS: field key -> "Header" or "Group › Header". */
   columns: Record<string, string>;
   /** Everything else, kept so unknown keys survive a round trip. */
@@ -58,6 +60,11 @@ export const SETTING_SPECS: SettingSpec[] = [
   { section: 'Blood pressure', key: 'bp_baseline_start', label: 'Baseline week from', note: 'First day of the BP baseline', kind: 'date' },
   { section: 'Blood pressure', key: 'bp_baseline_end', label: 'Baseline week to', note: 'Last day of the BP baseline', kind: 'date' },
   { section: 'Blood pressure', key: 'bp_mornings_per_week', label: 'Mornings a week', note: 'How often to measure after the baseline', kind: 'number', default: '3' },
+  { section: 'Status reminders', key: 'due_weight_days', label: 'Weigh-in every (days)', note: 'Status shows it as due after this many days', kind: 'number', default: '1' },
+  { section: 'Status reminders', key: 'due_ketosis_days', label: 'Ketosis reading every (days)', note: 'Status shows it as due after this many days', kind: 'number', default: '2' },
+  { section: 'Status reminders', key: 'due_measures_days', label: 'Body measures every (days)', note: 'Body fat and other scale measures', kind: 'number', default: '31' },
+  { section: 'Status reminders', key: 'due_food_days', label: 'Food data behind after (days)', note: 'Calories come in automatically; flagged once this far behind', kind: 'number', default: '2' },
+  { section: 'Status reminders', key: 'due_oura_days', label: 'Oura data behind after (days)', note: 'Flagged once the Oura tabs are this far behind', kind: 'number', default: '2' },
   { section: 'Sheet layout', key: 'supplement_group', label: 'Supplement group label', note: 'Row-1 label over the supplement columns in Tracking', kind: 'text', default: 'Vits' },
 ];
 
@@ -72,6 +79,11 @@ function num(v: string | undefined): number | undefined {
   if (v == null || v.trim() === '') return undefined;
   const n = Number(v);
   return Number.isFinite(n) ? n : undefined;
+}
+
+function pos(v: string | undefined): number | undefined {
+  const n = num(v);
+  return n != null && n > 0 ? n : undefined;
 }
 
 function date(v: string | undefined): IsoDate | undefined {
@@ -114,6 +126,14 @@ export function parseSettings(rows: unknown[][]): Settings {
       ouraDaily: raw['tab.oura_daily'] || 'Oura Daily',
       ouraWorkouts: raw['tab.oura_workouts'] || 'Oura Workouts',
       history: raw['tab.history'] || 'History',
+      roadmap: raw['tab.roadmap'] || 'Roadmap',
+    },
+    due: {
+      weight: pos(raw.due_weight_days) ?? 1,
+      food: pos(raw.due_food_days) ?? 2,
+      ketosis: pos(raw.due_ketosis_days) ?? 2,
+      measures: pos(raw.due_measures_days) ?? 31,
+      oura: pos(raw.due_oura_days) ?? 2,
     },
     columns,
     raw,

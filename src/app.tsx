@@ -6,6 +6,7 @@ import { LogPage } from './pages/Log';
 import { TrendsPage } from './pages/Trends';
 import { TestsPage } from './pages/Tests';
 import { SetupPage } from './pages/Setup';
+import { StatusPage } from './pages/Status';
 
 function useRoute(): string {
   const read = () => location.hash.replace(/^#\/?/, '') || 'today';
@@ -27,7 +28,8 @@ function Router() {
   const [section, ...rest] = route.split('/');
   const needsSetup = !config.healthSheetId;
   let page;
-  if (needsSetup || section === 'setup') page = <SetupPage />;
+  if (!needsSetup && section === 'setup' && rest[0] === 'status') page = <StatusPage />;
+  else if (needsSetup || section === 'setup') page = <SetupPage />;
   else if (section === 'log') page = <LogPage date={rest[0]} />;
   else if (section === 'trends') page = <TrendsPage topic={rest[0] || 'weight'} />;
   else if (section === 'tests') page = <TestsPage sub={rest[0]} />;
