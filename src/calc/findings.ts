@@ -182,7 +182,17 @@ export function prepare(byDate: Map<IsoDate, DayRow>, today: IsoDate, outcomeIds
 }
 
 /** One habit against one outcome. Focused tests on the same pair become their own period. */
+/** A reading of one habit against one outcome, kept even when it isn't a finding (group null). */
+export interface Effect extends Omit<Finding, 'group'> {
+  group: FindingGroup | null;
+}
+
 export function readFinding(p: Prepared, h: Habit, outcomeId: string, on: (boolean | null)[], focused: { start: IsoDate; end: IsoDate }[] = []): Finding | null {
+  const e = readEffect(p, h, outcomeId, on, focused);
+  return e && e.group ? (e as Finding) : null;
+}
+
+export function readEffect(p: Prepared, h: Habit, outcomeId: string, on: (boolean | null)[], focused: { start: IsoDate; end: IsoDate }[] = []): Effect | null {
   const o = p.outcomes.get(outcomeId);
   if (!o) return null;
   const cut = addDays(p.today, -365);
@@ -233,7 +243,6 @@ export function readFinding(p: Prepared, h: Habit, outcomeId: string, on: (boole
   if (sure >= CONFIRMED_SURE && agreeing >= 2) group = 'confirmed';
   else if (enough(earlier) && enough(recent) && Math.abs(zOf(earlier) ?? 0) >= 2 && (Math.abs(zOf(recent) ?? 0) < 1 || change === 'reversed')) group = 'faded';
   else if (sure >= BUILDING_SURE) group = 'building';
-  if (!group) return null;
   return { ...base, group, sure, helps, gap: pooled.gap, change, score };
 }
 
@@ -249,6 +258,25 @@ export interface FindingsResult {
  * Every habit against every outcome. Focused (compare) tests on the same
  * source and outcome feed their days in as a separate period.
  */
+const focusedFor = (tests: TestDef[], h: Habit, oid: string, today: IsoDate) =>
+  tests
+    .filter((t) => t.kind === 'compare' && t.testSource === h.source && t.outcome === oid && t.start && !isArchived(t))
+    .map((t) => ({ start: t.start!, end: t.end && t.end < today ? t.end : today }));
+
+/**
+ * One habit against every outcome in `p`, findings or not: the "what else
+ * changed on those days" view. Most certain first.
+ */
+export function habitEffects(p: Prepared, h: Habit, tests: TestDef[]): Effect[] {
+  const on = habitSeries(p.dates, p.byDate, h);
+  const out: Effect[] = [];
+  for (const oid of p.outcomes.keys()) {
+    const e = readEffect(p, h, oid, on, focusedFor(tests, h, oid, p.today));
+    if (e && e.group !== 'focus') out.push(e);
+  }
+  return out.sort((a, b) => b.sure - a.sure);
+}
+
 export function findAll(byDate: Map<IsoDate, DayRow>, habits: Habit[], tests: TestDef[], today: IsoDate, p = prepare(byDate, today)): FindingsResult {
   const out: Finding[] = [];
   let checked = 0;
@@ -256,9 +284,7 @@ export function findAll(byDate: Map<IsoDate, DayRow>, habits: Habit[], tests: Te
     const on = habitSeries(p.dates, byDate, h);
     let focusDone = false;
     for (const oid of p.outcomes.keys()) {
-      const focused = tests
-        .filter((t) => t.kind === 'compare' && t.testSource === h.source && t.outcome === oid && t.start && !isArchived(t))
-        .map((t) => ({ start: t.start!, end: t.end && t.end < today ? t.end : today }));
+      const focused = focusedFor(tests, h, oid, today);
       checked++;
       const f = readFinding(p, h, oid, on, focused);
       if (!f) continue;

@@ -378,3 +378,13 @@ details.week[open] summary { margin-bottom: 10px; }
 .pair-cell .v { font-size: 18px; font-weight: 700; }
 .pair-cell.best { background: var(--good-soft); }
 .pair-cell.few { opacity: 0.5; }
+/* Findings filters */
+.filter-row { display: flex; gap: 8px; align-items: flex-start; }
+.filter-label { font-size: 12px; font-weight: 600; color: var(--muted); min-width: 60px; padding-top: 8px; }
+.filter-bar .chips { flex: 1; min-width: 0; }
+.filter-bar .chip { min-height: 32px; font-size: 13px; padding: 0 10px; }
+.link-btn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
+.filter-bar .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.filter-bar .chips::-webkit-scrollbar { display: none; }
+.filter-bar .chip { flex: none; }
+.filter-label { padding-top: 6px; }

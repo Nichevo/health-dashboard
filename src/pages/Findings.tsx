@@ -3,7 +3,8 @@ import { useApp } from '../state';
 import { todayIso } from '../data/dates';
 import { isArchived, newTestId, type TestDef } from '../data/tests';
 import type { FindingRecord } from '../data/findings';
-import { MAX_ACTIVE_PAIRS, confounder, prepare, readPair, starterPairs, suggestPairs, type Finding, type Habit } from '../calc/findings';
+import { MAX_ACTIVE_PAIRS, confounder, habitEffects, habitKey, prepare, readPair, starterPairs, suggestPairs, type Effect, type Finding, type Habit } from '../calc/findings';
+import { HABIT_CATS, MEASURE_CATS, habitCat, keyParts, measureCat } from '../calc/categories';
 import { OUTCOMES } from '../calc/testEngine';
 import { fmt, shortDate, signed } from '../ui/format';
 import { AnswerText, historyAnswer, sourceLabel } from './testViews';
@@ -54,7 +55,12 @@ export function focusLink(h: Habit, outcome: string): string {
 
 export const findingHref = (key: string) => `#/tests/f~${encodeURIComponent(key)}`;
 
-function FindingCard({ f, onArchive }: { f: Finding; onArchive: (f: Finding) => void }) {
+/** "Also: better hours asleep (97%), worse ketosis (96%)" for the same habit's other findings. */
+function alsoText(also: Finding[]): string {
+  return also.slice(0, 3).map((x) => `${x.helps ? 'better' : 'worse'} ${lc(x.outcomeLabel)} (${pctText(x.sure)})`).join(', ') + (also.length > 3 ? `, +${also.length - 3} more` : '');
+}
+
+function FindingCard({ f, onArchive, also = [] }: { f: Finding; onArchive: (f: Finding) => void; also?: Finding[] }) {
   const focus = f.group === 'focus';
   return (
     <div class="card stack finding-card" style={{ gap: '6px' }}>
@@ -65,6 +71,7 @@ function FindingCard({ f, onArchive }: { f: Finding; onArchive: (f: Finding) => 
           <div class="small"><AnswerText text={findingLine(f)} /></div>
           {!focus && <ConfBar sure={f.sure} />}
           {!focus && <div class="small muted"><span class={f.helps ? 'good' : 'bad'}>{f.helps ? 'Better' : 'Worse'} on those days</span> · {f.test} vs {f.other} days{f.change ? ` · ${CHANGE_TEXT[f.change]}` : ''}</div>}
+          {also.length > 0 && <div class="small"><b>Also:</b> {alsoText(also)}</div>}
         </div>
       </a>
       <div class="row" style={{ gap: '8px', flexWrap: 'wrap' }}>
@@ -75,24 +82,66 @@ function FindingCard({ f, onArchive }: { f: Finding; onArchive: (f: Finding) => 
   );
 }
 
+const FILTER_KEY = 'hd.findings.filter';
+interface Filter { measure: string; habit: string; way: 'all' | 'helps' | 'hurts' }
+function loadFilter(): Filter {
+  try { const v = JSON.parse(localStorage.getItem(FILTER_KEY) ?? 'null'); if (v && typeof v === 'object') return { measure: v.measure ?? '', habit: v.habit ?? '', way: v.way ?? 'all' }; } catch { /* none saved */ }
+  return { measure: '', habit: '', way: 'all' };
+}
+
+/** Category chips: only the categories that have something in them. */
+function FilterBar({ flt, setFlt, findings, pairs, shown }: { flt: Filter; setFlt: (f: Filter) => void; findings: Finding[]; pairs: TestDef[]; shown: number }) {
+  const measures = MEASURE_CATS.filter((c) => findings.some((f) => measureCat(f.outcome) === c) || pairs.some((t) => measureCat(t.outcome) === c));
+  const habits = HABIT_CATS.filter((c) => findings.some((f) => habitCat(f.habit.source) === c) || pairs.some((t) => habitCat(t.testSource) === c || habitCat(t.andSource ?? '') === c));
+  const on = !!(flt.measure || flt.habit || flt.way !== 'all');
+  const chip = (label: string, pressed: boolean, click: () => void) => <button key={label} class="chip" aria-pressed={pressed ? 'true' : 'false'} onClick={click}>{label}</button>;
+  return (
+    <div class="card stack filter-bar" style={{ gap: '8px' }}>
+      <div class="filter-row"><span class="filter-label">Measure</span><div class="chips">{measures.map((c) => chip(c, flt.measure === c, () => setFlt({ ...flt, measure: flt.measure === c ? '' : c })))}</div></div>
+      <div class="filter-row"><span class="filter-label">Habit</span><div class="chips">{habits.map((c) => chip(c, flt.habit === c, () => setFlt({ ...flt, habit: flt.habit === c ? '' : c })))}</div></div>
+      <div class="between" style={{ gap: '8px', flexWrap: 'wrap' }}>
+        <div class="seg" role="group" aria-label="Direction">
+          {([['all', 'All'], ['helps', 'Helps'], ['hurts', 'Worse']] as const).map(([k, l]) => <button key={k} aria-pressed={flt.way === k ? 'true' : 'false'} onClick={() => setFlt({ ...flt, way: k })}>{l}</button>)}
+        </div>
+        {on && <span class="small muted">{shown} shown · <button class="link-btn" onClick={() => setFlt({ measure: '', habit: '', way: 'all' })}>Clear</button></span>}
+      </div>
+    </div>
+  );
+}
+
 export function FindingsTab() {
   const { model, saveFindings, addTests, toast } = useApp();
   const result = useFindings();
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [flt, setFltState] = useState<Filter>(loadFilter);
+  const setFlt = (f: Filter) => { setFltState(f); try { localStorage.setItem(FILTER_KEY, JSON.stringify(f)); } catch { /* private window */ } };
   const today = todayIso();
   const p = useMemo(() => (model && result ? prepare(model.testByDate, today) : null), [model, result, today]);
   if (!model) return null;
   if (!result) return <div class="card muted">Working out findings from all your years… This happens once a day.</div>;
 
-  const archived = new Map(model.findings.filter((r) => r.archivedOn).map((r) => [r.key, r]));
-  const live = result.findings.filter((f) => !archived.has(f.key));
+  const archivedAll = model.findings.filter((r) => r.archivedOn);
+  const keyOk = (sources: string[], outcome: string) =>
+    (!flt.measure || measureCat(outcome) === flt.measure) && (!flt.habit || sources.some((x) => habitCat(x) === flt.habit));
+  const fOk = (f: Finding) => keyOk([f.habit.source, ...(f.habit.and ? [f.habit.and.source] : [])], f.outcome) && (flt.way === 'all' || (f.group !== 'focus' && f.helps === (flt.way === 'helps')));
+  const archived = new Map(archivedAll.filter((r) => { const k = keyParts(r.key); return keyOk(k.sources, k.outcome) && flt.way === 'all'; }).map((r) => [r.key, r]));
+  const archivedKeys = new Set(archivedAll.map((r) => r.key));
+  const liveAll = result.findings.filter((f) => !archivedKeys.has(f.key));
+  const live = liveAll.filter(fOk);
+  // Other findings for the same habit, for the "Also" line on each card.
+  const byHabit = new Map<string, Finding[]>();
+  for (const f of liveAll) if (f.group === 'confirmed' || f.group === 'building') byHabit.set(habitKey(f.habit), [...(byHabit.get(habitKey(f.habit)) ?? []), f]);
+  const alsoFor = (f: Finding) => (byHabit.get(habitKey(f.habit)) ?? []).filter((x) => x.key !== f.key);
   const by = (g: Finding['group']) => live.filter((f) => f.group === g);
+  const filtered = !!(flt.measure || flt.habit || flt.way !== 'all');
   const building = by('building');
   const shownBuilding = more ? building : building.slice(0, 8);
   const history = model.tests.filter((t) => t.kind === 'history' && !isArchived(t));
-  const pairs = model.tests.filter((t) => t.kind === 'pair' && !isArchived(t));
-  const archivedPairs = model.tests.filter((t) => t.kind === 'pair' && isArchived(t));
+  const pairOk = (t: TestDef) => keyOk([t.testSource, t.andSource ?? ''], t.outcome) && flt.way === 'all';
+  const pairsAll = model.tests.filter((t) => t.kind === 'pair' && !isArchived(t));
+  const pairs = pairsAll.filter(pairOk);
+  const archivedPairs = model.tests.filter((t) => t.kind === 'pair' && isArchived(t) && pairOk(t));
   const suggestions = p ? suggestPairs(p, live, model.tests) : [];
 
   const archive = async (f: Finding) => {
@@ -108,7 +157,7 @@ export function FindingsTab() {
     } catch (e) { toast((e as Error).message); }
   };
   const addPairs = async (list: { name: string; a: [string, string, string]; b: [string, string, string]; outcome: string; better: 'higher' | 'lower' }[]) => {
-    const room = MAX_ACTIVE_PAIRS - pairs.length;
+    const room = MAX_ACTIVE_PAIRS - pairsAll.length;
     if (room <= 0) { toast(`${MAX_ACTIVE_PAIRS} combinations are already being watched. Archive one first.`); return; }
     setBusy(true);
     try {
@@ -128,33 +177,34 @@ export function FindingsTab() {
     <div class="stack">
       <div class="section-label">{title} ({list.length})</div>
       {note && <div class="small muted">{note}</div>}
-      {list.map((f) => <FindingCard key={f.key} f={f} onArchive={archive} />)}
+      {list.map((f) => <FindingCard key={f.key} f={f} onArchive={archive} also={alsoFor(f)} />)}
     </div>
   ) : null;
 
   return (
     <>
       <div class="small muted">Natural tests, checked by the app every day: each habit you log against {result.checked > 0 ? 'every outcome' : 'each outcome'}, over all your years. The % is how sure it is. {result.checked} pairs checked, so a few Building ones will be chance; Confirmed needs 99% and to hold in two separate periods.</div>
+      <FilterBar flt={flt} setFlt={setFlt} findings={liveAll} pairs={pairsAll} shown={live.length} />
       {section('Confirmed', by('confirmed'))}
       {building.length > 0 && (
         <div class="stack">
           <div class="section-label">Building ({building.length})</div>
-          {shownBuilding.map((f) => <FindingCard key={f.key} f={f} onArchive={archive} />)}
+          {shownBuilding.map((f) => <FindingCard key={f.key} f={f} onArchive={archive} also={alsoFor(f)} />)}
           {building.length > 8 && <button class="btn quiet" onClick={() => setMore(!more)}>{more ? 'Show fewer' : `Show ${building.length - 8} more`}</button>}
         </div>
       )}
       {section('Needs a focused test', by('focus'), "Habits you almost always (or almost never) do. Natural days can't tell what they do, so a short on/off test is the only way.")}
 
       <div class="stack">
-        <div class="section-label">Combinations ({pairs.length} of {MAX_ACTIVE_PAIRS})</div>
+        {(pairs.length > 0 || !filtered) && <div class="section-label">Combinations ({pairsAll.length} of {MAX_ACTIVE_PAIRS})</div>}
         {pairs.map((t) => p && <PairCard key={t.id} t={t} p={p} />)}
-        {!pairs.length && (
+        {!pairsAll.length && (
           <div class="card stack" style={{ gap: '8px' }}>
             <span>Watch two habits together, like a long fast with low carbs. A starter set of pairs with a known reason to work together is ready.</span>
             <button class="btn primary" disabled={busy} onClick={() => addPairs(starterPairs(model.settings, model.cols.supplements.map((c) => c.name)))}>{busy ? 'Adding…' : 'Add the starter pairs'}</button>
           </div>
         )}
-        {suggestions.map((s) => (
+        {!filtered && suggestions.map((s) => (
           <div class="card stack" key={`${s.a.source}+${s.b.source}`} style={{ gap: '6px' }}>
             <b>Try them together? {s.a.name} and {lc(s.b.name)}</b>
             <span class="small muted">Both look good for {lc(OUTCOMES.find((o) => o.id === s.outcome)?.label ?? s.outcome)} on their own, and you've done both on {s.together} days.</span>
@@ -163,7 +213,7 @@ export function FindingsTab() {
         ))}
       </div>
 
-      {history.length > 0 && (
+      {history.length > 0 && !filtered && (
         <div class="stack">
           <div class="section-label">From your history ({history.length})</div>
           {history.map((t) => {
@@ -192,7 +242,8 @@ export function FindingsTab() {
           {archivedPairs.map((t) => <a key={t.id} class="card" href={`#/tests/${t.id}`} style={{ color: 'inherit' }}><b>{t.name}</b><div class="small muted">Combination · archived</div></a>)}
         </div>
       )}
-      {!live.length && !pairs.length && <div class="card muted">No findings yet. They need at least 15 days with and 15 without a habit, with the outcome recorded.</div>}
+      {filtered && !live.length && !pairs.length && <div class="card muted">Nothing matches these filters.</div>}
+      {!filtered && !live.length && !pairs.length && <div class="card muted">No findings yet. They need at least 15 days with and 15 without a habit, with the outcome recorded.</div>}
     </>
   );
 }
@@ -267,12 +318,19 @@ export function FindingDetail({ k }: { k: string }) {
   const today = todayIso();
   const p = useMemo(() => (model ? prepare(model.testByDate, today) : null), [model, today]);
   const key = decodeURIComponent(k);
+  // Every measure the app knows, not just the finding ones, for the "what else changes" table.
+  const effects = useMemo(() => {
+    const f = result?.findings.find((x) => x.key === key);
+    if (!model || !f || f.group === 'focus') return [];
+    return habitEffects(prepare(model.testByDate, today, OUTCOMES.map((o) => o.id)), f.habit, model.tests);
+  }, [model, result, key, today]);
   const back = <a href="#/tests" style={{ fontWeight: 600, minHeight: '44px', display: 'flex', alignItems: 'center' }}>‹ Findings</a>;
   if (!model || !result || !p) return <div class="page">{back}<div class="card muted">Working out findings…</div></div>;
   const f = result.findings.find((x) => x.key === key);
   const rec = model.findings.find((r) => r.key === key);
   if (!f) return <div class="page">{back}<div class="card muted">{rec ? `${rec.name}: no longer a finding with today's data.` : 'Finding not found.'}</div></div>;
   const conf = confounder(p, f, habitsFor(model));
+
   const dp = dpFor(f);
   const archive = async () => {
     try {
@@ -306,6 +364,7 @@ export function FindingDetail({ k }: { k: string }) {
         <div class="small">{f.change ? `Lately the effect is ${CHANGE_TEXT[f.change]}.` : 'Not enough days in both periods to compare them yet.'}</div>
         <div class="small muted">Gap is trend-adjusted: each day against your own 28 days before. A focused test on this habit and outcome adds its own row and counts towards the %.</div>
       </div>
+      {f.group !== 'focus' && <EffectsCard effects={effects} main={f.outcome} findingKeys={new Set(result.findings.map((x) => x.key))} />}
       {conf && (
         <div class="card stack">
           <h2>Could something else explain it?</h2>
@@ -316,6 +375,41 @@ export function FindingDetail({ k }: { k: string }) {
         <a class="btn primary" href={focusLink(f.habit, f.group === 'focus' ? 'stress_same' : f.outcome)}>Make it a focused test</a>
         <button class="btn" onClick={archive}>{rec?.archivedOn ? 'Restore' : 'Archive'}</button>
       </div>
+    </div>
+  );
+}
+
+const effectWord = (e: Effect) => (e.sure >= 0.95 ? (e.helps ? 'Better' : 'Worse') : e.sure >= 0.8 ? (e.helps ? 'Leaning better' : 'Leaning worse') : 'No clear change');
+
+/** Every measure the app has, on days with the habit vs without: the old "what else changed" table. */
+function EffectsCard({ effects, main, findingKeys }: { effects: Effect[]; main: string; findingKeys: Set<string> }) {
+  const [all, setAll] = useState(false);
+  if (!effects.length) return null;
+  const rows = [...effects].sort((a, b) => (a.outcome === main ? -1 : b.outcome === main ? 1 : b.sure - a.sure));
+  const clear = rows.filter((e) => e.outcome === main || e.sure >= 0.8);
+  const shown = all ? rows : clear;
+  return (
+    <div class="card">
+      <h2>What else changes on those days</h2>
+      <div class="table-wrap"><table class="data effects">
+        <thead><tr><th>Measure</th><th class="num">Those days</th><th class="num">Others</th><th class="num">Sure</th><th>Read</th></tr></thead>
+        <tbody>{shown.map((e) => {
+          const dp = dpFor(e);
+          const name = findingKeys.has(e.key) && e.outcome !== main ? <a href={findingHref(e.key)}>{e.outcomeLabel}</a> : e.outcomeLabel;
+          const tone = e.sure >= 0.8 ? (e.helps ? 'better' : 'worse') : '';
+          return (
+            <tr key={e.outcome} class={e.outcome === main ? 'main' : ''}>
+              <td>{name}{e.outcome === main && <span class="main-tag">this</span>}</td>
+              <td class="num">{fmt(e.testMean, dp)}</td><td class="num muted">{fmt(e.otherMean, dp)}</td>
+              <td class="num">{pctText(e.sure)}</td>
+              <td class={`read ${tone}`}>{effectWord(e)}</td>
+            </tr>
+          );
+        })}</tbody>
+      </table></div>
+      {clear.length <= 1 && !all && <div class="small">Nothing else clearly changes on those days.</div>}
+      {rows.length > clear.length && <button class="btn quiet small-btn" onClick={() => setAll(!all)}>{all ? 'Only the clear ones' : `Show all ${rows.length} measures`}</button>}
+      <div class="small muted">Every measure the app has, over all your years, trend-adjusted like the main finding. Better or Worse is 95%+ sure; Leaning is 80%+. With this many measures a couple of leanings will be chance, so treat them as leads.</div>
     </div>
   );
 }
