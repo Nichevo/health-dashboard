@@ -4,8 +4,10 @@ import type { IsoDate } from './dates';
 import { buildHeaderMap, type HeaderMap } from './headers';
 import { SETTINGS_TAB, defaultSettingsRows, parseSettings, type Settings } from './settings';
 import { eveningWalkDays, sleepHours, walkMinutesByDay } from '../calc/oura';
-import { parseHistory, parseOuraDaily, parseWorkouts, type HistoryDay, type OuraDay, type Workout } from './oura';
+import { parseHistory, parseOuraDaily, parseWorkouts, toDate, type HistoryDay, type OuraDay, type Workout } from './oura';
 import { parseRoadmap, type RoadmapItem } from './roadmap';
+import { parseDrinks, parseFoodDaily, parseFoodEntries, parsePlan, parsePortionFeed, parseScoreFeed, type Drink, type FoodDay, type FoodEntry, type PlanItem, type PortionDay, type PortionPattern, type ScoreGroupDay } from './food';
+import { FULL_DAY_KCAL, containerByDay, drinksByDay } from '../calc/food';
 import { TESTS_TAB, TEST_COLUMNS, parseTests, testToRow, type TestDef } from './tests';
 import { TRACKING_TAB, parseTracking, resolveColumns, type DayRow, type ResolvedColumns } from './tracking';
 import { planLogWrite, type LogEntry, type WritePlan } from './write';
@@ -27,6 +29,12 @@ export interface Snapshot {
   historyRows?: unknown[][];
   /** The optional Roadmap tab: what's planned. */
   roadmapRows?: unknown[][];
+  /** Food tabs (Phase 3); empty when the tab is missing. FatSecret Entries is loaded separately. */
+  foodDailyRows?: unknown[][];
+  foodFeedRows?: unknown[][];
+  portionRows?: unknown[][];
+  drinkRows?: unknown[][];
+  planRows?: unknown[][];
   tabs: string[];
 }
 
@@ -47,6 +55,17 @@ export interface Model {
   oura: OuraModel;
   history: HistoryDay[];
   roadmap: RoadmapItem[];
+  food: FoodModel;
+}
+
+export interface FoodModel {
+  days: FoodDay[];
+  byDate: Map<IsoDate, FoodDay>;
+  scores: ScoreGroupDay[];
+  portions: PortionDay[];
+  patterns: PortionPattern[];
+  drinks: Drink[];
+  plan: PlanItem[];
 }
 
 const CACHE_KEY = 'hd.snapshot';
@@ -61,6 +80,8 @@ export function buildModel(snapshot: Snapshot): Model {
   const days = parseTracking(snapshot.tracking, snapshot.trackingFirstRow, cols);
   const oura = buildOura(snapshot);
   mergeOura(days, oura);
+  const food = buildFood(snapshot);
+  mergeFood(days, food, settings.bigDayKcal);
   return {
     snapshot,
     map,
@@ -72,6 +93,7 @@ export function buildModel(snapshot: Snapshot): Model {
     oura,
     history: parseHistory(snapshot.historyRows ?? []),
     roadmap: parseRoadmap(snapshot.roadmapRows ?? []),
+    food,
   };
 }
 
@@ -102,6 +124,44 @@ function mergeOura(days: DayRow[], oura: OuraModel): void {
     if (hasWorkouts && (o || walks.has(d.date))) {
       d.f['oura.walkMin'] = walks.get(d.date) ?? 0;
       d.f['oura.eveningWalk'] = evening.has(d.date) ? 1 : null;
+    }
+  }
+}
+
+function buildFood(snapshot: Snapshot): FoodModel {
+  const fd = parseFoodDaily(snapshot.foodDailyRows ?? []);
+  const { days: portions, patterns } = parsePortionFeed(snapshot.portionRows ?? []);
+  return {
+    days: fd,
+    byDate: new Map(fd.map((d) => [d.date, d])),
+    scores: parseScoreFeed(snapshot.foodFeedRows ?? []),
+    portions,
+    patterns,
+    drinks: parseDrinks(snapshot.drinkRows ?? []),
+    plan: parsePlan(snapshot.planRows ?? []),
+  };
+}
+
+/**
+ * Copies each day's food and drink figures onto its Tracking row as food.* and
+ * drink.* fields, so tests can use them. They are never written back.
+ */
+function mergeFood(days: DayRow[], food: FoodModel, bigDayKcal: number): void {
+  const container = containerByDay(food.portions, food.patterns);
+  const drinks = drinksByDay(food.drinks);
+  for (const d of days) {
+    const fd = food.byDate.get(d.date);
+    if (fd) {
+      Object.assign(d.f, { 'food.netCarbs': fd.netCarbs, 'food.fibre': fd.fibre, 'food.kcal': fd.kcal });
+      if (fd.kcal != null && fd.kcal >= FULL_DAY_KCAL) {
+        const c = container.get(d.date)?.kcal ?? 0;
+        d.f['food.containerKcal'] = c;
+        d.f['food.bigDay'] = c >= bigDayKcal ? 1 : null;
+      }
+    }
+    const dr = drinks.get(d.date);
+    if (dr) {
+      Object.assign(d.f, { 'drink.totalMl': dr.total, 'drink.coffeeMl': dr.coffee, 'drink.lateMl': dr.after20, 'drink.lastCoffee': dr.lastCoffee });
     }
   }
 }
@@ -138,9 +198,11 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
   ]);
   // Second round: the Oura, History and Roadmap tabs, by the names in Settings.
   const names = parseSettings(settings.values ?? []).tabs;
-  const extra = [names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap];
-  const present = extra.filter((t) => tabs.includes(t));
-  const got = await batchGet(sheetId, present.map((t) => `${tab(t)}!A1:AZ`));
+  const extra = [names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan];
+  const present = [...new Set(extra.filter((t) => tabs.includes(t)))];
+  // Narrow ranges for the food tabs keep the download small.
+  const width: Record<string, string> = { [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
+  const got = await batchGet(sheetId, present.map((t) => `${tab(t)}!${width[t] ?? 'A1:AZ'}`));
   const rowsOf = (t: string) => got[present.indexOf(t)]?.values ?? [];
   const snapshot: Snapshot = {
     loadedAt: Date.now(),
@@ -153,10 +215,44 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
     ouraWorkoutRows: present.includes(names.ouraWorkouts) ? rowsOf(names.ouraWorkouts) : [],
     historyRows: present.includes(names.history) ? rowsOf(names.history) : [],
     roadmapRows: present.includes(names.roadmap) ? rowsOf(names.roadmap) : [],
+    foodDailyRows: present.includes(names.foodDaily) ? rowsOf(names.foodDaily) : [],
+    foodFeedRows: present.includes(names.foodFeed) ? rowsOf(names.foodFeed) : [],
+    portionRows: present.includes(names.portions) ? rowsOf(names.portions) : [],
+    drinkRows: present.includes(names.drinks) ? rowsOf(names.drinks) : [],
+    planRows: present.includes(names.plan) ? rowsOf(names.plan) : [],
     tabs,
   };
   await set(CACHE_KEY, snapshot).catch(() => {});
   return snapshot;
+}
+
+// ---- FatSecret entries (large, so only recent rows, loaded when a food page opens) ----
+
+const ENTRIES_KEY = 'hd.entries';
+
+export interface EntriesCache {
+  loadedAt: number;
+  from: IsoDate;
+  entries: FoodEntry[];
+}
+
+export async function cachedEntries(): Promise<EntriesCache | undefined> {
+  return get<EntriesCache>(ENTRIES_KEY).catch(() => undefined);
+}
+
+/**
+ * Reads FatSecret Entries from `from` onwards. The tab is sorted by date, so
+ * the date column is read first to find where to start, then only those rows.
+ */
+export async function fetchEntries(sheetId: string, tabName: string, from: IsoDate): Promise<EntriesCache> {
+  const [dates] = await batchGet(sheetId, [`${tab(tabName)}!A1:A`]);
+  const col = dates.values ?? [];
+  let first = col.findIndex((r, i) => i > 0 && (toDate(r?.[0]) ?? '') >= from);
+  if (first < 0) first = col.length;
+  const [header, body] = await batchGet(sheetId, [`${tab(tabName)}!A1:Z1`, `${tab(tabName)}!A${first + 1}:Z`]);
+  const cache = { loadedAt: Date.now(), from, entries: parseFoodEntries([...(header.values ?? []), ...(body.values ?? [])]) };
+  await set(ENTRIES_KEY, cache).catch(() => {});
+  return cache;
 }
 
 export async function cachedSnapshot(): Promise<Snapshot | undefined> {
@@ -164,7 +260,7 @@ export async function cachedSnapshot(): Promise<Snapshot | undefined> {
 }
 
 export async function clearCache(): Promise<void> {
-  await Promise.all([del(CACHE_KEY), del(OUTBOX_KEY)]).catch(() => {});
+  await Promise.all([del(CACHE_KEY), del(OUTBOX_KEY), del(ENTRIES_KEY)]).catch(() => {});
 }
 
 // ---- writing ----

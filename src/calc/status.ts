@@ -118,9 +118,24 @@ export function buildStatus(model: Model, today: IsoDate): Status {
     updates.push(feedRow('measures', 'Body measures', `${every(s.due.measures)} · body fat and scale measures`, last, today, manualLevel(ageOf(last), s.due.measures)));
   }
 
-  if (f.calories) {
+  const foodDays = model.food.days;
+  if (foodDays.length) {
+    const last = foodDays.filter((d) => d.date <= today && (d.kcal ?? 0) > 0).pop()?.date ?? null;
+    updates.push(feedRow('food', 'Food (FatSecret)', 'Daily · comes in automatically', last, today, autoLevel(ageOf(last), s.due.food), '#/trends/food', true));
+  } else if (f.calories) {
     const last = lastWith(days, today, (d) => d.f.calories != null);
     updates.push(feedRow('food', 'Food (calories)', 'Daily · comes in automatically', last, today, autoLevel(ageOf(last), s.due.food), undefined, true));
+  }
+
+  const drinks = model.food.drinks;
+  if (drinks.length) {
+    const last = drinks.filter((d) => d.date <= today).pop()?.date ?? null;
+    updates.push(feedRow('drinks', 'Drinks (My Water)', 'Daily · comes in automatically', last, today, autoLevel(ageOf(last), s.due.drinks), '#/trends/drinks', true));
+  }
+
+  if (model.cols.supplements.length) {
+    const last = lastWith(days, today, (d) => Object.values(d.supps).some(Boolean));
+    updates.push(feedRow('supps', 'Supplements', `${every(s.due.supplements)} · Log`, last, today, manualLevel(ageOf(last), s.due.supplements), '#/log'));
   }
 
   const oura = model.oura.days;
@@ -162,6 +177,12 @@ export function buildStatus(model: Model, today: IsoDate): Status {
   tabRow(s.tabs.ouraWorkouts, 'Walking minutes read it');
   tabRow(s.tabs.history, 'Past journeys read it');
   tabRow(s.tabs.roadmap, 'The Planned list below reads it');
+  tabRow(s.tabs.foodDaily, 'The Food page reads it');
+  tabRow(s.tabs.foodEntries, 'Coffee, treats and carb sources read it');
+  tabRow(s.tabs.foodFeed, 'The Histamine and FODMAP page reads it');
+  tabRow(s.tabs.portions, 'The Portions page reads it');
+  tabRow(s.tabs.drinks, 'The Drinks page reads it');
+  tabRow(s.tabs.plan, 'The Supplements page compares with it');
 
   const from = addDays(today, -30);
   const yesterday = addDays(today, -1);

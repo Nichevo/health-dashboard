@@ -52,6 +52,11 @@ export const OUTCOMES: OutcomeDef[] = [
   { id: 'daytime_hr_same', label: 'Daytime heart rate that day', better: 'lower', unit: 'bpm', value: (b, d) => numAt(b, d, 'oura.daytimeHr') },
   { id: 'steps_same', label: 'Steps that day', better: 'higher', value: (b, d) => numAt(b, d, 'oura.steps') },
   { id: 'walk_same', label: 'Walking minutes that day', better: 'higher', unit: 'min', value: (b, d) => numAt(b, d, 'oura.walkMin') },
+  // From the food tabs (merged into each day as food.* and drink.*).
+  { id: 'net_carbs_same', label: 'Net carbs that day', better: 'lower', unit: 'g', value: (b, d) => numAt(b, d, 'food.netCarbs') },
+  { id: 'histamine_same', label: 'Histamine points that day', better: 'lower', value: (b, d) => numAt(b, d, 'histamine') },
+  { id: 'fodmap_same', label: 'FODMAP points that day', better: 'lower', value: (b, d) => numAt(b, d, 'fodmap') },
+  { id: 'container_kcal_same', label: 'Container-food calories that day', better: 'lower', unit: 'kcal', value: (b, d) => numAt(b, d, 'food.containerKcal') },
 ];
 
 /** Outcomes still to come in later phases; listed so tests can be planned now. */
@@ -66,6 +71,16 @@ export const OURA_SOURCES: { key: string; label: string }[] = [
   { key: 'oura.stressMin', label: 'High-stress minutes (Oura)' },
 ];
 
+/** Food and drink values merged into each Tracking day, usable as test sources. */
+export const FOOD_SOURCES: { key: string; label: string; kind: 'flag' | 'number' | 'time' }[] = [
+  { key: 'food.netCarbs', label: 'Net carbs (FatSecret)', kind: 'number' },
+  { key: 'food.containerKcal', label: 'Container-food calories', kind: 'number' },
+  { key: 'food.bigDay', label: 'Big container day', kind: 'flag' },
+  { key: 'drink.coffeeMl', label: 'Coffee ml (My Water)', kind: 'number' },
+  { key: 'drink.lateMl', label: 'Drinks after 8 pm, ml (My Water)', kind: 'number' },
+  { key: 'drink.lastCoffee', label: 'Last coffee time (My Water)', kind: 'time' },
+];
+
 export interface SourceOption {
   id: string;
   label: string;
@@ -78,6 +93,7 @@ export function sourceOptions(supplements: string[]): SourceOption[] {
     { id: 'ex:any', label: 'Any strength exercise done', kind: 'flag' as const },
     ...TRACKING_FIELDS.filter((f) => f.kind !== 'text').map((f) => ({ id: `field:${f.key}`, label: f.label, kind: f.kind === 'time' ? ('time' as const) : ('number' as const) })),
     ...OURA_SOURCES.map((o) => ({ id: `field:${o.key}`, label: o.label, kind: o.key === 'oura.eveningWalk' ? ('flag' as const) : ('number' as const) })),
+    ...FOOD_SOURCES.map((o) => ({ id: `field:${o.key}`, label: o.label, kind: o.kind })),
   ];
 }
 

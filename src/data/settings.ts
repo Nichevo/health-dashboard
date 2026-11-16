@@ -24,10 +24,24 @@ export interface Settings {
   bpBaselineStart?: IsoDate;
   bpBaselineEnd?: IsoDate;
   bpMorningsPerWeek: number;
+  fastGoalHours: number;
+  netCarbsLimit: number;
+  bigDayKcal: number;
   /** Tab names, in case they're renamed in the sheet. */
-  tabs: { ouraDaily: string; ouraWorkouts: string; history: string; roadmap: string };
+  tabs: {
+    ouraDaily: string;
+    ouraWorkouts: string;
+    history: string;
+    roadmap: string;
+    foodDaily: string;
+    foodEntries: string;
+    foodFeed: string;
+    portions: string;
+    drinks: string;
+    plan: string;
+  };
   /** Status page: days after which each feed counts as due (manual) or behind (automatic). */
-  due: { weight: number; food: number; ketosis: number; measures: number; oura: number };
+  due: { weight: number; food: number; ketosis: number; measures: number; oura: number; drinks: number; supplements: number };
   /** Overrides for TRACKING_FIELDS: field key -> "Header" or "Group › Header". */
   columns: Record<string, string>;
   /** Everything else, kept so unknown keys survive a round trip. */
@@ -65,6 +79,11 @@ export const SETTING_SPECS: SettingSpec[] = [
   { section: 'Status reminders', key: 'due_measures_days', label: 'Body measures every (days)', note: 'Body fat and other scale measures', kind: 'number', default: '31' },
   { section: 'Status reminders', key: 'due_food_days', label: 'Food data behind after (days)', note: 'Calories come in automatically; flagged once this far behind', kind: 'number', default: '2' },
   { section: 'Status reminders', key: 'due_oura_days', label: 'Oura data behind after (days)', note: 'Flagged once the Oura tabs are this far behind', kind: 'number', default: '2' },
+  { section: 'Status reminders', key: 'due_drinks_days', label: 'Drinks data behind after (days)', note: 'My Water rows come in automatically; flagged once this far behind', kind: 'number', default: '2' },
+  { section: 'Status reminders', key: 'due_supplements_days', label: 'Supplements marked every (days)', note: 'Status shows it as due after this many days with nothing marked', kind: 'number', default: '2' },
+  { section: 'Food', key: 'fast_goal_hours', label: 'Fasting goal (hours)', note: 'Fasting page and Today', kind: 'number', default: '18' },
+  { section: 'Food', key: 'net_carbs_limit', label: 'Net carbs line (g/day)', note: 'Dashed line on the Food page', kind: 'number', default: '50' },
+  { section: 'Food', key: 'big_day_kcal', label: 'Big day (kcal from container foods)', note: 'Portions page', kind: 'number', default: '600' },
   { section: 'Sheet layout', key: 'supplement_group', label: 'Supplement group label', note: 'Row-1 label over the supplement columns in Tracking', kind: 'text', default: 'Vits' },
 ];
 
@@ -122,11 +141,20 @@ export function parseSettings(rows: unknown[][]): Settings {
     bpBaselineStart: date(raw.bp_baseline_start),
     bpBaselineEnd: date(raw.bp_baseline_end),
     bpMorningsPerWeek: num(raw.bp_mornings_per_week) ?? 3,
+    fastGoalHours: pos(raw.fast_goal_hours) ?? 18,
+    netCarbsLimit: pos(raw.net_carbs_limit) ?? 50,
+    bigDayKcal: pos(raw.big_day_kcal) ?? 600,
     tabs: {
       ouraDaily: raw['tab.oura_daily'] || 'Oura Daily',
       ouraWorkouts: raw['tab.oura_workouts'] || 'Oura Workouts',
       history: raw['tab.history'] || 'History',
       roadmap: raw['tab.roadmap'] || 'Roadmap',
+      foodDaily: raw['tab.fatsecret_daily'] || 'FatSecret Daily',
+      foodEntries: raw['tab.fatsecret_entries'] || 'FatSecret Entries',
+      foodFeed: raw['tab.food_feed'] || 'Dashboard feed',
+      portions: raw['tab.portions'] || 'Portion feed',
+      drinks: raw['tab.drinks'] || 'My Water',
+      plan: raw['tab.plan'] || 'Plan',
     },
     due: {
       weight: pos(raw.due_weight_days) ?? 1,
@@ -134,6 +162,8 @@ export function parseSettings(rows: unknown[][]): Settings {
       ketosis: pos(raw.due_ketosis_days) ?? 2,
       measures: pos(raw.due_measures_days) ?? 31,
       oura: pos(raw.due_oura_days) ?? 2,
+      drinks: pos(raw.due_drinks_days) ?? 2,
+      supplements: pos(raw.due_supplements_days) ?? 2,
     },
     columns,
     raw,

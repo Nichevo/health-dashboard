@@ -6,8 +6,8 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 export interface Series {
   name: string;
-  /** CSS colour class: s1..s4 (see styles.css). */
-  tone: 's1' | 's2' | 's3' | 's4' | 'muted';
+  /** CSS colour class: s1..s5 (see styles.css). */
+  tone: 's1' | 's2' | 's3' | 's4' | 's5' | 'muted';
   kind: 'line' | 'dots' | 'open' | 'bars';
   points: { x: number; y: number; faded?: boolean }[];
   dashed?: boolean;
@@ -28,11 +28,13 @@ interface Props {
   xLines?: { x: number; label?: string }[];
   /** Always include zero on the y-axis (for bars and change-from-start charts). */
   zero?: boolean;
+  /** Stack the bar series on top of each other, in order, instead of overlapping them. */
+  stack?: boolean;
 }
 
 const PAD = { l: 40, r: 10, t: 12, b: 22 };
 
-export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n) => String(Math.round(n * 10) / 10), unit = '', yLines = [], xLines = [], zero }: Props) {
+export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n) => String(Math.round(n * 10) / 10), unit = '', yLines = [], xLines = [], zero, stack }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
@@ -49,13 +51,15 @@ export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n
     const pts = series.flatMap((s) => s.points);
     if (!pts.length) return null;
     const xs = [...new Set(pts.map((p) => p.x))].sort((a, b) => a - b);
-    const ys = [...pts.map((p) => p.y), ...yLines.map((l) => l.y), ...(zero ? [0] : [])];
+    const sums = new Map<number, number>();
+    if (stack) for (const sr of series) if (sr.kind === 'bars') for (const p of sr.points) sums.set(p.x, (sums.get(p.x) ?? 0) + p.y);
+    const ys = [...pts.map((p) => p.y), ...sums.values(), ...yLines.map((l) => l.y), ...(zero || stack ? [0] : [])];
     const x0 = xs[0];
     const x1 = Math.max(xs[xs.length - 1], x0 + 1);
     let y0 = Math.min(...ys);
     let y1 = Math.max(...ys);
     const pad = Math.max((y1 - y0) * 0.08, 0.5);
-    if (!(zero && y0 === 0)) y0 -= pad;
+    if (!((zero || stack) && y0 === 0)) y0 -= pad;
     y1 += pad;
     const raw = (y1 - y0) / 4;
     const p10 = 10 ** Math.floor(Math.log10(raw));
@@ -69,7 +73,7 @@ export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n
     const sx = (x: number) => left + ((x - x0) / (x1 - x0)) * (right - left);
     const sy = (y: number) => PAD.t + (1 - (y - y0) / (y1 - y0)) * (height - PAD.t - PAD.b);
     return { xs, sx, sy, ticks, bw, base: sy(Math.max(y0, Math.min(0, y1))) };
-  }, [series, yLines, zero, height, W]);
+  }, [series, yLines, zero, stack, height, W]);
 
   if (!geo) return <div ref={box} class="muted small">No data yet.</div>;
 
@@ -124,12 +128,18 @@ export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n
             {l.label && <text x={geo.sx(l.x) + 4} y={PAD.t + 10}>{l.label}</text>}
           </g>
         ))}
-        {series.filter((s) => s.kind === 'bars').map((s) =>
-          s.points.map((p) => {
-            const y = geo.sy(p.y);
-            return <rect key={`${s.name}${p.x}`} class={`bar ${s.tone}${p.faded ? ' faded' : ''}`} x={geo.sx(p.x) - geo.bw / 2} y={Math.min(y, geo.base)} width={geo.bw} height={Math.abs(geo.base - y)} rx={2} />;
-          }),
-        )}
+        {(() => {
+          const acc = new Map<number, number>();
+          return series.filter((s) => s.kind === 'bars').map((s) =>
+            s.points.map((p) => {
+              const from = stack ? acc.get(p.x) ?? 0 : 0;
+              if (stack) acc.set(p.x, from + p.y);
+              const y = geo.sy(from + p.y);
+              const b = stack ? geo.sy(from) : geo.base;
+              return <rect key={`${s.name}${p.x}`} class={`bar ${s.tone}${p.faded ? ' faded' : ''}`} x={geo.sx(p.x) - geo.bw / 2} y={Math.min(y, b)} width={geo.bw} height={Math.abs(b - y)} rx={stack ? 0 : 2} />;
+            }),
+          );
+        })()}
         {yLines.map((l) => (
           <g key={`y${l.y}`}>
             <line class="goal" x1={PAD.l} x2={W - PAD.r} y1={geo.sy(l.y)} y2={geo.sy(l.y)} />

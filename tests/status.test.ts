@@ -12,7 +12,7 @@ function model(opts: { roadmap?: unknown[][]; settings?: unknown[][]; tabs?: str
   const rows = [];
   for (let i = 0; i < 10; i++) {
     const d = addDays(START, i);
-    rows.push(dataRow(d, { kg: i >= 3 && i <= 5 ? undefined : 100 - i * 0.1 }));
+    rows.push(dataRow(d, { kg: i >= 3 && i <= 5 ? undefined : 100 - i * 0.1, alpha: i === 9 }));
   }
   return buildModel({
     loadedAt: 0,
@@ -54,6 +54,8 @@ describe('Status page', () => {
     expect(by.measures.level).toBe('ok');
     expect(by.food.level).toBe('ok');
     expect(by.oura).toBeUndefined(); // no Oura tab, so nothing to track
+    expect(by.supps.level).toBe('ok'); // marked yesterday, every 2 days by default
+    expect(by.drinks).toBeUndefined(); // no My Water rows
     expect(st.toDo).toBe(1);
   });
 
