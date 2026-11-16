@@ -3,11 +3,12 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'p
 import { NeedsSignIn, getToken, isSignedIn, signOut as gSignOut } from './google/auth';
 import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local';
 import {
-  addTest as storeAddTest, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox,
+  addTest as storeAddTest, addLifeEvent as storeAddLifeEvent, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox,
   pendingEntries, saveEntry, saveSettings as storeSaveSettings, type Model,
 } from './data/store';
 import type { LogEntry, WritePlan } from './data/write';
 import type { TestDef } from './data/tests';
+import type { LifeEvent } from './data/lifeEvents';
 
 interface AppCtx {
   config: LocalConfig;
@@ -23,6 +24,8 @@ interface AppCtx {
   saveLog: (e: LogEntry) => Promise<{ plan: WritePlan; queued: boolean }>;
   saveSettings: (v: Record<string, string>) => Promise<void>;
   addTest: (t: Omit<TestDef, 'row'>) => Promise<void>;
+  addLifeEvent: (e: Omit<LifeEvent, 'row'>) => Promise<void>;
+  endLifeEvent: (e: LifeEvent, to: string) => Promise<void>;
   toast: (msg: string) => void;
   toastMsg?: string;
 }
@@ -170,6 +173,18 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       if (!config.healthSheetId) throw new Error('Connect your sheet first.');
       await tapSignIn();
       await storeAddTest(config.healthSheetId, t);
+      await load(config.healthSheetId);
+    },
+    addLifeEvent: async (e) => {
+      if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      await tapSignIn();
+      await storeAddLifeEvent(config.healthSheetId, model, e);
+      await load(config.healthSheetId);
+    },
+    endLifeEvent: async (e, to) => {
+      if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      await tapSignIn();
+      await storeEndLifeEvent(config.healthSheetId, model, e, to);
       await load(config.healthSheetId);
     },
   }), [config, model, loading, error, signedIn, pending, toastMsg, toast, load]);

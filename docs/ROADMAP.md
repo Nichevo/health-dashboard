@@ -40,5 +40,22 @@ Build phases agreed from the spec and mockups.
    glucose tests waiting for a CGM tab. A retest_after_days column brings a
    finished test back on Tests and Status. Compare tests can limit both sides
    ("below 100"), and dates and times typed into the sheet are read correctly.
-5. **Past journeys, deeper**: compare sleep, heart rate and blood pressure
-   across journeys, not just weight and food.
+5. **History, ideas, life events, weekly summary, glucose (done)**:
+   - Past journeys compare sleep and heart rate too. The History tab has
+     optional In bed (h), Asleep (h), Morning HR, BP sys and BP dia columns;
+     Oura fills in from 2019. Waking heart rate (phone) and Oura's lowest
+     overnight heart rate are never compared with each other.
+   - Tests › Ideas: up to 5 links from the last year (habit vs outcome, gap at
+     least 2.5 times its uncertainty), each one tap from a filled-in New test.
+   - Life events (Sick, Travel, Holiday, Injury, Stressful, Other) are logged
+     in Log, saved to a Life events tab, shaded on weight, sleep and BP charts,
+     and left out of tests by default (a switch on each test puts them back).
+   - Weekly summary on Today: open on Sunday and Monday, folded the rest of
+     the week.
+   - CGM: the Ottai Glucose tab (one row per day) feeds Trends › Food ›
+     Glucose and glucose test outcomes. Short planned tests use a list of dates
+     (source days:, rule on_dates) and lean only when the two sides don't
+     overlap. A compare value of "from A to B" limits the comparison days to a
+     date range.
+6. **Later**: overnight glucose and time back to baseline, if the CGM app can
+   export every reading.

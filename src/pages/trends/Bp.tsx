@@ -5,6 +5,7 @@ import { SeriesChart, Legend, type Series } from '../../ui/SeriesChart';
 import { Tile } from '../../ui/Tile';
 import { dayDate, fmt, shortDate } from '../../ui/format';
 import { Card, dayX, xDate } from './common';
+import { eventBands } from '../../ui/bands';
 
 const pair = (a: { sys: number | null; dia: number | null }) => (a.sys != null && a.dia != null ? `${fmt(a.sys, 0)}/${fmt(a.dia, 0)}` : '–');
 
@@ -59,6 +60,7 @@ export function BpTopic() {
             { name: 'PM bottom', tone: 's3', kind: 'open', points: pts('evening', 'dia') },
           ] satisfies Series[])}
           yLines={[{ y: limits.sys, label: String(limits.sys) }, { y: limits.dia, label: String(limits.dia) }]}
+          bands={eventBands(model.lifeEvents)}
           xFormat={xDate}
           yFormat={(n) => n.toFixed(0)}
           height={220}

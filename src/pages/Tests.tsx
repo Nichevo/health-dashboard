@@ -5,11 +5,13 @@ import { CATEGORIES, READ_WHEN_LABELS, RULE_LABELS, newTestId, type ReadWhen, ty
 import { COMING_OUTCOMES, OUTCOMES, VERDICT_LABEL, evaluate, matches, sourceOptions, type Result } from '../calc/testEngine';
 import { StatusBar } from '../ui/StatusBar';
 import { LineChart } from '../ui/LineChart';
-import { shortDate, signed } from '../ui/format';
+import { fmt, shortDate, signed } from '../ui/format';
 import { IconPlus } from '../ui/icons';
 import { retestsDue } from '../calc/testKinds';
 import { AlertView, AnswerBanner, AnswerText, EffectsTable, EventLines, EventView, HistoryView, Spark, cardInfo, ruleText, sourceLabel } from './testViews';
 import { answerFor, otherEffects } from '../calc/answers';
+import { eventsBetween } from '../data/lifeEvents';
+import { findIdeas, ideaSources, type Idea } from '../calc/ideas';
 
 const pillClass = (r: Result) => (r.verdict === 'clear' ? 'strong' : r.verdict === 'leaning' ? 'good' : r.verdict === 'early' ? 'warn' : '');
 
@@ -29,7 +31,7 @@ function bucket(t: TestDef, today: string): 'Active' | 'Planned' | 'Done' {
 
 function TestList() {
   const { model } = useApp();
-  const [filter, setFilter] = useState<'Active' | 'Planned' | 'Done' | 'All'>('Active');
+  const [filter, setFilter] = useState<'Active' | 'Ideas' | 'Planned' | 'Done' | 'All'>(location.hash.includes('ideas') ? 'Ideas' : 'Active');
   const today = todayIso();
   const tests = model?.tests ?? [];
   const shown = tests.filter((t) => filter === 'All' || bucket(t, today) === filter);
@@ -45,7 +47,7 @@ function TestList() {
       </div>
       <StatusBar />
       <div class="seg" role="group" aria-label="Filter">
-        {(['Active', 'Planned', 'Done', 'All'] as const).map((f) => <button key={f} aria-pressed={filter === f ? 'true' : 'false'} onClick={() => setFilter(f)}>{f}</button>)}
+        {(['Active', 'Ideas', 'Planned', 'Done', 'All'] as const).map((f) => <button key={f} aria-pressed={filter === f ? 'true' : 'false'} onClick={() => setFilter(f)}>{f}</button>)}
       </div>
       {retests.map(({ test: t, dueSince }) => (
         <div class="banner stack" key={`re-${t.id}`} style={{ gap: '6px' }}>
@@ -54,20 +56,21 @@ function TestList() {
           <a class="btn" href={`#/tests/new?again=${t.id}`} style={{ alignSelf: 'flex-start' }}>Start round {t.round + 1}</a>
         </div>
       ))}
-      {active.length > 1 && <div class="alert"><b>Overlap</b><p>{active.length} tests are running at once. One change at a time keeps each result readable.</p></div>}
-      {!shown.length && <div class="card muted">No {filter === 'All' ? '' : filter.toLowerCase() + ' '}tests yet. Tap New test to add one; it's saved as a row in the Tests tab of your sheet.</div>}
-      {groups.map((g) => (
+      {filter === 'Ideas' && <Ideas />}
+      {filter !== 'Ideas' && active.length > 1 && <div class="alert"><b>Overlap</b><p>{active.length} tests are running at once. One change at a time keeps each result readable.</p></div>}
+      {filter !== 'Ideas' && !shown.length && <div class="card muted">No {filter === 'All' ? '' : filter.toLowerCase() + ' '}tests yet. Tap New test to add one; it's saved as a row in the Tests tab of your sheet.</div>}
+      {filter !== 'Ideas' && groups.map((g) => (
         <div class="stack" key={g}>
           <div class="small muted" style={{ fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase' }}>{g}</div>
           {shown.filter((t) => t.category === g).map((t) => {
             if (!model) return null;
-            const a = answerFor(t, model.tests, model.byDate, sourceLabel, today);
+            const a = answerFor(t, model.tests, model.testByDate, sourceLabel, today);
             const c = t.kind === 'compare' ? null : cardInfo(t, model, today);
-            const r = t.kind === 'compare' ? evaluate(t, model.byDate, today) : null;
+            const r = t.kind === 'compare' ? evaluate(t, model.testByDate, today) : null;
             const need = t.daysEachSide || 7;
             const outcome = OUTCOMES.find((o) => o.id === t.outcome)?.label ?? t.outcome;
             // The clearest side effect, if any, for the card's last line.
-            const also = r && (r.verdict === 'clear' || r.verdict === 'leaning' || r.verdict === 'none') ? otherEffects(t, model.byDate, today).find((e) => !e.main && e.verdict) : undefined;
+            const also = r && (r.verdict === 'clear' || r.verdict === 'leaning' || r.verdict === 'none') ? otherEffects(t, model.testByDate, today).find((e) => !e.main && e.verdict) : undefined;
             const progress = c?.progress ?? (r && r.verdict !== 'not_started' && r.verdict !== 'clear' && r.verdict !== 'leaning' && r.verdict !== 'none' ? { pct: Math.min(1, Math.min(r.test.length, r.comparison.length) / need), label: `${r.test.length} vs ${r.comparison.length} days` } : undefined);
             const pill = c ? { text: c.pill, cls: c.pillClass } : r ? { text: bucket(t, today) === 'Planned' && t.start ? `Starts ${shortDate(t.start)}` : VERDICT_LABEL[r.verdict], cls: pillClass(r) } : null;
             return (
@@ -89,8 +92,63 @@ function TestList() {
   );
 }
 
-function TestDetail({ id }: { id: string }) {
+const DISMISS_KEY = 'hd.ideas.dismissed';
+function dismissed(): Record<string, string> {
+  try { return JSON.parse(localStorage.getItem(DISMISS_KEY) ?? '{}') as Record<string, string>; } catch { return {}; }
+}
+
+/** Up to 5 test ideas from the last year of your own data. */
+function Ideas() {
   const { model } = useApp();
+  const today = todayIso();
+  const [hidden, setHidden] = useState(dismissed);
+  const ideas = useMemo(() => {
+    if (!model) return [];
+    const src = ideaSources(model.cols.supplements.map((c) => c.name), model.settings);
+    return findIdeas(model.testByDate, src, model.tests, today, 8);
+  }, [model, today]);
+  if (!model) return null;
+  const cut = addDays(today, -90);
+  const shown = ideas.filter((i) => !(hidden[i.key] && hidden[i.key] > cut)).slice(0, 5);
+  const notNow = (key: string) => {
+    const next = { ...hidden, [key]: today };
+    setHidden(next);
+    try { localStorage.setItem(DISMISS_KEY, JSON.stringify(next)); } catch { /* private mode: hide for this visit only */ }
+  };
+  const dp = (i: Idea) => (Math.abs(i.test) >= 20 ? 0 : 1);
+  return (
+    <>
+      <div class="small muted">Links found in your own last 12 months. Each is only a lead: a test runs it properly, on and off days, so you know it isn't chance.</div>
+      {!shown.length && <div class="card muted">No strong links right now. Ideas need at least 15 days with and 15 without a habit, and a gap 2.5 times its uncertainty.</div>}
+      {shown.map((i) => {
+        const params = new URLSearchParams({ name: i.src.name, source: i.src.source, rule: i.src.rule, value: i.src.value, outcome: i.outcome });
+        return (
+          <div class="card stack" key={i.key} style={{ gap: '8px' }}>
+            <div class="between"><b>{i.src.name}: {lcFirst(i.outcomeLabel)}</b><span class={`status-pill ${i.strength === 'strong' ? 'good' : 'warn'}`}>{i.strength === 'strong' ? 'Strong link' : 'Some link'}</span></div>
+            <div>
+              On days you {i.src.phrase}, {lcFirst(i.outcomeLabel)} was <b>{fmt(i.test, dp(i), i.unit)}</b> vs <b>{fmt(i.other, dp(i), i.unit)}</b> on other days
+              {' '}(<span class={i.better ? 'good' : 'bad'}>{signed(i.gap, dp(i))}, {i.better ? 'better' : 'worse'}</span>).
+            </div>
+            <div class="small muted">{i.n[0]} vs {i.n[1]} days. Suggested test: 2 weeks on and off, {lcFirst(i.outcomeLabel)}.</div>
+            <div class="row">
+              <a class="btn primary" href={`#/tests/new?${params.toString()}`}>Try this test</a>
+              <button class="btn" onClick={() => notNow(i.key)}>Not now</button>
+            </div>
+          </div>
+        );
+      })}
+      <div class="banner small">How ideas are found: every habit you log (supplements, exercise, walking, food, drinks, timing) is compared with sleep, HRV, heart rate, stress, weight, ketosis and BP, the same way a test does. Only gaps at least 2.5 times their uncertainty are kept, one per habit, with habits already being tested last. Not now hides an idea for 90 days. Life events you leave out of tests are left out here too.</div>
+    </>
+  );
+}
+
+const lcFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
+function TestDetail({ id }: { id: string }) {
+  const { model: full } = useApp();
+  const [keepAll, setKeepAll] = useState(false);
+  // With the switch off, every day counts, life events included.
+  const model = full && keepAll ? { ...full, testByDate: full.byDate } : full;
   const t = model?.tests.find((x) => x.id === id);
   if (!model || !t) return <div class="page"><a href="#/tests">‹ Tests</a><div class="card muted">Test not found.</div></div>;
   const today = todayIso();
@@ -100,17 +158,18 @@ function TestDetail({ id }: { id: string }) {
       <div class="page" style={{ maxWidth: '900px' }}>
         <a href="#/tests" style={{ fontWeight: 600, minHeight: '44px', display: 'flex', alignItems: 'center' }}>‹ Tests</a>
         <h1 style={{ fontSize: '22px' }}>{t.name}</h1>
-        {t.kind !== 'history' && <AnswerBanner a={answerFor(t, model.tests, model.byDate, sourceLabel, today)} />}
+        {t.kind !== 'history' && <AnswerBanner a={answerFor(t, model.tests, model.testByDate, sourceLabel, today)} />}
         {View ? <View t={t} model={model} /> : <div class="card stack" style={{ gap: '6px' }}><b>{t.status || 'Planned'}</b><span class="muted">{t.notes || 'Nothing to read yet.'}</span></div>}
         {t.kind === 'event' && <EventLines t={t} model={model} />}
+        {t.kind !== 'history' && <LeftOut t={t} model={full!} keepAll={keepAll} setKeepAll={setKeepAll} />}
         {t.kind === 'event' && <a class="btn" href={`#/tests/new?again=${t.id}`}>Run another round</a>}
         {t.notes && View && <div class="small muted">Notes: {t.notes}</div>}
       </div>
     );
   }
   const outcome = OUTCOMES.find((o) => o.id === t.outcome);
-  const r = evaluate(t, model.byDate, today);
-  const rounds = model.tests.filter((x) => x.name === t.name).sort((a, b) => a.round - b.round).map((x) => ({ t: x, r: evaluate(x, model.byDate, today) }));
+  const r = evaluate(t, model.testByDate, today);
+  const rounds = model.tests.filter((x) => x.name === t.name).sort((a, b) => a.round - b.round).map((x) => ({ t: x, r: evaluate(x, model.testByDate, today) }));
   const rule = ruleText(t);
   const source = sourceLabel(t.testSource);
   return (
@@ -122,7 +181,8 @@ function TestDetail({ id }: { id: string }) {
           Test days: {source} {rule} · vs {t.compare} · outcome: {outcome?.label ?? t.outcome} ({(t.better || outcome?.better) === 'lower' ? 'lower' : 'higher'} is better){t.readWhen ? ` · read ${READ_WHEN_LABELS[t.readWhen as ReadWhen]}` : ''}
         </div>
       </div>
-      <AnswerBanner a={answerFor(t, model.tests, model.byDate, sourceLabel, today)} />
+      <AnswerBanner a={answerFor(t, model.tests, model.testByDate, sourceLabel, today)} />
+      <LeftOut t={t} model={full!} keepAll={keepAll} setKeepAll={setKeepAll} />
       <EffectsTable t={t} model={model} />
       {r.running.length > 1 && (
         <div class="card">
@@ -149,23 +209,49 @@ function TestDetail({ id }: { id: string }) {
   );
 }
 
+/** Life events left out of this test's period, with a switch to put them back. */
+function LeftOut({ t, model, keepAll, setKeepAll }: { t: TestDef; model: NonNullable<ReturnType<typeof useApp>['model']>; keepAll: boolean; setKeepAll: (v: boolean) => void }) {
+  const today = todayIso();
+  const from = t.kind === 'alert' ? addDays(today, -55) : t.start;
+  if (!from) return null;
+  const to = t.end && t.end < today ? t.end : today;
+  const evs = eventsBetween(model.lifeEvents, from, to, today).filter((e) => e.leaveOut);
+  if (!evs.length) return null;
+  let n = 0;
+  for (let d = from; d <= to; d = addDays(d, 1)) if (model.leftOut.has(d)) n++;
+  return (
+    <div class="card">
+      <h2>Days left out of this test</h2>
+      <ul class="plain">
+        {evs.map((e) => <li key={e.row}><span class={`ev-dot ${e.kind.toLowerCase()}`} /> <b>{e.kind}</b> <span class="muted">· {shortDate(e.from)}{e.to !== e.from ? ` – ${e.to ? shortDate(e.to) : 'now'}` : ''}{e.note ? ` · ${e.note}` : ''}</span></li>)}
+      </ul>
+      <label class="switch-row">
+        <input type="checkbox" role="switch" checked={!keepAll} onChange={(e) => setKeepAll(!(e.target as HTMLInputElement).checked)} />
+        Leave these {n} {n === 1 ? 'day' : 'days'} out
+      </label>
+      <div class="small muted">Turn it off to see the answer with every day in. Which kinds are left out is set per event in Log.</div>
+    </div>
+  );
+}
+
 function NewTest() {
   const { model, addTest, toast } = useApp();
-  const againId = new URLSearchParams(location.hash.split('?')[1] ?? '').get('again');
+  const q = new URLSearchParams(location.hash.split('?')[1] ?? '');
+  const againId = q.get('again');
   const base = model?.tests.find((x) => x.id === againId);
   const today = todayIso();
   const sources = useMemo(() => sourceOptions(model?.cols.supplements.map((c) => c.name) ?? []), [model]);
   const [f, setF] = useState({
-    name: base?.name ?? '',
+    name: base?.name ?? q.get('name') ?? '',
     category: base?.category ?? CATEGORIES[0],
-    testSource: base?.testSource ?? sources[0]?.id ?? '',
-    testRule: (base?.testRule || 'marked') as Rule,
-    testValue: base?.testValue ?? '',
-    outcome: base?.outcome ?? OUTCOMES[0].id,
+    testSource: base?.testSource ?? q.get('source') ?? sources[0]?.id ?? '',
+    testRule: (base?.testRule || q.get('rule') || 'marked') as Rule,
+    testValue: base?.testValue ?? q.get('value') ?? '',
+    outcome: base?.outcome ?? q.get('outcome') ?? OUTCOMES[0].id,
     readWhen: (base?.readWhen || 'next_morning') as ReadWhen,
     better: (base?.better || '') as TestDef['better'],
     start: base ? today : addDays(today, 1),
-    end: '',
+    end: q.get('outcome') && !base ? addDays(today, 14) : '',
     daysEachSide: String(base?.daysEachSide ?? 7),
     notes: '',
     retest: String(base?.retestAfterDays || ''),
@@ -242,7 +328,7 @@ function NewTest() {
           <label class="field">Outcome<select value={f.outcome} onChange={set('outcome')}>{OUTCOMES.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</select></label>
           <label class="field">Better is<select value={f.better} onChange={set('better')}><option value="">Default for this outcome</option><option value="higher">Higher</option><option value="lower">Lower</option></select></label>
         </div>
-        <div class="small muted">Coming later: {COMING_OUTCOMES.join(', ')}.</div>
+        {COMING_OUTCOMES.length > 0 && <div class="small muted">Coming later: {COMING_OUTCOMES.join(', ')}.</div>}
       </div>
       <div class="card stack">
         <div class="section-label">3. When</div>

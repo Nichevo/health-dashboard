@@ -22,7 +22,7 @@ export const TEST_COLUMNS = [
  */
 export type TestKind = 'compare' | 'event' | 'alert' | 'history' | 'planned';
 export type ReadWhen = 'same_day' | 'that_night' | 'next_morning' | 'three_mornings' | 'next_week';
-export type Rule = 'marked' | 'at_least' | 'below' | 'before_time' | 'after_time';
+export type Rule = 'marked' | 'at_least' | 'below' | 'before_time' | 'after_time' | 'on_dates';
 
 export interface TestDef {
   id: string;
@@ -64,6 +64,7 @@ export const RULE_LABELS: Record<Rule, string> = {
   below: 'below',
   before_time: 'before',
   after_time: 'after',
+  on_dates: 'on',
 };
 
 /** A time typed into the sheet becomes a fraction of a day; turn it back into HH:MM for time rules. */

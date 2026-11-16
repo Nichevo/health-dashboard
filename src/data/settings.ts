@@ -33,6 +33,8 @@ export interface Settings {
     ouraWorkouts: string;
     history: string;
     roadmap: string;
+    lifeEvents: string;
+    glucose: string;
     foodDaily: string;
     foodEntries: string;
     foodFeed: string;
@@ -150,6 +152,8 @@ export function parseSettings(rows: unknown[][]): Settings {
       ouraWorkouts: raw['tab.oura_workouts'] || 'Oura Workouts',
       history: raw['tab.history'] || 'History',
       roadmap: raw['tab.roadmap'] || 'Roadmap',
+      lifeEvents: raw['tab.life_events'] || 'Life events',
+      glucose: raw['tab.glucose'] || 'Ottai Glucose',
       foodDaily: raw['tab.fatsecret_daily'] || 'FatSecret Daily',
       foodEntries: raw['tab.fatsecret_entries'] || 'FatSecret Entries',
       foodFeed: raw['tab.food_feed'] || 'Dashboard feed',

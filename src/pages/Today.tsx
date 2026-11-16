@@ -13,6 +13,8 @@ import { StatusBar } from '../ui/StatusBar';
 import { Tile } from '../ui/Tile';
 import { dayDate, fmt, monthYear, signed, tone } from '../ui/format';
 import { IconPlus } from '../ui/icons';
+import { eventBands } from '../ui/bands';
+import { WeekCard } from './WeekCard';
 
 export function TodayPage() {
   const { model } = useApp();
@@ -50,12 +52,12 @@ export function TodayPage() {
   if (bpp.schedule.dueToday) attention.push(`Blood pressure due this morning (${bpp.schedule.mornings} of ${bpp.schedule.target} this week).`);
   for (const t of model.tests) {
     if (t.kind !== 'alert' || /done|off/i.test(t.status)) continue;
-    const a = evaluateAlert(t, model.byDate, today);
+    const a = evaluateAlert(t, model.testByDate, today);
     if (a.state === 'rising') attention.push(`Early warning, ${t.name}: ${a.change != null ? (a.pct ? `${a.change > 0 ? '+' : ''}${a.change.toFixed(0)}%` : `${a.change > 0 ? '+' : ''}${a.change.toFixed(1)}`) : ''} on the 28 days before. See Tests.`);
   }
   const running = model.tests
     .filter((t) => t.kind === 'compare' && t.start && t.start <= today && (!t.end || t.end >= addDays(today, -7)))
-    .map((t) => ({ t, r: evaluate(t, model.byDate, today) }));
+    .map((t) => ({ t, r: evaluate(t, model.testByDate, today) }));
 
   // Weigh-in and BP already have their own lines above; the rest go via Status.
   const others = buildStatus(model, today).updates.filter((u) => (u.level === 'due' || u.level === 'late') && u.key !== 'weight' && u.key !== 'bp');
@@ -71,6 +73,7 @@ export function TodayPage() {
       <StatusBar />
       <div class="today">
         <div class="stack" style={{ gap: '14px' }}>
+          {(() => { const dow = (new Date().getDay() + 6) % 7; return dow >= 6 || dow === 0; })() && <WeekCard model={model} />}
           <a class="cta" href="#/log">
             <div>
               <div style={{ fontWeight: 600, fontSize: '16px' }}>Log today</div>
@@ -85,7 +88,7 @@ export function TodayPage() {
               <span class="big">{fmt(head.avg7, 1, 'kg')}</span>
               <span class={`${tone(head.avg7Change)}`} style={{ fontWeight: 600 }}>{signed(head.avg7Change, 1)} vs week before</span>
             </div>
-            <LineChart label="Weight, last 30 days" points={last30.map((p) => ({ date: p.date, dot: p.kg, line: p.avg, breakBefore: p.breakBefore }))} goal={s.goalKg} height={120} unit="kg" />
+            <LineChart label="Weight, last 30 days" points={last30.map((p) => ({ date: p.date, dot: p.kg, line: p.avg, breakBefore: p.breakBefore }))} goal={s.goalKg} height={120} unit="kg" bands={eventBands(model.lifeEvents)} />
             <div class="small muted">
               {head.toGo == null ? 'Set a goal weight in Settings' : head.goalDate === 'reached' ? 'Goal reached' : `${fmt(head.toGo, 1)} kg to goal · on pace for ${monthYear(head.goalDate as string)}`}
             </div>
@@ -125,6 +128,8 @@ export function TodayPage() {
               {attention.map((a) => <p key={a}>{a}</p>)}
             </div>
           )}
+
+          {(() => { const dow = (new Date().getDay() + 6) % 7; return dow > 0 && dow < 6; })() && <WeekCard model={model} />}
 
           {others.length > 0 && (
             <a class="banner between" href="#/setup/status" style={{ color: 'inherit' }}>

@@ -6,6 +6,9 @@ import { SETTINGS_TAB, defaultSettingsRows, parseSettings, type Settings } from 
 import { eveningWalkDays, sleepHours, walkMinutesByDay } from '../calc/oura';
 import { parseHistory, parseOuraDaily, parseWorkouts, toDate, type HistoryDay, type OuraDay, type Workout } from './oura';
 import { parseRoadmap, type RoadmapItem } from './roadmap';
+import { LIFE_EVENT_COLUMNS, eventToRow, leftOutDays, parseLifeEvents, type LifeEvent } from './lifeEvents';
+import { parseGlucose, type GlucoseDay } from './glucose';
+import { todayIso } from './dates';
 import { parseDrinks, parseFoodDaily, parseFoodEntries, parsePlan, parsePortionFeed, parseScoreFeed, type Drink, type FoodDay, type FoodEntry, type PlanItem, type PortionDay, type PortionPattern, type ScoreGroupDay } from './food';
 import { CREAM_COFFEE, FULL_DAY_KCAL, containerByDay, drinksByDay, eveningMin, fastHours, toMin, usualPortions } from '../calc/food';
 import { groupOf } from './food';
@@ -37,6 +40,9 @@ export interface Snapshot {
   portionRows?: unknown[][];
   drinkRows?: unknown[][];
   planRows?: unknown[][];
+  /** Optional Life events and Ottai Glucose tabs. */
+  lifeEventRows?: unknown[][];
+  glucoseRows?: unknown[][];
   tabs: string[];
 }
 
@@ -58,6 +64,12 @@ export interface Model {
   history: HistoryDay[];
   roadmap: RoadmapItem[];
   food: FoodModel;
+  lifeEvents: LifeEvent[];
+  /** byDate without the days of life events that are left out of tests. */
+  testByDate: Map<IsoDate, DayRow>;
+  /** Days left out of tests, with the event kind. */
+  leftOut: Map<IsoDate, string>;
+  glucose: GlucoseDay[];
 }
 
 export interface FoodModel {
@@ -84,19 +96,46 @@ export function buildModel(snapshot: Snapshot): Model {
   mergeOura(days, oura);
   const food = buildFood(snapshot);
   mergeFood(days, food, settings.bigDayKcal);
+  const glucose = parseGlucose(snapshot.glucoseRows ?? []);
+  mergeGlucose(days, glucose);
+  const lifeEvents = parseLifeEvents(snapshot.lifeEventRows ?? []);
+  const leftOut = leftOutDays(lifeEvents, todayIso());
+  const byDate = new Map(days.map((d) => [d.date, d]));
   return {
     snapshot,
     map,
     settings,
     cols,
     days,
-    byDate: new Map(days.map((d) => [d.date, d])),
+    byDate,
     tests: parseTests(snapshot.testsRows),
     oura,
     history: parseHistory(snapshot.historyRows ?? []),
     roadmap: parseRoadmap(snapshot.roadmapRows ?? []),
     food,
+    lifeEvents,
+    leftOut,
+    testByDate: leftOut.size ? new Map(days.filter((d) => !leftOut.has(d.date)).map((d) => [d.date, d])) : byDate,
+    glucose,
   };
+}
+
+/**
+ * Copies each CGM day onto its Tracking row as glucose.* fields. Day figures
+ * count on Full days only (warm-up and part days skew them); meal rises count
+ * on any day with both readings.
+ */
+function mergeGlucose(days: DayRow[], glucose: GlucoseDay[]): void {
+  const by = new Map(glucose.map((g) => [g.date, g]));
+  for (const d of days) {
+    const g = by.get(d.date);
+    if (!g) continue;
+    if (g.full) Object.assign(d.f, { 'glucose.avg': g.avg, 'glucose.high': g.high, 'glucose.low': g.low, 'glucose.inRange': g.inRange });
+    for (const [meal, m] of Object.entries(g.meals)) {
+      if (m?.rise != null) d.f[`glucose.${meal.toLowerCase()}Rise`] = m.rise;
+      if (m?.peak != null) d.f[`glucose.${meal.toLowerCase()}Peak`] = m.peak;
+    }
+  }
 }
 
 /**
@@ -113,6 +152,7 @@ function mergeOura(days: DayRow[], oura: OuraModel): void {
       Object.assign(d.f, {
         'oura.sleepScore': o.sleepScore,
         'oura.sleepHours': sleepHours(o),
+        'oura.inBedHours': o.nightOk && o.inBedMin != null && o.inBedMin >= 180 ? o.inBedMin / 60 : null,
         'oura.hrv': o.hrv,
         'oura.lowestHr': o.lowestHr,
         'oura.awakeMin': o.awakeMin,
@@ -227,7 +267,7 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
   ]);
   // Second round: the Oura, History and Roadmap tabs, by the names in Settings.
   const names = parseSettings(settings.values ?? []).tabs;
-  const extra = [names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan];
+  const extra = [names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan];
   const present = [...new Set(extra.filter((t) => tabs.includes(t)))];
   // Narrow ranges for the food tabs keep the download small.
   const width: Record<string, string> = { [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
@@ -249,6 +289,8 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
     portionRows: present.includes(names.portions) ? rowsOf(names.portions) : [],
     drinkRows: present.includes(names.drinks) ? rowsOf(names.drinks) : [],
     planRows: present.includes(names.plan) ? rowsOf(names.plan) : [],
+    lifeEventRows: present.includes(names.lifeEvents) ? rowsOf(names.lifeEvents) : [],
+    glucoseRows: present.includes(names.glucose) ? rowsOf(names.glucose) : [],
     tabs,
   };
   await set(CACHE_KEY, snapshot).catch(() => {});
@@ -388,4 +430,24 @@ export async function saveSettings(sheetId: string, model: Model, values: Record
 
 export async function addTest(sheetId: string, t: Omit<TestDef, 'row'>): Promise<void> {
   await append(sheetId, `${tab(TESTS_TAB)}!A:A`, [testToRow(t)]);
+}
+
+// ---- Life events tab ----
+
+/** Adds a life event, creating the tab the first time. */
+export async function addLifeEvent(sheetId: string, model: Model, e: Omit<LifeEvent, 'row'>): Promise<void> {
+  const name = model.settings.tabs.lifeEvents;
+  if (!model.snapshot.tabs.includes(name)) {
+    const tabs = await sheetTitles(sheetId);
+    if (!tabs.includes(name)) {
+      await addTab(sheetId, name);
+      await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A1`, values: [[...LIFE_EVENT_COLUMNS]] }]);
+    }
+  }
+  await append(sheetId, `${tab(name)}!A:E`, [eventToRow(e)]);
+}
+
+/** Sets the last day of an event that is still going. */
+export async function endLifeEvent(sheetId: string, model: Model, e: LifeEvent, to: IsoDate): Promise<void> {
+  await batchUpdateValues(sheetId, [{ range: `${tab(model.settings.tabs.lifeEvents)}!C${e.row}`, values: [[to]] }]);
 }

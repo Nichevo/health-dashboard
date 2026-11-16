@@ -20,7 +20,9 @@ import { PortionsTopic } from './trends/Portions';
 import { FastingTopic } from './trends/Fasting';
 import { DrinksTopic } from './trends/Drinks';
 import { SupplementsTopic } from './trends/Supplements';
+import { GlucoseTopic } from './trends/Glucose';
 import type { FunctionComponent } from 'preact';
+import { eventBands } from '../ui/bands';
 
 const PAGES: Record<string, FunctionComponent> = {
   weight: () => <WeightTopic />,
@@ -35,6 +37,7 @@ const PAGES: Record<string, FunctionComponent> = {
   fasting: FastingTopic,
   drinks: DrinksTopic,
   supplements: SupplementsTopic,
+  glucose: GlucoseTopic,
 };
 
 type Group = 'Body' | 'Food';
@@ -52,6 +55,7 @@ const TOPICS: { id: string; label: string; group: Group }[] = [
   { id: 'fasting', label: 'Fasting', group: 'Food' },
   { id: 'drinks', label: 'Drinks', group: 'Food' },
   { id: 'supplements', label: 'Supplements', group: 'Food' },
+  { id: 'glucose', label: 'Glucose (CGM)', group: 'Food' },
 ];
 
 const RANGES = [
@@ -171,7 +175,7 @@ function WeightTopic() {
             {RANGES.map((r) => <button key={r.id} aria-pressed={range === r.id ? 'true' : 'false'} onClick={() => setRange(r.id)}>{r.id}</button>)}
           </div>
         </div>
-        <LineChart label="Weight with 7-day average" points={points.map((p) => ({ date: p.date, dot: p.kg, line: p.avg, breakBefore: p.breakBefore }))} goal={s.goalKg} unit="kg" />
+        <LineChart label="Weight with 7-day average" points={points.map((p) => ({ date: p.date, dot: p.kg, line: p.avg, breakBefore: p.breakBefore }))} goal={s.goalKg} unit="kg" bands={eventBands(model.lifeEvents)} />
         <div class="legend"><span><i class="dot" />Weigh-ins</span><span><i />7-day average</span>{s.goalKg != null && <span><i class="goal" />Goal</span>}</div>
       </div>
 

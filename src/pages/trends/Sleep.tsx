@@ -5,6 +5,7 @@ import { SeriesChart } from '../../ui/SeriesChart';
 import { Tile } from '../../ui/Tile';
 import { fmt, shortDate } from '../../ui/format';
 import { Card, CompareTable, NoOura, dayX, xDate } from './common';
+import { eventBands } from '../../ui/bands';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -43,6 +44,7 @@ export function SleepTopic() {
             label="Weekly average sleep score"
             series={[{ name: 'Score', tone: 's1', kind: 'line', points: weeks.filter((w) => w.score != null).map((w) => ({ x: dayX(w.week), y: w.score! })), gap: 14 }]}
             yLines={[{ y: 80 }]}
+            bands={eventBands(model.lifeEvents)}
             xFormat={xDate}
             yFormat={(n) => n.toFixed(0)}
           />
