@@ -131,7 +131,7 @@ h2 { font-size: 17px; margin: 0; font-weight: 600; }
 .chip[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: #fff; }
 @media (prefers-color-scheme: dark) { .chip[aria-pressed='true'] { color: #0f1216; } }
 .seg { display: inline-flex; background: var(--grid); border-radius: 10px; padding: 3px; }
-.seg button { min-height: 34px; min-width: 44px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-weight: 600; font-size: 13px; cursor: pointer; }
+.seg button { white-space: nowrap; min-height: 34px; min-width: 44px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-weight: 600; font-size: 13px; cursor: pointer; }
 .seg button[aria-pressed='true'] { background: var(--card); color: var(--ink); }
 
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -255,3 +255,24 @@ td.num, th.num { text-align: right; }
 .dot.due { background: var(--goal); }
 .dot.late { background: var(--bad); }
 .dot.plan { background: var(--accent); }
+
+/* Food pages: more series tones and stacked bars */
+.chart .bar.s2 { fill: var(--goal); } .chart .bar.s4 { fill: var(--ink-2); } .chart .bar.s5 { fill: var(--good); }
+.chart .sline.s5 { stroke: var(--good); } .chart .sdot.s5 { fill: var(--good); } .chart .sdot.open.s2 { stroke: var(--goal); }
+.legend i.s5 { background: var(--good); }
+.group-switch { display: inline-grid; grid-template-columns: 1fr 1fr; background: var(--grid); border-radius: 12px; padding: 3px; max-width: 320px; }
+.group-switch a { text-align: center; padding: 8px 0; min-height: 36px; border-radius: 10px; color: var(--muted); font-weight: 600; font-size: 14px; }
+.group-switch a[aria-current='page'] { background: var(--card); color: var(--ink); }
+.topics-list .group-label { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin: 10px 0 2px; }
+.barlist { display: grid; gap: 6px; margin-top: 8px; }
+.barlist .r { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 64px; gap: 8px; align-items: center; font-size: 13px; }
+.barlist .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.barlist .b { height: 10px; border-radius: 3px; background: var(--accent); }
+.barlist .b.alt { background: var(--goal); }
+.barlist .v { text-align: right; color: var(--muted); }
+.heat.supp { grid-template-columns: 120px repeat(10, minmax(0, 1fr)); }
+.heat .c.l1 { background: color-mix(in srgb, var(--accent) 25%, var(--card)); }
+.heat .c.l2 { background: color-mix(in srgb, var(--accent) 50%, var(--card)); }
+.heat .c.l3 { background: color-mix(in srgb, var(--accent) 75%, var(--card)); color: #fff; }
+.heat .c.l4 { background: var(--accent); color: #fff; }
+.heat .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

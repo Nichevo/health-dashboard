@@ -1,3 +1,4 @@
+import { Fragment } from 'preact';
 import { useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { addDays, todayIso, weekStart, type IsoDate } from '../data/dates';
@@ -13,6 +14,12 @@ import { ActivityTopic } from './trends/Activity';
 import { HeartTopic } from './trends/Heart';
 import { BpTopic } from './trends/Bp';
 import { JourneysTopic } from './trends/Journeys';
+import { FoodTopic } from './trends/Food';
+import { HistamineTopic } from './trends/Histamine';
+import { PortionsTopic } from './trends/Portions';
+import { FastingTopic } from './trends/Fasting';
+import { DrinksTopic } from './trends/Drinks';
+import { SupplementsTopic } from './trends/Supplements';
 import type { FunctionComponent } from 'preact';
 
 const PAGES: Record<string, FunctionComponent> = {
@@ -22,21 +29,29 @@ const PAGES: Record<string, FunctionComponent> = {
   activity: ActivityTopic,
   heart: HeartTopic,
   bp: BpTopic,
+  food: FoodTopic,
+  histamine: HistamineTopic,
+  portions: PortionsTopic,
+  fasting: FastingTopic,
+  drinks: DrinksTopic,
+  supplements: SupplementsTopic,
 };
 
-const TOPICS: { id: string; label: string; phase?: number }[] = [
-  { id: 'weight', label: 'Weight and BMI' },
-  { id: 'sleep', label: 'Sleep' },
-  { id: 'activity', label: 'Activity' },
-  { id: 'heart', label: 'Heart rate' },
-  { id: 'bp', label: 'Blood pressure' },
-  { id: 'journeys', label: 'Past journeys' },
-  { id: 'food', label: 'Food', phase: 3 },
-  { id: 'histamine', label: 'Histamine and FODMAP', phase: 3 },
-  { id: 'portions', label: 'Portions', phase: 3 },
-  { id: 'fasting', label: 'Fasting', phase: 3 },
-  { id: 'drinks', label: 'Drinks', phase: 3 },
-  { id: 'supplements', label: 'Supplements', phase: 3 },
+type Group = 'Body' | 'Food';
+
+const TOPICS: { id: string; label: string; group: Group }[] = [
+  { id: 'weight', label: 'Weight and BMI', group: 'Body' },
+  { id: 'sleep', label: 'Sleep', group: 'Body' },
+  { id: 'activity', label: 'Activity', group: 'Body' },
+  { id: 'heart', label: 'Heart rate', group: 'Body' },
+  { id: 'bp', label: 'Blood pressure', group: 'Body' },
+  { id: 'journeys', label: 'Past journeys', group: 'Body' },
+  { id: 'food', label: 'Food', group: 'Food' },
+  { id: 'histamine', label: 'Histamine and FODMAP', group: 'Food' },
+  { id: 'portions', label: 'Portions', group: 'Food' },
+  { id: 'fasting', label: 'Fasting', group: 'Food' },
+  { id: 'drinks', label: 'Drinks', group: 'Food' },
+  { id: 'supplements', label: 'Supplements', group: 'Food' },
 ];
 
 const RANGES = [
@@ -46,26 +61,34 @@ const RANGES = [
   { id: 'All', days: 0 },
 ];
 
+const GROUPS: Group[] = ['Body', 'Food'];
+
 export function TrendsPage({ topic }: { topic: string }) {
   const current = TOPICS.find((t) => t.id === topic) ?? TOPICS[0];
+  const shown = TOPICS.filter((t) => t.group === current.group);
+  const first = (g: Group) => TOPICS.find((t) => t.group === g)!.id;
+  const P = PAGES[current.id];
   return (
     <div class="page">
       <h1>Trends</h1>
       <StatusBar />
+      <div class="group-switch" role="navigation" aria-label="Body or food">
+        {GROUPS.map((g) => <a key={g} href={`#/trends/${first(g)}`} aria-current={g === current.group ? 'page' : undefined}>{g}</a>)}
+      </div>
       <div class="topics-chips" role="navigation" aria-label="Topics">
-        {TOPICS.map((t) => <a key={t.id} href={`#/trends/${t.id}`} aria-current={t.id === current.id ? 'page' : undefined}>{t.label}</a>)}
+        {shown.map((t) => <a key={t.id} href={`#/trends/${t.id}`} aria-current={t.id === current.id ? 'page' : undefined}>{t.label}</a>)}
       </div>
       <div class="trends">
         <nav class="topics-list" aria-label="Topics">
-          {TOPICS.map((t) => <a key={t.id} href={`#/trends/${t.id}`} aria-current={t.id === current.id ? 'page' : undefined}>{t.label}</a>)}
+          {GROUPS.map((g) => (
+            <Fragment key={g}>
+              <div class="group-label">{g}</div>
+              {TOPICS.filter((t) => t.group === g).map((t) => <a key={t.id} href={`#/trends/${t.id}`} aria-current={t.id === current.id ? 'page' : undefined}>{t.label}</a>)}
+            </Fragment>
+          ))}
         </nav>
         <div class="stack" style={{ gap: '14px', minWidth: 0 }}>
-          {PAGES[current.id] ? (() => { const P = PAGES[current.id]; return <P />; })() : (
-            <div class="card">
-              <h2>{current.label}</h2>
-              <p class="muted">This page arrives in build phase {current.phase}, with the tiles and charts from the spec.</p>
-            </div>
-          )}
+          <P />
         </div>
       </div>
     </div>

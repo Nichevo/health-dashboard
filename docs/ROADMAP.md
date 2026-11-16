@@ -21,8 +21,16 @@ Build phases agreed from the spec and mockups.
    settings, missing tabs, gaps in the data, journeys without food data) and
    what's planned, read from an optional Roadmap tab in the sheet (Item, Area,
    Status, Notes). Today links to it when something is due.
-3. **Food**: FatSecret daily and entries (food detail, read live), histamine
-   and FODMAP, portion control, fasting page, drinks, supplements vs plan.
+3. **Food (done)**: Trends gets a Body | Food switch. Six food pages read the
+   food tabs by header (tab names can be changed in Settings): Food (FatSecret
+   Daily totals vs the week before and a baseline, net carbs coloured by
+   next-morning ketosis, carb sources from FatSecret Entries, loaded only for
+   recent dates and cached), Histamine and FODMAP (FatSecret and meal-note days
+   both counted, sources from the Dashboard feed tab, antihistamine days),
+   Portions (container foods from the Portion feed tab and its pattern table,
+   big days, foods to watch), Fasting (goal from Settings), Drinks (My Water)
+   and Supplements (marks vs the Plan tab). Food and drink values are test
+   sources and outcomes, and the Status page checks the food feeds.
 4. **Tests, deeper**: event and alert tests, CGM glucose tests, history
    questions, retest reminders.
 5. **Past journeys, deeper**: compare sleep, heart rate and blood pressure
