@@ -38,7 +38,7 @@ export const OUTCOMES: OutcomeDef[] = [
   { id: 'ketosis_same', label: 'Ketosis that day', better: 'higher', value: (b, d) => numAt(b, d, 'ketosis') },
   { id: 'calories_same', label: 'Calories that day', better: 'lower', unit: 'kcal', value: (b, d) => numAt(b, d, 'calories') },
   { id: 'bp_am_sys_next', label: 'Morning systolic next day', better: 'lower', value: (b, d) => numAt(b, addDays(d, 1), 'bpAmSys') },
-  { id: 'fast_hours_same', label: 'Fast length that day', better: 'higher', unit: 'h', value: (b, d) => numAt(b, d, 'fastHours') },
+  { id: 'fast_hours_same', label: 'Fast length that day', better: 'higher', unit: 'h', value: (b, d) => numAt(b, d, 'fast.hours') },
   // From the Oura tabs (merged into each day as oura.*). Oura dates a night by
   // the morning it ends, so "that night" is the next date's row.
   { id: 'sleep_score_night', label: 'Sleep score that night', better: 'higher', value: (b, d) => numAt(b, addDays(d, 1), 'oura.sleepScore') },
@@ -56,6 +56,7 @@ export const OUTCOMES: OutcomeDef[] = [
   { id: 'net_carbs_same', label: 'Net carbs that day', better: 'lower', unit: 'g', value: (b, d) => numAt(b, d, 'food.netCarbs') },
   { id: 'histamine_same', label: 'Histamine points that day', better: 'lower', value: (b, d) => numAt(b, d, 'histamine') },
   { id: 'fodmap_same', label: 'FODMAP points that day', better: 'lower', value: (b, d) => numAt(b, d, 'fodmap') },
+  { id: 'kcal_same', label: 'Calories that day (FatSecret)', better: 'lower', unit: 'kcal', value: (b, d) => numAt(b, d, 'food.kcal') },
   { id: 'container_kcal_same', label: 'Container-food calories that day', better: 'lower', unit: 'kcal', value: (b, d) => numAt(b, d, 'food.containerKcal') },
 ];
 
@@ -69,6 +70,9 @@ export const OURA_SOURCES: { key: string; label: string }[] = [
   { key: 'oura.eveningWalk', label: 'Evening walk from 17:00 (Oura)' },
   { key: 'oura.sleepScore', label: 'Sleep score, night before (Oura)' },
   { key: 'oura.stressMin', label: 'High-stress minutes (Oura)' },
+  { key: 'oura.doze', label: 'Evening doze before that night (Oura)' },
+  { key: 'oura.wakeOffMin', label: 'Wake time, minutes off your usual (Oura)' },
+  { key: 'oura.tempDev', label: 'Skin temperature vs normal, °C (Oura)' },
 ];
 
 /** Food and drink values merged into each Tracking day, usable as test sources. */
@@ -79,6 +83,11 @@ export const FOOD_SOURCES: { key: string; label: string; kind: 'flag' | 'number'
   { key: 'drink.coffeeMl', label: 'Coffee ml (My Water)', kind: 'number' },
   { key: 'drink.lateMl', label: 'Drinks after 8 pm, ml (My Water)', kind: 'number' },
   { key: 'drink.lastCoffee', label: 'Last coffee time (My Water)', kind: 'time' },
+  { key: 'drink.lateTeaMl', label: 'Tea from 7 pm, ml (My Water)', kind: 'number' },
+  { key: 'food.wentBack', label: 'Went back for a second serving', kind: 'flag' },
+  { key: 'food.overUsual', label: 'A portion over 1.5× usual', kind: 'flag' },
+  { key: 'food.creamKcal', label: 'Cream coffee kcal', kind: 'number' },
+  { key: 'fast.hours', label: 'Fast hours', kind: 'number' },
 ];
 
 export interface SourceOption {
@@ -92,7 +101,7 @@ export function sourceOptions(supplements: string[]): SourceOption[] {
     ...supplements.map((s) => ({ id: `supp:${s}`, label: s, kind: 'flag' as const })),
     { id: 'ex:any', label: 'Any strength exercise done', kind: 'flag' as const },
     ...TRACKING_FIELDS.filter((f) => f.kind !== 'text').map((f) => ({ id: `field:${f.key}`, label: f.label, kind: f.kind === 'time' ? ('time' as const) : ('number' as const) })),
-    ...OURA_SOURCES.map((o) => ({ id: `field:${o.key}`, label: o.label, kind: o.key === 'oura.eveningWalk' ? ('flag' as const) : ('number' as const) })),
+    ...OURA_SOURCES.map((o) => ({ id: `field:${o.key}`, label: o.label, kind: o.key === 'oura.eveningWalk' || o.key === 'oura.doze' ? ('flag' as const) : ('number' as const) })),
     ...FOOD_SOURCES.map((o) => ({ id: `field:${o.key}`, label: o.label, kind: o.kind })),
   ];
 }
@@ -102,6 +111,19 @@ const toMinutes = (t: string) => {
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 };
 
+const ABSENT_IS_NO = new Set(['oura.eveningWalk']);
+
+/**
+ * A comparison limit from the Tests tab's compare column, e.g. "below 100":
+ * days outside it are left out on both sides.
+ */
+export function compareFilter(compare: string): { rule: Rule; value: string } | null {
+  const m = compare.trim().toLowerCase().match(/^(below|at_least|at least|before|after)\s+(\S+)$/);
+  if (!m) return null;
+  const rule = ({ below: 'below', at_least: 'at_least', 'at least': 'at_least', before: 'before_time', after: 'after_time' } as const)[m[1] as 'below'];
+  return { rule, value: m[2] };
+}
+
 /** Is `day` a test day? null = can't tell (no data for the source that day). */
 export function matches(day: DayRow | undefined, source: string, rule: Rule | '', value: string): boolean | null {
   if (!day) return null;
@@ -109,9 +131,10 @@ export function matches(day: DayRow | undefined, source: string, rule: Rule | ''
   if (kind === 'supp') return day.supps[key] ?? null;
   if (kind === 'ex') return Object.values(day.ex).some((e) => (e.actual ?? 0) > 0);
   const v = day.f[key];
-  if (v == null) return rule === 'marked' ? false : null;
+  // Most missing values mean "no data that day"; an evening walk is the exception.
+  if (v == null) return rule === 'marked' && ABSENT_IS_NO.has(key) ? false : null;
   switch (rule) {
-    case 'marked': return true;
+    case 'marked': return v !== 0;
     case 'at_least': return typeof v === 'number' && v >= Number(value);
     case 'below': return typeof v === 'number' && v < Number(value);
     case 'before_time':
@@ -152,7 +175,7 @@ function stats(test: number[], comp: number[]) {
   return { tm, cm, gap, se, z: gap != null && se ? gap / se : null };
 }
 
-export function evaluate(t: Pick<TestDef, 'testSource' | 'testRule' | 'testValue' | 'outcome' | 'start' | 'end' | 'daysEachSide' | 'better'>, byDate: Map<IsoDate, DayRow>, today = todayIso()): Result {
+export function evaluate(t: Pick<TestDef, 'testSource' | 'testRule' | 'testValue' | 'outcome' | 'start' | 'end' | 'daysEachSide' | 'better'> & { compare?: string }, byDate: Map<IsoDate, DayRow>, today = todayIso()): Result {
   const outcome = OUTCOMES.find((o) => o.id === t.outcome);
   const empty: Result = { test: [], comparison: [], testMean: null, compMean: null, gap: null, se: null, z: null, verdict: 'not_started', better: null, running: [] };
   if (!outcome || !t.start || t.start > today) return empty;
@@ -160,9 +183,11 @@ export function evaluate(t: Pick<TestDef, 'testSource' | 'testRule' | 'testValue
   const test: number[] = [];
   const comp: number[] = [];
   const running: Result['running'] = [];
+  const limit = compareFilter(t.compare ?? '');
   for (let d = t.start; d <= end; d = addDays(d, 1)) {
     const m = matches(byDate.get(d), t.testSource, t.testRule, t.testValue);
     if (m == null) continue;
+    if (limit && matches(byDate.get(d), t.testSource, limit.rule, limit.value) !== true) continue;
     const v = outcome.value(byDate, d);
     if (v == null) continue;
     (m ? test : comp).push(v);

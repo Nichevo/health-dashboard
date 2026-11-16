@@ -109,6 +109,7 @@ describe('Food helpers', () => {
     const d = day('2030-01-01', { 'drink.lastCoffee': '15:30', 'food.bigDay': 1 });
     expect(matches(d, 'field:drink.lastCoffee', 'after_time', '14:00')).toBe(true);
     expect(matches(d, 'field:food.bigDay', 'marked', '')).toBe(true);
-    expect(matches(day('2030-01-02', {}), 'field:food.bigDay', 'marked', '')).toBe(false);
+    expect(matches(day('2030-01-02', {}), 'field:food.bigDay', 'marked', '')).toBeNull(); // part-logged day
+    expect(matches(day('2030-01-03', { 'food.bigDay': 0 }), 'field:food.bigDay', 'marked', '')).toBe(false);
   });
 });

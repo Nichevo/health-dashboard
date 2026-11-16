@@ -6,6 +6,7 @@ import { walkMinutesByDay } from '../calc/oura';
 import { rolling7, weightHeadline, weighIns } from '../calc/weight';
 import { evaluate, VERDICT_LABEL } from '../calc/testEngine';
 import { buildStatus } from '../calc/status';
+import { evaluateAlert } from '../calc/testKinds';
 import { LogForm } from './Log';
 import { LineChart } from '../ui/LineChart';
 import { StatusBar } from '../ui/StatusBar';
@@ -47,6 +48,11 @@ export function TodayPage() {
   if (head.latest && daysBetween(head.latest.date, today) > 2) attention.push(`No weigh-in since ${dayDate(head.latest.date)}.`);
   if (bpOver) attention.push(`Blood pressure 7-day average: ${bpOver.toLowerCase()} at or above your home limit of ${limits.sys}/${limits.dia}.`);
   if (bpp.schedule.dueToday) attention.push(`Blood pressure due this morning (${bpp.schedule.mornings} of ${bpp.schedule.target} this week).`);
+  for (const t of model.tests) {
+    if (t.kind !== 'alert' || /done|off/i.test(t.status)) continue;
+    const a = evaluateAlert(t, model.byDate, today);
+    if (a.state === 'rising') attention.push(`Early warning, ${t.name}: ${a.change != null ? (a.pct ? `${a.change > 0 ? '+' : ''}${a.change.toFixed(0)}%` : `${a.change > 0 ? '+' : ''}${a.change.toFixed(1)}`) : ''} on the 28 days before. See Tests.`);
+  }
   const running = model.tests
     .filter((t) => t.kind === 'compare' && t.start && t.start <= today && (!t.end || t.end >= addDays(today, -7)))
     .map((t) => ({ t, r: evaluate(t, model.byDate, today) }));

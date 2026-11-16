@@ -31,7 +31,14 @@ Build phases agreed from the spec and mockups.
    big days, foods to watch), Fasting (goal from Settings), Drinks (My Water)
    and Supplements (marks vs the Plan tab). Food and drink values are test
    sources and outcomes, and the Status page checks the food feeds.
-4. **Tests, deeper**: event and alert tests, CGM glucose tests, history
-   questions, retest reminders.
+4. **Tests, deeper (done)**: the Tests tab gains kinds beyond compare. Event
+   tests count how long recovery takes after something happens (weight back,
+   ketosis back). Alerts compare a value's last 28 days with the 28 before and
+   show on Today when one is rising. History questions (seasonal patterns,
+   illness early warning from skin temperature, supplement markers) run from
+   the years in the sheet. Planned tests show their status as text, e.g.
+   glucose tests waiting for a CGM tab. A retest_after_days column brings a
+   finished test back on Tests and Status. Compare tests can limit both sides
+   ("below 100"), and dates and times typed into the sheet are read correctly.
 5. **Past journeys, deeper**: compare sleep, heart rate and blood pressure
    across journeys, not just weight and food.
