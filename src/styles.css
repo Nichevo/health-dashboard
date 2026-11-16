@@ -388,3 +388,14 @@ details.week[open] summary { margin-bottom: 10px; }
 .filter-bar .chips::-webkit-scrollbar { display: none; }
 .filter-bar .chip { flex: none; }
 .filter-label { padding-top: 6px; }
+/* Finding kinds */
+.kind-tag { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.kind-tag.k-body { color: var(--accent); }
+.kind-tag.k-buildup { color: var(--goal); }
+.buildup-chart { width: 100%; height: auto; display: block; }
+.buildup-chart .reg { fill: var(--goal); opacity: 0.14; }
+.buildup-chart .grid { stroke: var(--grid); stroke-width: 1; }
+.buildup-chart .line { fill: none; stroke: var(--accent); stroke-width: 2; }
+.buildup-chart .tick { font-size: 11px; fill: var(--muted); }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+.swatch.reg { background: var(--goal); opacity: 0.35; }

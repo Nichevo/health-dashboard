@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { get, set } from 'idb-keyval';
 import { useApp } from '../state';
 import { todayIso } from '../data/dates';
-import { findAll, groupChanges, type FindingsResult, type Habit } from '../calc/findings';
+import { bodyHabits, findAll, groupChanges, type FindingsResult, type Habit } from '../calc/findings';
 export { findingName } from '../calc/findings';
 import { ideaSources } from '../calc/ideas';
 import { isArchived } from '../data/tests';
@@ -14,16 +14,20 @@ import type { Model } from '../data/store';
 const CACHE = 'hd.findings';
 const SYNCED = 'hd.findings.synced';
 
+/** Your habits, then states of your body (last night's sleep, HRV, a stressful day) as starting points. */
 export function habitsFor(model: Model): Habit[] {
-  return ideaSources(model.cols.supplements.map((c) => c.name), model.settings);
+  return [...ideaSources(model.cols.supplements.map((c) => c.name), model.settings), ...bodyHabits(model.testByDate, todayIso())];
 }
+
+/** Bumped when findings change shape, so an older cached copy isn't used. */
+const VERSION = 2;
 
 let memo: { stamp: string; result: FindingsResult } | null = null;
 
 export function useFindings(): FindingsResult | null {
   const { model, saveFindings } = useApp();
   const today = todayIso();
-  const stamp = model ? `${today}|${model.snapshot.loadedAt}|${model.tests.length}` : '';
+  const stamp = model ? `v${VERSION}|${today}|${model.snapshot.loadedAt}|${model.tests.length}` : '';
   const [result, setResult] = useState<FindingsResult | null>(memo?.stamp === stamp ? memo.result : null);
   useEffect(() => {
     if (!model) return;

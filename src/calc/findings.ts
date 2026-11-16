@@ -30,7 +30,18 @@ const BASELINE_DAYS = 28;
 export interface Habit extends IdeaSource {
   /** Optional second condition: a combination. */
   and?: { source: string; rule: Rule | ''; value: string; name: string };
+  /** Outcomes to read it against, when not the usual set (body states read against that day and next morning). */
+  outcomes?: string[];
 }
+
+/**
+ * How a finding was read:
+ *  - daily: a habit on a day vs days without it (trend-adjusted);
+ *  - body: the same, starting from a state of your body (last night's sleep, HRV, a stressful day);
+ *  - buildup: weeks of taking something regularly, read around each time you started or stopped.
+ */
+export type FindingKind = 'daily' | 'body' | 'buildup';
+export const KIND_LABEL: Record<FindingKind, string> = { daily: 'Day to day', body: 'Your body', buildup: 'Build-up' };
 
 export interface Era {
   label: string;
@@ -44,6 +55,7 @@ export interface Era {
 
 export interface Finding {
   key: string;
+  kind: FindingKind;
   habit: Habit;
   outcome: string;
   outcomeLabel: string;
@@ -169,7 +181,12 @@ export interface Prepared {
 
 /** Works out each outcome's series once, for every finding to share. */
 /** Ideas' outcomes plus delayed reads for weight and ketosis, where effects can take 2 or 3 days to show. */
-export const FINDING_OUTCOMES = [...IDEA_OUTCOMES, 'weight_change_3', 'ketosis_2'];
+export const DAILY_OUTCOMES = [...IDEA_OUTCOMES, 'weight_change_3', 'ketosis_2'];
+/** What a body state is read against: the rest of that day, that night and next morning. */
+export const BODY_OUTCOMES = ['stress_same', 'daytime_hr_same', 'steps_same', 'walk_same', 'net_carbs_same', 'kcal_same', 'sleep_score_night', 'sleep_hours_night', 'hrv_night', 'weight_change_next', 'ketosis_next'];
+/** What build-ups are read against: slow-moving measures, as plain values (not trend-adjusted). */
+export const BUILDUP_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'awake_night', 'stress_same', 'readiness_next', 'ketosis_next'];
+export const FINDING_OUTCOMES = [...new Set([...DAILY_OUTCOMES, ...BODY_OUTCOMES, ...BUILDUP_OUTCOMES])];
 
 export function prepare(byDate: Map<IsoDate, DayRow>, today: IsoDate, outcomeIds = FINDING_OUTCOMES): Prepared {
   const dates = dateRange(byDate, today);
@@ -219,7 +236,7 @@ export function readEffect(p: Prepared, h: Habit, outcomeId: string, on: (boolea
   const eras = [era('Earlier years', buckets.earlier), era('Last 12 months', buckets.recent), era('Focused test', buckets.focused)].filter((e): e is Era => !!e);
   const test = eras.reduce((s, e) => s + e.test, 0);
   const other = eras.reduce((s, e) => s + e.other, 0);
-  const base = { key: findingKey(h, outcomeId), habit: h, outcome: outcomeId, outcomeLabel: o.def.label, unit: o.def.unit ?? '', better: o.def.better, test, other, eras, testMean: mean(rawT), otherMean: mean(rawC) };
+  const base = { key: findingKey(h, outcomeId), kind: (isBodySource(h.source) ? 'body' : 'daily') as FindingKind, habit: h, outcome: outcomeId, outcomeLabel: o.def.label, unit: o.def.unit ?? '', better: o.def.better, test, other, eras, testMean: mean(rawT), otherMean: mean(rawC) };
   // A habit you (almost) always or never do can't be read from natural days.
   if (test < FOCUS_MIN || other < FOCUS_MIN) {
     // Only habits you nearly always do: one you never do yet isn't a finding.
@@ -258,6 +275,153 @@ export interface FindingsResult {
  * Every habit against every outcome. Focused (compare) tests on the same
  * source and outcome feed their days in as a separate period.
  */
+// ---------- your body as the starting point ----------
+
+const BODY_FIELDS = ['oura.sleepHours', 'oura.sleepScore', 'oura.hrv', 'oura.stressMin'];
+export const isBodySource = (source: string) => BODY_FIELDS.some((f) => source === `field:${f}`);
+/** Outcomes that just restate the starting state (or follow from it by definition). */
+const BODY_SKIP: Record<string, string[]> = {
+  'field:oura.sleepHours': ['sleep_hours_night'],
+  'field:oura.sleepScore': ['sleep_score_night'],
+  'field:oura.hrv': ['hrv_night'],
+  'field:oura.stressMin': ['stress_same', 'daytime_hr_same'],
+};
+
+function quantile(xs: number[], q: number): number | null {
+  if (xs.length < 60) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor(q * s.length))];
+}
+
+/**
+ * Body states as starting points, with cut-offs from your own last year:
+ * the top or bottom third. Sleep values on a date are the night before it.
+ */
+export function bodyHabits(byDate: Map<IsoDate, DayRow>, today: IsoDate): Habit[] {
+  const from = addDays(today, -365);
+  const vals = (k: string) => [...byDate.values()].filter((d) => d.date >= from && d.date < today).map((d) => d.f[k]).filter((v): v is number => typeof v === 'number');
+  const out: Habit[] = [];
+  const add = (source: string, rule: Rule, value: number | null, name: (v: string) => string, phrase: (v: string) => string) => {
+    if (value == null) return;
+    const v = String(value);
+    out.push({ source, rule, value: v, name: name(v), phrase: phrase(v), outcomes: BODY_OUTCOMES.filter((o) => !(BODY_SKIP[source] ?? []).includes(o)) });
+  };
+  const q4 = (x: number | null) => (x == null ? null : Math.round(x * 4) / 4);
+  const r = (x: number | null, to = 1) => (x == null ? null : Math.round(x / to) * to);
+  const hours = vals('oura.sleepHours');
+  add('field:oura.sleepHours', 'at_least', q4(quantile(hours, 2 / 3)), (v) => `Long night (${v} h+)`, (v) => `slept ${v} h or more the night before`);
+  add('field:oura.sleepHours', 'below', q4(quantile(hours, 1 / 3)), (v) => `Short night (under ${v} h)`, (v) => `slept under ${v} h the night before`);
+  add('field:oura.sleepScore', 'at_least', r(quantile(vals('oura.sleepScore'), 2 / 3)), (v) => `Sleep score ${v}+`, (v) => `had a sleep score of ${v}+ the night before`);
+  add('field:oura.hrv', 'at_least', r(quantile(vals('oura.hrv'), 2 / 3)), (v) => `High HRV night (${v} ms+)`, (v) => `had HRV of ${v} ms+ the night before`);
+  add('field:oura.stressMin', 'at_least', r(quantile(vals('oura.stressMin'), 2 / 3), 5), (v) => `Stressful day (${v}+ min)`, (v) => `had ${v}+ high-stress minutes`);
+  return out;
+}
+
+// ---------- build-up: weeks of doing something regularly ----------
+
+const BUILD_ON = 0.8;
+const BUILD_OFF = 0.2;
+const BUILD_MIN = 10;
+
+/** Share of logged days with the habit in [a, b), or null when under 60% of the days are logged. */
+function share(on: (boolean | null)[], a: number, b: number): number | null {
+  if (a < 0 || b > on.length) return null;
+  let yes = 0;
+  let n = 0;
+  for (let i = a; i < b; i++) if (on[i] != null) { n++; if (on[i]) yes++; }
+  return n >= (b - a) * 0.6 ? yes / n : null;
+}
+
+/** Each time you started (3 weeks mostly on after 4 weeks mostly off) or stopped doing something regularly. */
+export function switchesOf(on: (boolean | null)[]): { i: number; start: boolean }[] {
+  const out: { i: number; start: boolean }[] = [];
+  for (let i = 28; i < on.length; i++) {
+    const before = share(on, i - 28, i);
+    const after = share(on, i, i + 21);
+    const was = share(on, i - 21, i);
+    const then = share(on, i, i + 28);
+    const start = on[i] === true && before != null && after != null && before <= BUILD_OFF && after >= BUILD_ON;
+    const stop = on[i] === false && was != null && then != null && was >= BUILD_ON && then <= BUILD_OFF;
+    if (start || stop) { out.push({ i, start }); i += 28; }
+  }
+  return out;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monthYear = (d: IsoDate) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`;
+export const buildupName = (h: Habit) => `${h.name}, ${h.source.startsWith('supp:') ? 'taken' : 'done'} regularly`;
+
+/**
+ * A build-up read: around each start or stop, the 4 weeks before against
+ * weeks 3 to 6 after, on plain (not trend-adjusted) values, since a slow
+ * effect is exactly what trend adjustment removes. Each switch is one check;
+ * Confirmed needs at least 3 that mostly agree.
+ */
+export function readBuildUp(p: Prepared, h: Habit, outcomeId: string, on: (boolean | null)[], sw = switchesOf(on)): Finding | null {
+  const o = p.outcomes.get(outcomeId);
+  if (!o || !sw.length) return null;
+  const eras: Era[] = [];
+  const reg: number[] = [];
+  const off: number[] = [];
+  for (const { i, start } of sw) {
+    const pre = o.raw.slice(Math.max(0, i - 28), i).filter((v): v is number => v != null);
+    const post = o.raw.slice(i + 14, i + 42).filter((v): v is number => v != null);
+    if (pre.length < BUILD_MIN || post.length < BUILD_MIN) continue;
+    const [r, n] = start ? [post, pre] : [pre, post];
+    const w = welch(r, n);
+    if (w.gap == null || !w.se) continue;
+    // Days next to each other move together, so each window counts for less than its days.
+    eras.push({ label: `${start ? 'Started' : 'Stopped'} ${monthYear(p.dates[i])}`, from: p.dates[Math.max(0, i - 28)], to: p.dates[Math.min(p.dates.length - 1, i + 41)], gap: w.gap, se: w.se * 2, test: r.length, other: n.length });
+    reg.push(...r);
+    off.push(...n);
+  }
+  if (!eras.length) return null;
+  const pooled = pool(eras.map((e) => ({ ...e, test: Math.max(e.test, 5), other: Math.max(e.other, 5) })));
+  if (!pooled) return null;
+  let z = pooled.z;
+  if (eras.length >= 3) {
+    // With several switches, their spread is the honest uncertainty.
+    const gaps = eras.map((e) => e.gap!);
+    const sd = stdev(gaps) ?? 0;
+    const se = Math.max(sd / Math.sqrt(gaps.length), Math.abs(pooled.gap / (pooled.z || 1)));
+    z = pooled.gap / se;
+  }
+  const sure = phi(Math.abs(z));
+  const helps = (pooled.gap > 0) === (o.def.better === 'higher');
+  const agree = eras.filter((e) => Math.sign(e.gap!) === Math.sign(pooled.gap)).length;
+  let group: FindingGroup | null = null;
+  if (eras.length >= 3 && sure >= CONFIRMED_SURE && agree / eras.length >= 2 / 3) group = 'confirmed';
+  else if (sure >= BUILDING_SURE) group = 'building';
+  if (!group) return null;
+  const sd = stdev(o.raw.filter((v): v is number => v != null)) || 1;
+  const bh: Habit = { ...h, name: buildupName(h), phrase: `${h.phrase} regularly` };
+  return {
+    key: `${habitKey(h)}~build>${outcomeId}`, kind: 'buildup', habit: bh, outcome: outcomeId, outcomeLabel: o.def.label, unit: o.def.unit ?? '', better: o.def.better,
+    group, sure, helps, gap: pooled.gap, testMean: mean(reg), otherMean: mean(off), test: reg.length, other: off.length, eras, change: null,
+    score: (Math.abs(pooled.gap) / sd) * (sure - 0.5) * 2,
+  };
+}
+
+/** Weekly averages of an outcome (plain values) and whether you were doing the habit regularly that week, for the build-up chart. */
+export function buildUpWeeks(p: Prepared, h: Habit, outcomeId: string): { start: IsoDate; v: number | null; regular: boolean | null }[] {
+  const o = p.outcomes.get(outcomeId);
+  if (!o) return [];
+  const on = habitSeries(p.dates, p.byDate, h);
+  const out: { start: IsoDate; v: number | null; regular: boolean | null }[] = [];
+  for (let i = 0; i + 7 <= p.dates.length; i += 7) {
+    const vs = o.raw.slice(i, i + 7).filter((v): v is number => v != null);
+    const sh = share(on, Math.max(0, i - 14), i + 7);
+    out.push({ start: p.dates[i], v: vs.length >= 3 ? mean(vs) : null, regular: sh == null ? null : sh >= BUILD_ON ? true : sh <= BUILD_OFF ? false : null });
+  }
+  return out;
+}
+
+/** Which kind of read a saved finding key is. */
+export function kindOfKey(key: string): FindingKind {
+  if (key.includes('~build>')) return 'buildup';
+  return isBodySource(key.split('|')[0]) ? 'body' : 'daily';
+}
+
 const focusedFor = (tests: TestDef[], h: Habit, oid: string, today: IsoDate) =>
   tests
     .filter((t) => t.kind === 'compare' && t.testSource === h.source && t.outcome === oid && t.start && !isArchived(t))
@@ -271,6 +435,7 @@ export function habitEffects(p: Prepared, h: Habit, tests: TestDef[]): Effect[] 
   const on = habitSeries(p.dates, p.byDate, h);
   const out: Effect[] = [];
   for (const oid of p.outcomes.keys()) {
+    if ((BODY_SKIP[h.source] ?? []).includes(oid)) continue;
     const e = readEffect(p, h, oid, on, focusedFor(tests, h, oid, p.today));
     if (e && e.group !== 'focus') out.push(e);
   }
@@ -283,7 +448,8 @@ export function findAll(byDate: Map<IsoDate, DayRow>, habits: Habit[], tests: Te
   for (const h of habits) {
     const on = habitSeries(p.dates, byDate, h);
     let focusDone = false;
-    for (const oid of p.outcomes.keys()) {
+    for (const oid of h.outcomes ?? DAILY_OUTCOMES) {
+      if (!p.outcomes.has(oid)) continue;
       const focused = focusedFor(tests, h, oid, today);
       checked++;
       const f = readFinding(p, h, oid, on, focused);
@@ -295,6 +461,18 @@ export function findAll(byDate: Map<IsoDate, DayRow>, habits: Habit[], tests: Te
         f.key = `${habitKey(h)}>*`;
       }
       out.push(f);
+    }
+  }
+  // Build-ups: supplements and strength exercise, the things that might take weeks.
+  for (const h of habits) {
+    if (h.and || !(h.source.startsWith('supp:') || h.source.startsWith('ex:'))) continue;
+    const on = habitSeries(p.dates, byDate, h);
+    const sw = switchesOf(on);
+    if (!sw.length) continue;
+    for (const oid of BUILDUP_OUTCOMES) {
+      checked++;
+      const f = readBuildUp(p, h, oid, on, sw);
+      if (f) out.push(f);
     }
   }
   const rank: Record<FindingGroup, number> = { confirmed: 0, building: 1, focus: 2, faded: 3 };
@@ -314,13 +492,16 @@ export interface Confounder {
 }
 
 /** The other habit that most often goes with this one, and the gap with it held level. */
+/** Habits that are the outcome itself, measured the same day: never "something else". */
+const OUTCOME_SOURCE: Record<string, string> = { steps_same: 'field:oura.steps', walk_same: 'field:oura.walkMin', stress_same: 'field:oura.stressMin', net_carbs_same: 'field:food.netCarbs' };
+
 export function confounder(p: Prepared, f: Finding, habits: Habit[]): Confounder | null {
   const o = p.outcomes.get(f.outcome);
   if (!o || f.group === 'focus') return null;
   const on = habitSeries(p.dates, p.byDate, f.habit);
   let best: { h: Habit; on: number; off: number; s: (boolean | null)[] } | null = null;
   for (const h of habits) {
-    if (habitKey(h) === habitKey(f.habit) || h.source === f.habit.source) continue;
+    if (habitKey(h) === habitKey(f.habit) || h.source === f.habit.source || OUTCOME_SOURCE[f.outcome] === h.source) continue;
     const s = habitSeries(p.dates, p.byDate, h);
     let a = 0, an = 0, b = 0, bn = 0;
     on.forEach((m, i) => {
@@ -474,12 +655,14 @@ export const MAX_ACTIVE_PAIRS = 10;
  */
 export function groupChanges(saved: FindingRecord[], now: Finding[], today: IsoDate): Omit<FindingRecord, 'row'>[] {
   const first = saved.length === 0;
+  // A kind of finding read for the first time shouldn't flood Today either.
+  const seenKinds = new Set(saved.map((r) => kindOfKey(r.key)));
   const byKey = new Map(saved.map((r) => [r.key, r]));
   const out: Omit<FindingRecord, 'row'>[] = [];
   for (const f of now) {
     const r = byKey.get(f.key);
     if (r?.archivedOn) continue;
-    if (!r || r.group !== f.group) out.push({ key: f.key, name: findingName(f), group: f.group, since: first ? undefined : today, sure: f.group === 'focus' ? null : f.sure, archivedOn: undefined });
+    if (!r || r.group !== f.group) out.push({ key: f.key, name: findingName(f), group: f.group, since: first || !seenKinds.has(f.kind) ? undefined : today, sure: f.group === 'focus' ? null : f.sure, archivedOn: undefined });
   }
   const live = new Set(now.map((f) => f.key));
   for (const r of saved) if (!live.has(r.key) && !r.archivedOn && r.group) out.push({ ...r, group: '', since: today });
@@ -487,6 +670,6 @@ export function groupChanges(saved: FindingRecord[], now: Finding[], today: IsoD
 }
 
 export function findingName(f: Pick<Finding, 'habit' | 'outcomeLabel' | 'group'>): string {
-  return f.group === 'focus' ? f.habit.name : `${f.habit.name} → ${f.outcomeLabel.charAt(0).toLowerCase()}${f.outcomeLabel.slice(1)}`;
+  return f.group === 'focus' ? f.habit.name : `${f.habit.name} → ${/^[A-Z]{2}/.test(f.outcomeLabel) ? f.outcomeLabel : f.outcomeLabel.charAt(0).toLowerCase() + f.outcomeLabel.slice(1)}`;
 }
 
