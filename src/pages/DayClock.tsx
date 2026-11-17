@@ -1,7 +1,8 @@
 import { useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { addDays, formatWithDay, todayIso, type IsoDate } from '../data/dates';
-import { dateOf, nowSerial, runningFast, timeOf } from '../data/fasts';
+import { dateOf, nowSerial, runningFast, serialFrom, timeOf } from '../data/fasts';
+import type { SleepTap } from '../data/sleepTimes';
 import { biteBuckets, biteToBed, clockWindow, dayHabits, fastAt, noonWindow, spans, upToFood, type Night, type Span } from '../calc/day';
 import { clockHms, hm } from '../calc/fasts';
 import { openBedTap, type Model } from '../data/store';
@@ -52,6 +53,7 @@ export function lastNight(nights: Night[], now: number): Night | null {
 export function DayClockCard({ model, now, onEnd }: { model: Model; now: number; onEnd?: () => void }) {
   const { sleepOp, toast } = useApp();
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
   const today = todayIso();
   const goal = model.settings.fastGoalHours;
   const run = runningFast(model.fasts);
@@ -145,9 +147,9 @@ export function DayClockCard({ model, now, onEnd }: { model: Model; now: number;
       <div class="card" style={{ padding: '4px 16px 10px' }}>
         {run && lastBite != null && <TimeRow color="var(--eat)" label="Last bite" value={when(lastBite, today)} />}
         {!run && lastDone?.end != null && <TimeRow color="var(--eat)" label="First food" value={when(lastDone.end, today)} note={`after ${hm((lastDone.end - lastDone.start) * 24)} fast`} />}
-        {night?.bed != null && <TimeRow color="var(--sleep)" label="Bed" value={when(night.bed, today)} note={sourceNote(night, 'bed')} />}
+        {night?.bed != null && <TimeRow color="var(--sleep)" label="Bed" value={when(night.bed, today)} note={sourceNote(night, 'bed')} onEdit={() => setEditing(true)} />}
         {open && night?.from !== 'You' && <TimeRow color="var(--sleep)" label="Bed (your tap)" value={when(open.bed!, today)} note="waiting for I'm up" />}
-        {night?.up != null && <TimeRow color="var(--sleep)" label="Up" value={when(night.up, today)} note={sourceNote(night, 'up')} />}
+        {night?.up != null && <TimeRow color="var(--sleep)" label="Up" value={when(night.up, today)} note={sourceNote(night, 'up')} onEdit={() => setEditing(true)} />}
         {run && targetAt != null && <TimeRow color="var(--accent-faint)" label={`Target ${target} h`} value={when(targetAt, today)} />}
         <div class="small muted" style={{ paddingTop: '8px' }}>
           {[
@@ -157,6 +159,14 @@ export function DayClockCard({ model, now, onEnd }: { model: Model; now: number;
         </div>
       </div>
 
+      {editing && (
+        <SleepEdit
+          tap={night?.tap ?? open ?? undefined}
+          fallback={night ? { bed: night.bed, up: night.up } : { bed: null, up: null }}
+          oura={night?.from === 'Oura'}
+          onDone={() => setEditing(false)}
+        />
+      )}
       {onEnd && run && <button class="btn primary block" onClick={onEnd}>End fast</button>}
       <div class="row" style={{ gap: '8px' }}>
         <button class={`btn ${bedtime ? 'soft' : ''}`} style={{ flex: 1 }} disabled={busy || asleepNow} onClick={() => tap('bed')}>Going to bed</button>
@@ -175,12 +185,66 @@ function sourceNote(n: Night, which: 'bed' | 'up'): string {
   return `Oura · your tap ${timeOf(t)}${diff ? `, ${Math.abs(diff)} min ${diff > 0 ? 'earlier' : 'later'}` : ''}`;
 }
 
-function TimeRow({ color, label, value, note }: { color: string; label: string; value: string; note?: string }) {
-  return (
-    <div class="time-row">
+function TimeRow({ color, label, value, note, onEdit }: { color: string; label: string; value: string; note?: string; onEdit?: () => void }) {
+  const body = (
+    <>
       <span class="time-dot" style={{ background: color }} />
-      <span>{label}</span>
+      <span>{label}{onEdit && <span class="small" style={{ color: 'var(--accent)', fontWeight: 600, marginLeft: '8px' }}>Edit</span>}</span>
       <span style={{ textAlign: 'right' }}><b>{value}</b>{note && <span class="small muted" style={{ display: 'block' }}>{note}</span>}</span>
+    </>
+  );
+  return onEdit ? <button type="button" class="time-row as-button" onClick={onEdit}>{body}</button> : <div class="time-row">{body}</div>;
+}
+
+/** Change your own bed and up times for a night. Oura's times stay as Oura recorded them. */
+function SleepEdit({ tap, fallback, oura, onDone }: { tap?: SleepTap; fallback: { bed: number | null; up: number | null }; oura: boolean; onDone: () => void }) {
+  const { saveSleepTap, toast } = useApp();
+  const bed0 = tap ? tap.bed : fallback.bed;
+  const up0 = tap ? tap.up : fallback.up;
+  const [bd, setBd] = useState(bed0 != null ? dateOf(bed0) : '');
+  const [bt, setBt] = useState(bed0 != null ? timeOf(bed0) : '');
+  const [ud, setUd] = useState(up0 != null ? dateOf(up0) : '');
+  const [ut, setUt] = useState(up0 != null ? timeOf(up0) : '');
+  const [saving, setSaving] = useState(false);
+  const bed = bd && bt ? serialFrom(bd, bt) : null;
+  const up = ud && ut ? serialFrom(ud, ut) : null;
+  const ok = (bed != null || up != null) && (bed == null || up == null || up > bed) && (up == null || up <= nowSerial() + 1 / 1440);
+  const input = (label: string, type: string, value: string, set: (v: string) => void) => (
+    <label class="field">
+      {label}
+      <input type={type} value={value} onInput={(e) => set((e.target as HTMLInputElement).value)} />
+    </label>
+  );
+  const save = async () => {
+    if (!ok) return;
+    setSaving(true);
+    try {
+      const source = tap ? (/edited/i.test(tap.source) ? tap.source : `${tap.source || 'App'}, edited`) : 'Added';
+      await saveSleepTap({ bed, up, source, note: tap?.note ?? '' }, tap);
+      toast('Sleep times saved.');
+      onDone();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not save.');
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div class="card stack" style={{ gap: '12px' }}>
+      <h2 style={{ margin: 0 }}>Change your bed and up times</h2>
+      <div class="section-label">Went to bed</div>
+      <div class="form-grid">{input('Date', 'date', bd, setBd)}{input('Time', 'time', bt, setBt)}</div>
+      <div class="section-label">Got up</div>
+      <div class="form-grid">{input('Date', 'date', ud, setUd)}{input('Time', 'time', ut, setUt)}</div>
+      {!ok && <div class="small" style={{ color: 'var(--bad)' }}>Up has to be after bed, and not in the future.</div>}
+      {bed != null && up != null && up > bed && <div class="small muted">In bed {hm((up - bed) * 24)}.</div>}
+      <div class="row" style={{ gap: '8px' }}>
+        <button class="btn primary" style={{ flex: 1 }} disabled={!ok || saving} onClick={save}>Save</button>
+        <button class="btn" style={{ flex: 1 }} onClick={onDone}>Cancel</button>
+      </div>
+      <div class="small muted">
+        {oura ? "This changes your own times in the Sleep times tab. The clock keeps showing Oura's times for this night, with yours beside them." : 'Saved in the Sleep times tab and marked as edited.'}
+      </div>
     </div>
   );
 }
