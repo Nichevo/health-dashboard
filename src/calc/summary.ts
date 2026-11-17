@@ -21,6 +21,10 @@ export interface FastSummary {
 /** Fasts count on the day they ended; goal defaults to 18 h. */
 export function fastSummary(days: DayRow[], today: IsoDate, goalHours = 18): FastSummary {
   const fastHours = (d: DayRow) => {
+    if ('fast.hours' in d.f) {
+      const merged = d.f['fast.hours'];
+      return typeof merged === 'number' && merged > 0 ? merged : null;
+    }
     const v = d.f.fastHours;
     // Fast hours may be stored as a duration (fraction of a day) or as hours.
     if (typeof v !== 'number' || v <= 0) return null;

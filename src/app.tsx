@@ -7,6 +7,7 @@ import { TrendsPage } from './pages/Trends';
 import { TestsPage } from './pages/Tests';
 import { SetupPage } from './pages/Setup';
 import { StatusPage } from './pages/Status';
+import { FastPage } from './pages/Fast';
 
 function useRoute(): string {
   const read = () => location.hash.replace(/^#\/?/, '') || 'today';
@@ -32,6 +33,7 @@ function Router() {
   if (!needsSetup && section === 'setup' && rest[0] === 'status') page = <StatusPage />;
   else if (needsSetup || section === 'setup') page = <SetupPage />;
   else if (section === 'log') page = <LogPage date={rest[0]} />;
+  else if (section === 'fast') page = <FastPage sub={rest[0]} arg={rest[1]} />;
   else if (section === 'trends') page = <TrendsPage topic={rest[0] || 'weight'} />;
   else if (section === 'tests') page = <TestsPage sub={rest[0]} />;
   else page = <TodayPage />;

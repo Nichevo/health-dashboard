@@ -8,6 +8,8 @@ import { parseHistory, parseOuraDaily, parseWorkouts, toDate, type HistoryDay, t
 import { parseRoadmap, type RoadmapItem } from './roadmap';
 import { LIFE_EVENT_COLUMNS, eventToRow, leftOutDays, parseLifeEvents, type LifeEvent } from './lifeEvents';
 import { parseGlucose, type GlucoseDay } from './glucose';
+import { FAST_COLUMNS, fastToRow, parseFasts, trackingCells, type Fast } from './fasts';
+import { dailyFastHours } from '../calc/fasts';
 import { todayIso } from './dates';
 import { parseDrinks, parseFoodDaily, parseFoodEntries, parsePlan, parsePortionFeed, parseScoreFeed, type Drink, type FoodDay, type FoodEntry, type PlanItem, type PortionDay, type PortionPattern, type ScoreGroupDay } from './food';
 import { CREAM_COFFEE, FULL_DAY_KCAL, containerByDay, drinksByDay, eveningMin, fastHours, toMin, usualPortions } from '../calc/food';
@@ -44,6 +46,8 @@ export interface Snapshot {
   /** Optional Life events and Ottai Glucose tabs. */
   lifeEventRows?: unknown[][];
   glucoseRows?: unknown[][];
+  /** The optional Fasts tab: one row per fast. */
+  fastRows?: unknown[][];
   /** The optional Findings tab: groups and archive state for automatic findings. */
   findingRows?: unknown[][];
   tabs: string[];
@@ -74,6 +78,10 @@ export interface Model {
   leftOut: Map<IsoDate, string>;
   glucose: GlucoseDay[];
   findings: FindingRecord[];
+  /** Fasts from the Fasts tab plus any queued on this device, oldest first. */
+  fasts: Fast[];
+  /** Fast hours per day from the Fasts tab (long fasts split across days). */
+  fastDaily: Map<IsoDate, number>;
 }
 
 export interface FoodModel {
@@ -102,6 +110,9 @@ export function buildModel(snapshot: Snapshot): Model {
   mergeFood(days, food, settings.bigDayKcal);
   const glucose = parseGlucose(snapshot.glucoseRows ?? []);
   mergeGlucose(days, glucose);
+  const fasts = parseFasts(snapshot.fastRows ?? []);
+  const fastDaily = dailyFastHours(fasts);
+  mergeFasts(days, fastDaily, fasts);
   const lifeEvents = parseLifeEvents(snapshot.lifeEventRows ?? []);
   const leftOut = leftOutDays(lifeEvents, todayIso());
   const byDate = new Map(days.map((d) => [d.date, d]));
@@ -122,7 +133,24 @@ export function buildModel(snapshot: Snapshot): Model {
     findings: parseFindings(snapshot.findingRows ?? []),
     testByDate: leftOut.size ? new Map(days.filter((d) => !leftOut.has(d.date)).map((d) => [d.date, d])) : byDate,
     glucose,
+    fasts,
+    fastDaily,
   };
+}
+
+/**
+ * Fast hours from the Fasts tab replace the Tracking column's on the days it
+ * covers (long fasts are split there, so the middle days get their hours too).
+ * Days it doesn't cover keep the Tracking value set by mergeFood.
+ */
+function mergeFasts(days: DayRow[], daily: Map<IsoDate, number>, fasts: Fast[]): void {
+  // Days whose only fast was left out lose the Tracking value too.
+  const leftOut = new Set(fasts.filter((f) => f.leaveOut && f.end != null).map((f) => trackingCells(f)!.date));
+  for (const d of days) {
+    const h = daily.get(d.date);
+    if (h != null) d.f['fast.hours'] = h;
+    else if (leftOut.has(d.date)) d.f['fast.hours'] = null;
+  }
 }
 
 /**
@@ -272,10 +300,10 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
   ]);
   // Second round: the Oura, History and Roadmap tabs, by the names in Settings.
   const names = parseSettings(settings.values ?? []).tabs;
-  const extra = [FINDINGS_TAB, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan];
+  const extra = [FINDINGS_TAB, names.fasts, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan];
   const present = [...new Set(extra.filter((t) => tabs.includes(t)))];
   // Narrow ranges for the food tabs keep the download small.
-  const width: Record<string, string> = { [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
+  const width: Record<string, string> = { [names.fasts]: 'A1:I', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
   const got = await batchGet(sheetId, present.map((t) => `${tab(t)}!${width[t] ?? 'A1:AZ'}`));
   const rowsOf = (t: string) => got[present.indexOf(t)]?.values ?? [];
   const snapshot: Snapshot = {
@@ -297,6 +325,7 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
     lifeEventRows: present.includes(names.lifeEvents) ? rowsOf(names.lifeEvents) : [],
     glucoseRows: present.includes(names.glucose) ? rowsOf(names.glucose) : [],
     findingRows: present.includes(FINDINGS_TAB) ? rowsOf(FINDINGS_TAB) : [],
+    fastRows: present.includes(names.fasts) ? rowsOf(names.fasts) : [],
     tabs,
   };
   await set(CACHE_KEY, snapshot).catch(() => {});
@@ -503,3 +532,151 @@ export async function addLifeEvent(sheetId: string, model: Model, e: Omit<LifeEv
 export async function endLifeEvent(sheetId: string, model: Model, e: LifeEvent, to: IsoDate): Promise<void> {
   await batchUpdateValues(sheetId, [{ range: `${tab(model.settings.tabs.lifeEvents)}!C${e.row}`, values: [[to]] }]);
 }
+
+// ---- Fasts tab ----
+
+/** A fast change made on this device, queued until it reaches the sheet. */
+export type FastOp =
+  | { kind: 'start'; start: number; target: number | null }
+  | { kind: 'end'; start: number; end: number; brokeWith: string; note: string; target: number | null }
+  | { kind: 'target'; start: number; target: number };
+
+const FAST_OUTBOX_KEY = 'hd.fastOutbox';
+
+export async function pendingFastOps(): Promise<FastOp[]> {
+  return (await get<FastOp[]>(FAST_OUTBOX_KEY).catch(() => undefined)) ?? [];
+}
+
+/** Fasts with this device's queued starts and ends applied, so the timer shows offline too. */
+export function withPendingFasts(fasts: Fast[], ops: FastOp[]): Fast[] {
+  const out = fasts.map((f) => ({ ...f }));
+  for (const op of ops) {
+    const f = out.find((x) => Math.abs(x.start - op.start) < 1 / 1440);
+    if (op.kind === 'start') {
+      if (!f) out.push({ start: op.start, end: null, target: op.target, brokeWith: '', note: '', source: 'App', check: '', leaveOut: false, row: 0 });
+    } else if (op.kind === 'target') {
+      if (f) f.target = op.target;
+    } else if (f) Object.assign(f, { end: op.end, brokeWith: op.brokeWith, note: op.note, target: op.target ?? f.target });
+    else out.push({ start: op.start, end: op.end, target: op.target, brokeWith: op.brokeWith, note: op.note, source: 'App', check: '', leaveOut: false, row: 0 });
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+async function ensureFastsTab(sheetId: string, model: Model): Promise<string> {
+  const name = model.settings.tabs.fasts;
+  if (!model.snapshot.tabs.includes(name)) {
+    const tabs = await sheetTitles(sheetId);
+    if (!tabs.includes(name)) {
+      await addTab(sheetId, name);
+      await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A1`, values: [[...FAST_COLUMNS]] }]);
+    }
+  }
+  return name;
+}
+
+/** Fills Fast start and Fast end on the Tracking row of the day a fast ended, skipping formula cells. */
+async function writeTracking(sheetId: string, model: Model, f: Pick<Fast, 'start' | 'end'>): Promise<void> {
+  const cells = trackingCells(f);
+  const cs = model.cols.fields.fastStart;
+  const ce = model.cols.fields.fastEnd;
+  if (!cells || !cs || !ce) return;
+  let row = model.byDate.get(cells.date)?.row;
+  let formulas: unknown[] = [];
+  if (row) {
+    const [r] = await batchGet(sheetId, [`${tab(TRACKING_TAB)}!${row}:${row}`], 'FORMULA');
+    formulas = r.values?.[0] ?? [];
+  } else {
+    const range = await append(sheetId, `${tab(TRACKING_TAB)}!A:A`, [[cells.date]]);
+    row = rowFromRange(range) ?? undefined;
+    if (!row) return;
+  }
+  const isFormula = (i: number) => typeof formulas[i] === 'string' && String(formulas[i]).startsWith('=');
+  const writes = [
+    { c: cs, v: cells.fastStart },
+    { c: ce, v: cells.fastEnd },
+  ].filter((w) => !isFormula(w.c.index));
+  await batchUpdateValues(sheetId, writes.map((w) => ({ range: `${tab(TRACKING_TAB)}!${w.c.letter}${row}`, values: [[w.v]] })));
+}
+
+const sameStart = (a: number, b: number) => Math.abs(a - b) < 1 / 1440;
+
+async function sendFastOp(sheetId: string, model: Model, op: FastOp): Promise<void> {
+  const name = await ensureFastsTab(sheetId, model);
+  const existing = model.fasts.find((f) => f.row > 0 && sameStart(f.start, op.start));
+  const last = String.fromCharCode(64 + FAST_COLUMNS.length);
+  if (op.kind === 'start') {
+    if (existing) return;
+    await append(sheetId, `${tab(name)}!A:${last}`, [fastToRow({ start: op.start, end: null, target: op.target, brokeWith: '', note: '', source: 'App', check: '', leaveOut: false })]);
+    return;
+  }
+  if (op.kind === 'target') {
+    const col = String.fromCharCode(65 + FAST_COLUMNS.indexOf('Target (h)'));
+    if (existing) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!${col}${existing.row}`, values: [[op.target]] }]);
+    return;
+  }
+  const f: Omit<Fast, 'row'> = { start: op.start, end: op.end, target: op.target ?? existing?.target ?? null, brokeWith: op.brokeWith, note: op.note, source: existing?.source || 'App', check: existing?.check ?? '', leaveOut: false };
+  if (existing) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${existing.row}:${last}${existing.row}`, values: [fastToRow(f)] }]);
+  else await append(sheetId, `${tab(name)}!A:${last}`, [fastToRow(f)]);
+  await writeTracking(sheetId, model, f);
+}
+
+/** Starts or ends a fast; queues it on this device when offline. Returns true when queued. */
+export async function saveFastOp(sheetId: string, model: Model, op: FastOp, queueOnly = false): Promise<boolean> {
+  const box = await pendingFastOps();
+  if (queueOnly || !navigator.onLine || box.length) {
+    await set(FAST_OUTBOX_KEY, [...box, op]);
+    return true;
+  }
+  try {
+    await sendFastOp(sheetId, model, op);
+    return false;
+  } catch (e) {
+    if (e instanceof TypeError) {
+      await set(FAST_OUTBOX_KEY, [...box, op]);
+      return true;
+    }
+    throw e;
+  }
+}
+
+/** Sends queued fast changes in order; returns how many were sent. */
+export async function flushFastOps(sheetId: string, fetchModel: () => Promise<Model>): Promise<number> {
+  const box = await pendingFastOps();
+  let sent = 0;
+  for (const op of box) {
+    // Reload between ops so an end finds the row its start just added.
+    await sendFastOp(sheetId, await fetchModel(), op);
+    sent++;
+    await set(FAST_OUTBOX_KEY, box.slice(sent));
+  }
+  return sent;
+}
+
+/**
+ * Saves an edited or added fast. Edits are marked in Source; a changed end
+ * moves Fast start/end in Tracking to the new day.
+ */
+export async function saveFast(sheetId: string, model: Model, f: Omit<Fast, 'row'>, old?: Fast): Promise<void> {
+  const name = await ensureFastsTab(sheetId, model);
+  const last = String.fromCharCode(64 + FAST_COLUMNS.length);
+  if (old && old.row > 0) {
+    await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [fastToRow(f)] }]);
+  } else {
+    await append(sheetId, `${tab(name)}!A:${last}`, [fastToRow(f)]);
+  }
+  if (f.end == null || f.leaveOut) return;
+  const moved = old?.end != null && trackingCells(old)?.date !== trackingCells(f)?.date;
+  if (moved) {
+    const oldRow = model.byDate.get(trackingCells(old!)!.date);
+    const cs = model.cols.fields.fastStart;
+    const ce = model.cols.fields.fastEnd;
+    if (oldRow && cs && ce) {
+      const [r] = await batchGet(sheetId, [`${tab(TRACKING_TAB)}!${oldRow.row}:${oldRow.row}`], 'FORMULA');
+      const vals = r.values?.[0] ?? [];
+      const clear = [cs, ce].filter((c) => !(typeof vals[c.index] === 'string' && String(vals[c.index]).startsWith('=')));
+      await batchUpdateValues(sheetId, clear.map((c) => ({ range: `${tab(TRACKING_TAB)}!${c.letter}${oldRow.row}`, values: [['']] })));
+    }
+  }
+  await writeTracking(sheetId, model, f);
+}
+
