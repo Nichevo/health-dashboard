@@ -8,6 +8,7 @@ import { TestsPage } from './pages/Tests';
 import { SetupPage } from './pages/Setup';
 import { StatusPage } from './pages/Status';
 import { FastPage } from './pages/Fast';
+import { applyUpdate, onUpdateReady } from './update';
 
 function useRoute(): string {
   const read = () => location.hash.replace(/^#\/?/, '') || 'today';
@@ -26,6 +27,8 @@ function useRoute(): string {
 function Router() {
   const route = useRoute();
   const { config, toastMsg } = useApp();
+  const [updateReady, setUpdateReady] = useState(false);
+  useEffect(() => onUpdateReady(setUpdateReady), []);
   // Query strings (#/tests/new?again=s1) are read by the page itself, not the path.
   const [section, ...rest] = route.split('?')[0].split('/');
   const needsSetup = !config.healthSheetId;
@@ -40,7 +43,15 @@ function Router() {
   return (
     <div class="shell">
       {!needsSetup && <Nav route={route} />}
-      <main class="main">{page}</main>
+      <main class="main">
+        {updateReady && (
+          <div class="update-bar" role="status">
+            <span>A new version of the app is ready.</span>
+            <button class="btn primary" onClick={() => applyUpdate()}>Update now</button>
+          </div>
+        )}
+        {page}
+      </main>
       {toastMsg && <div class="toast" role="status">{toastMsg}</div>}
     </div>
   );
