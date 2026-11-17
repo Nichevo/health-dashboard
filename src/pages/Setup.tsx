@@ -1,4 +1,5 @@
 import { Fragment } from 'preact';
+import { BUILT } from '../update';
 import { useEffect, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { clientId, hasSignedInBefore } from '../google/auth';
@@ -133,6 +134,7 @@ export function SetupPage() {
           <h2>This device</h2>
           <div class="small muted">Install: in Chrome on Android choose "Add to Home screen"; on iPad use Share › Add to Home Screen.</div>
           <button class="btn" onClick={forget}>Sign out and remove data from this device</button>
+          <div class="small muted">App version: built {BUILT}</div>
         </div>
       )}
     </div>
