@@ -46,6 +46,7 @@ export function ideaSources(supplements: string[], s: { walkTargetMin: number; s
     { source: 'field:oura.doze', rule: 'below', value: '1', phrase: "didn't doze in the evening", name: 'No evening doze' },
     { source: 'field:food.netCarbs', rule: 'below', value: String(s.netCarbsLimit), phrase: `kept net carbs under ${s.netCarbsLimit} g`, name: `Net carbs under ${s.netCarbsLimit} g` },
     { source: 'field:fast.hours', rule: 'at_least', value: String(s.fastGoalHours), phrase: `fasted ${s.fastGoalHours} h or more`, name: `Fast ${s.fastGoalHours} h+` },
+    { source: 'field:day.biteToBed', rule: 'at_least', value: '3', phrase: 'finished eating 3 h or more before bed', name: 'Last bite 3 h+ before bed' },
     { source: 'field:fastStart', rule: 'before_time', value: '19:00', phrase: 'finished eating before 19:00', name: 'Dinner before 19:00' },
     { source: 'field:drink.lastCoffee', rule: 'before_time', value: '12:00', phrase: 'had your last coffee before 12:00', name: 'Last coffee before 12:00' },
     { source: 'field:drink.coffeeMl', rule: 'at_least', value: '500', phrase: 'had 500 ml+ of coffee', name: 'Coffee 500 ml+' },

@@ -10,6 +10,9 @@ import { LIFE_EVENT_COLUMNS, eventToRow, leftOutDays, parseLifeEvents, type Life
 import { parseGlucose, type GlucoseDay } from './glucose';
 import { FAST_COLUMNS, fastToRow, parseFasts, trackingCells, type Fast } from './fasts';
 import { dailyFastHours } from '../calc/fasts';
+import { SLEEP_COLUMNS, openBed, parseSleepTimes, sleepToRow, type SleepTap } from './sleepTimes';
+import { biteToBed, buildNights, type Night } from '../calc/day';
+import { nowSerial } from './fasts';
 import { todayIso } from './dates';
 import { parseDrinks, parseFoodDaily, parseFoodEntries, parsePlan, parsePortionFeed, parseScoreFeed, type Drink, type FoodDay, type FoodEntry, type PlanItem, type PortionDay, type PortionPattern, type ScoreGroupDay } from './food';
 import { CREAM_COFFEE, FULL_DAY_KCAL, containerByDay, drinksByDay, eveningMin, fastHours, toMin, usualPortions } from '../calc/food';
@@ -48,6 +51,8 @@ export interface Snapshot {
   glucoseRows?: unknown[][];
   /** The optional Fasts tab: one row per fast. */
   fastRows?: unknown[][];
+  /** The optional Sleep times tab: bed and wake-up taps. */
+  sleepRows?: unknown[][];
   /** The optional Findings tab: groups and archive state for automatic findings. */
   findingRows?: unknown[][];
   tabs: string[];
@@ -82,6 +87,10 @@ export interface Model {
   fasts: Fast[];
   /** Fast hours per day from the Fasts tab (long fasts split across days). */
   fastDaily: Map<IsoDate, number>;
+  /** Bed and wake-up taps from the Sleep times tab plus any queued on this device. */
+  sleepTaps: SleepTap[];
+  /** One per morning: Oura's bed and wake times, or your taps when Oura has none. */
+  nights: Night[];
 }
 
 export interface FoodModel {
@@ -113,6 +122,9 @@ export function buildModel(snapshot: Snapshot): Model {
   const fasts = parseFasts(snapshot.fastRows ?? []);
   const fastDaily = dailyFastHours(fasts);
   mergeFasts(days, fastDaily, fasts);
+  const sleepTaps = parseSleepTimes(snapshot.sleepRows ?? []);
+  const nights = buildNights(oura.days, sleepTaps);
+  mergeBiteToBed(days, fasts, nights);
   const lifeEvents = parseLifeEvents(snapshot.lifeEventRows ?? []);
   const leftOut = leftOutDays(lifeEvents, todayIso());
   const byDate = new Map(days.map((d) => [d.date, d]));
@@ -135,7 +147,19 @@ export function buildModel(snapshot: Snapshot): Model {
     glucose,
     fasts,
     fastDaily,
+    sleepTaps,
+    nights,
   };
+}
+
+/** Last bite to bed (hours) on the evening's Tracking row, as day.biteToBed. */
+export function mergeBiteToBed(days: DayRow[], fasts: Fast[], nights: Night[]): void {
+  const gaps = biteToBed(fasts, nights, nowSerial());
+  for (const d of days) {
+    const h = gaps.get(d.date);
+    if (h != null) d.f['day.biteToBed'] = h;
+    else delete d.f['day.biteToBed'];
+  }
 }
 
 /**
@@ -300,10 +324,10 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
   ]);
   // Second round: the Oura, History and Roadmap tabs, by the names in Settings.
   const names = parseSettings(settings.values ?? []).tabs;
-  const extra = [FINDINGS_TAB, names.fasts, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan];
+  const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan];
   const present = [...new Set(extra.filter((t) => tabs.includes(t)))];
   // Narrow ranges for the food tabs keep the download small.
-  const width: Record<string, string> = { [names.fasts]: 'A1:I', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
+  const width: Record<string, string> = { [names.fasts]: 'A1:I', [names.sleepTimes]: 'A1:E', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
   const got = await batchGet(sheetId, present.map((t) => `${tab(t)}!${width[t] ?? 'A1:AZ'}`));
   const rowsOf = (t: string) => got[present.indexOf(t)]?.values ?? [];
   const snapshot: Snapshot = {
@@ -326,6 +350,7 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
     glucoseRows: present.includes(names.glucose) ? rowsOf(names.glucose) : [],
     findingRows: present.includes(FINDINGS_TAB) ? rowsOf(FINDINGS_TAB) : [],
     fastRows: present.includes(names.fasts) ? rowsOf(names.fasts) : [],
+    sleepRows: present.includes(names.sleepTimes) ? rowsOf(names.sleepTimes) : [],
     tabs,
   };
   await set(CACHE_KEY, snapshot).catch(() => {});
@@ -680,3 +705,86 @@ export async function saveFast(sheetId: string, model: Model, f: Omit<Fast, 'row
   await writeTracking(sheetId, model, f);
 }
 
+
+// ---- Sleep times tab ----
+
+/** A bed or wake-up tap made on this device, queued until it reaches the sheet. */
+export type SleepOp =
+  | { kind: 'bed'; at: number }
+  /** `bed` is the open bed tap this wake-up closes, or null for a wake-up on its own. */
+  | { kind: 'up'; bed: number | null; at: number };
+
+const SLEEP_OUTBOX_KEY = 'hd.sleepOutbox';
+
+export async function pendingSleepOps(): Promise<SleepOp[]> {
+  return (await get<SleepOp[]>(SLEEP_OUTBOX_KEY).catch(() => undefined)) ?? [];
+}
+
+/** Taps with this device's queued ones applied, so they show offline too. */
+export function withPendingSleep(taps: SleepTap[], ops: SleepOp[]): SleepTap[] {
+  const out = taps.map((t) => ({ ...t }));
+  for (const op of ops) {
+    if (op.kind === 'bed') {
+      if (!out.some((t) => t.bed != null && sameStart(t.bed, op.at))) out.push({ bed: op.at, up: null, source: 'App', note: '', row: 0 });
+      continue;
+    }
+    const t = op.bed != null ? out.find((x) => x.bed != null && sameStart(x.bed, op.bed!)) : undefined;
+    if (t) t.up = op.at;
+    else out.push({ bed: op.bed, up: op.at, source: 'App', note: '', row: 0 });
+  }
+  return out.sort((a, b) => (a.bed ?? a.up ?? 0) - (b.bed ?? b.up ?? 0));
+}
+
+async function sendSleepOp(sheetId: string, model: Model, op: SleepOp): Promise<void> {
+  const name = model.settings.tabs.sleepTimes;
+  if (!model.snapshot.tabs.includes(name)) {
+    const tabs = await sheetTitles(sheetId);
+    if (!tabs.includes(name)) {
+      await addTab(sheetId, name);
+      await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A1`, values: [[...SLEEP_COLUMNS]] }]);
+    }
+  }
+  const last = String.fromCharCode(64 + SLEEP_COLUMNS.length);
+  if (op.kind === 'bed') {
+    if (model.sleepTaps.some((t) => t.row > 0 && t.bed != null && sameStart(t.bed, op.at))) return;
+    await append(sheetId, `${tab(name)}!A:${last}`, [sleepToRow({ bed: op.at, up: null, source: 'App', note: '' })]);
+    return;
+  }
+  const open = op.bed != null ? model.sleepTaps.find((t) => t.row > 0 && t.bed != null && sameStart(t.bed, op.bed!)) : undefined;
+  if (open) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${open.row}:${last}${open.row}`, values: [sleepToRow({ ...open, up: op.at })] }]);
+  else await append(sheetId, `${tab(name)}!A:${last}`, [sleepToRow({ bed: op.bed, up: op.at, source: 'App', note: '' })]);
+}
+
+/** Saves a bed or wake-up tap; queues it on this device when offline. Returns true when queued. */
+export async function saveSleepOp(sheetId: string, model: Model, op: SleepOp, queueOnly = false): Promise<boolean> {
+  const box = await pendingSleepOps();
+  if (queueOnly || !navigator.onLine || box.length) {
+    await set(SLEEP_OUTBOX_KEY, [...box, op]);
+    return true;
+  }
+  try {
+    await sendSleepOp(sheetId, model, op);
+    return false;
+  } catch (e) {
+    if (e instanceof TypeError) {
+      await set(SLEEP_OUTBOX_KEY, [...box, op]);
+      return true;
+    }
+    throw e;
+  }
+}
+
+/** Sends queued taps in order; returns how many were sent. */
+export async function flushSleepOps(sheetId: string, fetchModel: () => Promise<Model>): Promise<number> {
+  const box = await pendingSleepOps();
+  let sent = 0;
+  for (const op of box) {
+    await sendSleepOp(sheetId, await fetchModel(), op);
+    sent++;
+    await set(SLEEP_OUTBOX_KEY, box.slice(sent));
+  }
+  return sent;
+}
+
+/** The bed tap still waiting for a wake-up, if any. */
+export const openBedTap = (model: Model, now = nowSerial()) => openBed(model.sleepTaps, now);
