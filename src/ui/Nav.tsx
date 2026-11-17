@@ -1,8 +1,9 @@
-import { IconLog, IconSettings, IconTests, IconToday, IconTrends } from './icons';
+import { IconFast, IconLog, IconSettings, IconTests, IconToday, IconTrends } from './icons';
 
 const items = [
   { href: '#/today', label: 'Today', Icon: IconToday, match: 'today' },
   { href: '#/log', label: 'Log', Icon: IconLog, match: 'log' },
+  { href: '#/fast', label: 'Fast', Icon: IconFast, match: 'fast' },
   { href: '#/trends/weight', label: 'Trends', Icon: IconTrends, match: 'trends' },
   { href: '#/tests', label: 'Tests', Icon: IconTests, match: 'tests' },
 ];

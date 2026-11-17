@@ -25,6 +25,8 @@ export interface Settings {
   bpBaselineEnd?: IsoDate;
   bpMorningsPerWeek: number;
   fastGoalHours: number;
+  /** Misses a week (Monday to Sunday) that still keep a fasting streak going. */
+  fastMissesPerWeek: number;
   netCarbsLimit: number;
   bigDayKcal: number;
   /** Tab names, in case they're renamed in the sheet. */
@@ -34,6 +36,7 @@ export interface Settings {
     history: string;
     roadmap: string;
     lifeEvents: string;
+    fasts: string;
     glucose: string;
     foodDaily: string;
     foodEntries: string;
@@ -83,7 +86,8 @@ export const SETTING_SPECS: SettingSpec[] = [
   { section: 'Status reminders', key: 'due_oura_days', label: 'Oura data behind after (days)', note: 'Flagged once the Oura tabs are this far behind', kind: 'number', default: '2' },
   { section: 'Status reminders', key: 'due_drinks_days', label: 'Drinks data behind after (days)', note: 'My Water rows come in automatically; flagged once this far behind', kind: 'number', default: '2' },
   { section: 'Status reminders', key: 'due_supplements_days', label: 'Supplements marked every (days)', note: 'Status shows it as due after this many days with nothing marked', kind: 'number', default: '2' },
-  { section: 'Food', key: 'fast_goal_hours', label: 'Fasting goal (hours)', note: 'Fasting page and Today', kind: 'number', default: '18' },
+  { section: 'Food', key: 'fast_goal_hours', label: 'Fasting goal (hours)', note: 'Fast tab, Fasting page and Today', kind: 'number', default: '18' },
+  { section: 'Food', key: 'fast_streak_misses', label: 'Fasting streak: misses allowed a week', note: 'A streak keeps going through this many short days a week (Monday to Sunday)', kind: 'number', default: '1' },
   { section: 'Food', key: 'net_carbs_limit', label: 'Net carbs line (g/day)', note: 'Dashed line on the Food page', kind: 'number', default: '50' },
   { section: 'Food', key: 'big_day_kcal', label: 'Big day (kcal from container foods)', note: 'Portions page', kind: 'number', default: '600' },
   { section: 'Sheet layout', key: 'supplement_group', label: 'Supplement group label', note: 'Row-1 label over the supplement columns in Tracking', kind: 'text', default: 'Vits' },
@@ -145,6 +149,7 @@ export function parseSettings(rows: unknown[][]): Settings {
     bpBaselineEnd: date(raw.bp_baseline_end),
     bpMorningsPerWeek: num(raw.bp_mornings_per_week) ?? 3,
     fastGoalHours: pos(raw.fast_goal_hours) ?? 18,
+    fastMissesPerWeek: Math.max(0, Math.floor(num(raw.fast_streak_misses) ?? 1)),
     netCarbsLimit: pos(raw.net_carbs_limit) ?? 50,
     bigDayKcal: pos(raw.big_day_kcal) ?? 600,
     tabs: {
@@ -153,6 +158,7 @@ export function parseSettings(rows: unknown[][]): Settings {
       history: raw['tab.history'] || 'History',
       roadmap: raw['tab.roadmap'] || 'Roadmap',
       lifeEvents: raw['tab.life_events'] || 'Life events',
+      fasts: raw['tab.fasts'] || 'Fasts',
       glucose: raw['tab.glucose'] || 'Ottai Glucose',
       foodDaily: raw['tab.fatsecret_daily'] || 'FatSecret Daily',
       foodEntries: raw['tab.fatsecret_entries'] || 'FatSecret Entries',

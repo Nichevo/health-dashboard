@@ -17,6 +17,7 @@ import { dayDate, fmt, monthYear, signed, tone } from '../ui/format';
 import { IconPlus } from '../ui/icons';
 import { eventBands } from '../ui/bands';
 import { WeekCard } from './WeekCard';
+import { FastTodayCard } from './Fast';
 
 export function TodayPage() {
   const { model } = useApp();
@@ -35,7 +36,7 @@ export function TodayPage() {
   const w = weighIns(model.days, s.journeyStart);
   const head = weightHeadline(w, { goalKg: s.goalKg, paceKgPerWeek: s.goalPaceKgPerWeek, journeyStart: s.journeyStart });
   const last30 = rolling7(w).filter((p) => p.date >= addDays(today, -30));
-  const fast = fastSummary(model.days, today);
+  const fast = fastSummary(model.days, today, s.fastGoalHours);
   const food = foodSummary(model.days, today);
   const limits = { sys: s.bpLimitSys, dia: s.bpLimitDia };
   const bpp = bpPage(model.days, today, { limits, morningsPerWeek: s.bpMorningsPerWeek });
@@ -87,6 +88,8 @@ export function TodayPage() {
             <IconPlus />
           </a>
 
+          <FastTodayCard model={model} />
+
           <a class="card" href="#/trends/weight" style={{ color: 'inherit' }}>
             <div class="small muted" style={{ fontWeight: 500 }}>Weight, 7-day average</div>
             <div class="row" style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
@@ -100,7 +103,7 @@ export function TodayPage() {
           </a>
 
           <div class="tiles">
-            <Tile label="Fast, 7-day average" value={fmt(fast.avg, 1, 'h')} sub={`${fast.hitGoal} of ${fast.count} hit 18 h`} />
+            <Tile label="Fast, 7-day average" value={fmt(fast.avg, 1, 'h')} sub={`${fast.hitGoal} of ${fast.count} hit ${s.fastGoalHours} h`} />
             <Tile label="Carbs, 7 days" value={fmt(food.avgCarbs, 0, 'g')} sub={`Ketosis avg ${fmt(food.avgKetosis, 1)}${food.avgKetosisPpm != null ? ` (${fmt(food.avgKetosisPpm, 0)} ppm)` : ''} · ${food.daysLogged} days logged`} />
             <Tile
               label="Blood pressure, 7 days"

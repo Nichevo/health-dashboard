@@ -392,6 +392,11 @@ export function bigDayTriggers(food: FoodDay[], container: Map<IsoDate, Containe
 
 /** Fast length in hours; the sheet may hold a duration (fraction of a day) or hours. */
 export const fastHours = (d: DayRow | undefined): number | null => {
+  // Set from the Fasts tab (long fasts split across days) or from Tracking.
+  if (d && 'fast.hours' in d.f) {
+    const merged = d.f['fast.hours'];
+    return typeof merged === 'number' && merged > 0 ? merged : null;
+  }
   const v = d?.f.fastHours;
   if (typeof v !== 'number' || v <= 0) return null;
   return v < 2 ? v * 24 : v;
