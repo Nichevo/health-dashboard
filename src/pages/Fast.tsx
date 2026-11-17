@@ -5,6 +5,7 @@ import { BREAKERS, dateOf, fastLength, nowSerial, runningFast, serialFrom, timeO
 import { FORGOT_AFTER_H, TARGET_PRESETS, clockHms, fastMarkers, fastStreak, hm, usualEndAfter, usualFast } from '../calc/fasts';
 import type { Model } from '../data/store';
 import { StatusBar } from '../ui/StatusBar';
+import { DayClockCard, DayWeek } from './DayClock';
 import { Tile } from '../ui/Tile';
 import { fmt } from '../ui/format';
 
@@ -42,6 +43,7 @@ export function FastPage({ sub, arg }: { sub?: string; arg?: string }) {
     );
   }
   if (sub === 'history') return <FastHistory model={model} />;
+  if (sub === 'days') return <DayWeek model={model} now={nowSerial()} />;
   if (sub === 'edit' || sub === 'add') return <FastEdit model={model} row={sub === 'edit' ? Number(arg) : undefined} />;
   return <FastTimer model={model} />;
 }
@@ -49,6 +51,11 @@ export function FastPage({ sub, arg }: { sub?: string; arg?: string }) {
 // ---------- timer ----------
 
 const DISMISS_KEY = 'hd.fastLongOk';
+const VIEW_KEY = 'hd.fastView';
+type View = 'clock' | 'timer';
+const savedView = (): View => {
+  try { return localStorage.getItem(VIEW_KEY) === 'timer' ? 'timer' : 'clock'; } catch { return 'clock'; }
+};
 const dismissed = (start: number) => {
   try { return localStorage.getItem(DISMISS_KEY) === String(start); } catch { return false; }
 };
@@ -68,6 +75,11 @@ function FastTimer({ model }: { model: Model }) {
   const [startAt, setStartAt] = useState('');
   const [busy, setBusy] = useState(false);
   const [, setLongOk] = useState(0);
+  const [view, setViewState] = useState<View>(savedView);
+  const setView = (v: View) => {
+    setViewState(v);
+    try { localStorage.setItem(VIEW_KEY, v); } catch { /* ignore */ }
+  };
   const streak = fastStreak(model.fastDaily, goal, today, model.settings.fastMissesPerWeek);
   const usual = usualFast(model.fasts);
 
@@ -122,6 +134,13 @@ function FastTimer({ model }: { model: Model }) {
   );
 
   const week = <WeekDots model={model} goal={goal} />;
+  const switcher = (
+    <div class="seg wide" role="group" aria-label="View">
+      <button aria-pressed={view === 'clock' ? 'true' : 'false'} onClick={() => setView('clock')}>Day clock</button>
+      <button aria-pressed={view === 'timer' ? 'true' : 'false'} onClick={() => setView('timer')}>Fast timer</button>
+    </div>
+  );
+  const clock = view === 'clock';
 
   if (!run) {
     const since = last?.end != null ? (now - last.end) * 24 : null;
@@ -131,12 +150,14 @@ function FastTimer({ model }: { model: Model }) {
       <div class="page fast">
         {header}
         <StatusBar />
+        {switcher}
+        {clock && <DayClockCard model={model} now={now} />}
         <div class="card stack" style={{ gap: '14px' }}>
-          <div class="fast-center">
+          {!clock && <div class="fast-center">
             <div class="small muted" style={{ fontWeight: 500 }}>{since != null ? 'Eating window open' : 'No fast running'}</div>
             {since != null && <div class="fast-clock">{clockHms(since)}</div>}
             {last?.end != null && <div class="small muted">since {when(last.end, today)}</div>}
-          </div>
+          </div>}
           {last && lastH != null && (
             <div class={lastMet ? 'banner good-bg' : 'alert'} style={{ padding: '12px' }}>
               <div class="small muted">Last fast</div>
@@ -183,6 +204,7 @@ function FastTimer({ model }: { model: Model }) {
     <div class="page fast">
       {header}
       <StatusBar />
+      {switcher}
       {forgot && (
         <div class="alert stack" style={{ gap: '10px' }}>
           <b>Still fasting after {Math.floor(el)} h?</b>
@@ -199,18 +221,21 @@ function FastTimer({ model }: { model: Model }) {
         </div>
       )}
 
+      {!ending && clock && <DayClockCard model={model} now={now} onEnd={() => setEnding(true)} />}
       {!ending ? (
         <div class="card stack" style={{ gap: '12px', alignItems: 'center' }}>
-          <Ring hours={el} target={target} />
-          <div class="tiles" style={{ width: '100%' }}>
-            <div class="fast-box"><div class="small muted">Started</div><b>{when(run.start, today)}</b></div>
-            <div class="fast-box"><div class="small muted">{met ? 'Target reached' : `Target ${target} h at`}</div><b>{when(run.start + target / 24, today)}</b></div>
-          </div>
+          {!clock && <Ring hours={el} target={target} />}
+          {!clock && (
+            <div class="tiles" style={{ width: '100%' }}>
+              <div class="fast-box"><div class="small muted">Started</div><b>{when(run.start, today)}</b></div>
+              <div class="fast-box"><div class="small muted">{met ? 'Target reached' : `Target ${target} h at`}</div><b>{when(run.start + target / 24, today)}</b></div>
+            </div>
+          )}
           <div style={{ width: '100%' }}>
             <div class="section-label" style={{ marginBottom: '6px' }}>Target</div>
             <Presets value={target} onPick={(h) => act(() => fastOp({ kind: 'target', start: run.start, target: h }), `Target set to ${h} h.`)} />
           </div>
-          <button class="btn primary block" disabled={busy} onClick={() => setEnding(true)}>End fast</button>
+          {!clock && <button class="btn primary block" disabled={busy} onClick={() => setEnding(true)}>End fast</button>}
           <div class="row" style={{ gap: '8px', width: '100%' }}>
             <a class="btn" style={{ flex: 1 }} href={run.row ? `#/fast/edit/${run.row}` : '#/fast'} aria-disabled={run.row ? undefined : 'true'}>Edit start</a>
             <a class="btn" style={{ flex: 1 }} href="#/log">Log ketones</a>
@@ -244,7 +269,7 @@ function FastTimer({ model }: { model: Model }) {
         </div>
       )}
 
-      <div class="card">
+      {!clock && <div class="card">
         <div class="section-label">Markers along the way</div>
         {fastMarkers(target).map((m) => {
           const done = el >= m.h;
@@ -258,7 +283,7 @@ function FastTimer({ model }: { model: Model }) {
           );
         })}
         <div class="small muted" style={{ marginTop: '8px' }}>General markers, not medical advice. Your own ketone readings show where you actually are.</div>
-      </div>
+      </div>}
       {week}
       <Links />
     </div>
@@ -267,7 +292,8 @@ function FastTimer({ model }: { model: Model }) {
 
 function Links() {
   return (
-    <div class="row" style={{ gap: '8px' }}>
+    <div class="row" style={{ gap: '8px', flexWrap: 'wrap' }}>
+      <a class="btn" style={{ flex: 1 }} href="#/fast/days">Your days</a>
       <a class="btn" style={{ flex: 1 }} href="#/fast/history">All fasts</a>
       <a class="btn" style={{ flex: 1 }} href="#/fast/add">Add a past fast</a>
     </div>

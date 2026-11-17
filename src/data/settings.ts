@@ -37,6 +37,7 @@ export interface Settings {
     roadmap: string;
     lifeEvents: string;
     fasts: string;
+    sleepTimes: string;
     glucose: string;
     foodDaily: string;
     foodEntries: string;
@@ -159,6 +160,7 @@ export function parseSettings(rows: unknown[][]): Settings {
       roadmap: raw['tab.roadmap'] || 'Roadmap',
       lifeEvents: raw['tab.life_events'] || 'Life events',
       fasts: raw['tab.fasts'] || 'Fasts',
+      sleepTimes: raw['tab.sleep_times'] || 'Sleep times',
       glucose: raw['tab.glucose'] || 'Ottai Glucose',
       foodDaily: raw['tab.fatsecret_daily'] || 'FatSecret Daily',
       foodEntries: raw['tab.fatsecret_entries'] || 'FatSecret Entries',

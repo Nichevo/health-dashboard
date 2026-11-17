@@ -6,7 +6,9 @@ import {
   addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox,
   pendingEntries, saveEntry, saveSettings as storeSaveSettings, type Model,
   flushFastOps, pendingFastOps, saveFast as storeSaveFast, saveFastOp, withPendingFasts, type FastOp,
+  flushSleepOps, pendingSleepOps, saveSleepOp, withPendingSleep, type SleepOp,
 } from './data/store';
+import { buildNights } from './calc/day';
 import { dailyFastHours } from './calc/fasts';
 import type { Fast } from './data/fasts';
 import type { LogEntry, WritePlan } from './data/write';
@@ -38,6 +40,8 @@ interface AppCtx {
   fastOp: (op: FastOp) => Promise<void>;
   /** Saves an edited fast (old given) or adds a past one. */
   saveFast: (f: Omit<Fast, 'row'>, old?: Fast) => Promise<void>;
+  /** Going to bed or getting up. Works offline: the tap is queued on this device. */
+  sleepOp: (op: SleepOp) => Promise<void>;
   toast: (msg: string) => void;
   toastMsg?: string;
 }
@@ -62,6 +66,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
   const [pending, setPending] = useState(0);
   const [toastMsg, setToast] = useState<string>();
   const [fastOps, setFastOps] = useState<FastOp[]>([]);
+  const [sleepOps, setSleepOps] = useState<SleepOp[]>([]);
 
   const toast = useCallback((msg: string) => {
     setToast(msg);
@@ -84,7 +89,8 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       let m = buildModel(snap);
       const sent = await flushOutbox(sheetId, m);
       const fastSent = await flushFastOps(sheetId, async () => (m = buildModel(await fetchSnapshot(sheetId))));
-      if (sent || fastSent) {
+      const sleepSent = await flushSleepOps(sheetId, async () => (m = buildModel(await fetchSnapshot(sheetId))));
+      if (sent || fastSent || sleepSent) {
         if (sent) toast(`Synced ${sent} saved ${sent === 1 ? 'entry' : 'entries'}`);
         m = buildModel(await fetchSnapshot(sheetId));
       }
@@ -97,6 +103,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       setLoading(false);
       setPending((await pendingEntries()).length);
       setFastOps(await pendingFastOps());
+      setSleepOps(await pendingSleepOps());
     }
   }, [toast]);
 
@@ -109,6 +116,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       }
       setPending((await pendingEntries()).length);
       setFastOps(await pendingFastOps());
+      setSleepOps(await pendingSleepOps());
       // Only refresh when a sign-in from earlier is still valid. Otherwise the
       // cached copy shows with a Sign in button; no window pops up on load.
       if (config.healthSheetId && isSignedIn() && navigator.onLine) await load(config.healthSheetId);
@@ -140,10 +148,18 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
 
   // Fasts started or ended offline show straight away.
   const shown = useMemo<Model | undefined>(() => {
-    if (!model || !fastOps.length) return model;
-    const fasts = withPendingFasts(model.fasts, fastOps);
-    return { ...model, fasts, fastDaily: dailyFastHours(fasts) };
-  }, [model, fastOps]);
+    if (!model || (!fastOps.length && !sleepOps.length)) return model;
+    let m = model;
+    if (fastOps.length) {
+      const fasts = withPendingFasts(m.fasts, fastOps);
+      m = { ...m, fasts, fastDaily: dailyFastHours(fasts) };
+    }
+    if (sleepOps.length) {
+      const sleepTaps = withPendingSleep(m.sleepTaps, sleepOps);
+      m = { ...m, sleepTaps, nights: buildNights(m.oura.days, sleepTaps) };
+    }
+    return m;
+  }, [model, fastOps, sleepOps]);
 
   const value = useMemo<AppCtx>(() => ({
     config,
@@ -245,6 +261,17 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       if (queued) {
         setFastOps(await pendingFastOps());
         // Online but behind other queued changes: send them all now.
+        if (navigator.onLine && isSignedIn()) await load(config.healthSheetId);
+      } else await load(config.healthSheetId);
+    },
+    sleepOp: async (op) => {
+      if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      if (navigator.onLine && !isSignedIn()) {
+        try { await tapSignIn(); } catch { /* no sign-in now: keep it on this device */ }
+      }
+      const queued = await saveSleepOp(config.healthSheetId, model, op, !(navigator.onLine && isSignedIn()));
+      if (queued) {
+        setSleepOps(await pendingSleepOps());
         if (navigator.onLine && isSignedIn()) await load(config.healthSheetId);
       } else await load(config.healthSheetId);
     },

@@ -102,6 +102,7 @@ export const FOOD_SOURCES: { key: string; label: string; kind: 'flag' | 'number'
   { key: 'food.overUsual', label: 'A portion over 1.5× usual', kind: 'flag' },
   { key: 'food.creamKcal', label: 'Cream coffee kcal', kind: 'number' },
   { key: 'fast.hours', label: 'Fast hours', kind: 'number' },
+  { key: 'day.biteToBed', label: 'Last bite to bed, hours', kind: 'number' },
   { key: 'glucose.avg', label: 'Average glucose (CGM)', kind: 'number' },
   { key: 'glucose.high', label: 'Highest glucose (CGM)', kind: 'number' },
 ];

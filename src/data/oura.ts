@@ -1,4 +1,5 @@
 import { isIsoDate, serialToIso, serialToTime, type IsoDate } from './dates';
+import { toDateTime } from './fasts';
 
 // Reads the tabs the Oura sync writes into the sheet. Each has one header row,
 // and columns are found by header name, so the sync can add or move columns
@@ -76,6 +77,9 @@ export interface OuraDay {
   /** Bedtime start as "hh:mm", for the night ending on this date. */
   bedtime: string | null;
   wake: string | null;
+  /** Bedtime start and end as sheet serials, for the day clock; null when the cell has no date. */
+  bedStart: number | null;
+  bedEnd: number | null;
   daytimeHr: number | null;
   vo2max: number | null;
   /** Skin temperature vs Oura's normal, °C. */
@@ -113,6 +117,8 @@ export function parseOuraDaily(rows: unknown[][]): OuraDay[] {
       dozeMin: n('Doze (min)'),
       bedtime: toTime(get('Bedtime start')),
       wake: toTime(get('Bedtime end')),
+      bedStart: toDateTime(get('Bedtime start')),
+      bedEnd: toDateTime(get('Bedtime end')),
       daytimeHr: n('Daytime HR avg'),
       vo2max: n('VO2max'),
       tempDev: n('Temp deviation (°C)'),
