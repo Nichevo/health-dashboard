@@ -7,7 +7,7 @@ import { eveningWalkDays, sleepHours, walkMinutesByDay } from '../calc/oura';
 import { parseHistory, parseOuraDaily, parseWorkouts, toDate, type HistoryDay, type OuraDay, type Workout } from './oura';
 import { parseRoadmap, type RoadmapItem } from './roadmap';
 import { REVIEW_COLUMNS, parseReviews, reviewToRow, type Review } from './reviews';
-import { parseLabs, type LabResult } from './labs';
+import { LAB_COLUMNS, labToRow, parseLabs, type LabResult } from './labs';
 import { LIFE_EVENT_COLUMNS, eventToRow, leftOutDays, parseLifeEvents, type LifeEvent } from './lifeEvents';
 import { parseGlucose, type GlucoseDay } from './glucose';
 import { FAST_COLUMNS, fastToRow, parseFasts, trackingCells, type Fast } from './fasts';
@@ -631,6 +631,15 @@ export async function saveReview(sheetId: string, model: Model, r: Omit<Review, 
   const old = created ? undefined : model.reviews.find((x) => x.week === r.week);
   if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:F${old.row}`, values: [reviewToRow(r)] }]);
   else await append(sheetId, `${tab(name)}!A:F`, [reviewToRow(r)]);
+}
+
+// ---- Labs tab ----
+
+/** Adds blood test results (none: just creates the tab with its header). */
+export async function addLabs(sheetId: string, model: Model, rows: Omit<LabResult, 'row' | 'value'>[]): Promise<void> {
+  const name = model.settings.tabs.labs;
+  await ensureTab(sheetId, model, name, LAB_COLUMNS);
+  if (rows.length) await append(sheetId, `${tab(name)}!A:H`, rows.map(labToRow));
 }
 
 // ---- Fasts tab ----

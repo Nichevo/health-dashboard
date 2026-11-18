@@ -3,7 +3,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'p
 import { NeedsSignIn, getToken, isSignedIn, signOut as gSignOut } from './google/auth';
 import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local';
 import {
-  addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, saveReview as storeSaveReview, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox,
+  addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, saveReview as storeSaveReview, addLabs as storeAddLabs, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox,
   pendingEntries, saveEntry, saveSettings as storeSaveSettings, type Model,
   flushFastOps, pendingFastOps, saveFast as storeSaveFast, saveFastOp, withPendingFasts, type FastOp,
   flushSleepOps, pendingSleepOps, saveSleepOp, withPendingSleep, saveSleepTap as storeSaveSleepTap, type SleepOp,
@@ -17,6 +17,7 @@ import type { LogEntry, WritePlan } from './data/write';
 import type { FindingRecord } from './data/findings';
 import type { TestDef } from './data/tests';
 import type { Review } from './data/reviews';
+import type { LabResult } from './data/labs';
 import type { LifeEvent } from './data/lifeEvents';
 
 interface AppCtx {
@@ -40,6 +41,8 @@ interface AppCtx {
   addLifeEvent: (e: Omit<LifeEvent, 'row'>) => Promise<void>;
   /** Saves a Sunday review to the Reviews tab. */
   saveReview: (r: Omit<Review, 'row'>) => Promise<void>;
+  /** Adds blood test results to the Labs tab (none: creates the tab). */
+  addLabs: (rows: Omit<LabResult, 'row' | 'value'>[]) => Promise<void>;
   endLifeEvent: (e: LifeEvent, to: string) => Promise<void>;
   /** Starts or ends a fast. Works offline: the change is queued on this device. */
   fastOp: (op: FastOp) => Promise<void>;
@@ -257,6 +260,12 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       }
       await tapSignIn();
       await storeSaveFindings(config.healthSheetId, model, recs);
+      await load(config.healthSheetId);
+    },
+    addLabs: async (rows) => {
+      if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      await tapSignIn();
+      await storeAddLabs(config.healthSheetId, model, rows);
       await load(config.healthSheetId);
     },
     saveReview: async (r) => {

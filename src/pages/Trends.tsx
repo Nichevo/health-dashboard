@@ -21,6 +21,7 @@ import { FastingTopic } from './trends/Fasting';
 import { DrinksTopic } from './trends/Drinks';
 import { SupplementsTopic } from './trends/Supplements';
 import { GlucoseTopic } from './trends/Glucose';
+import { LabsTopic } from './trends/Labs';
 import type { FunctionComponent } from 'preact';
 import { eventBands } from '../ui/bands';
 import { TopicWarnings } from './Warnings';
@@ -40,6 +41,7 @@ const PAGES: Record<string, FunctionComponent> = {
   drinks: DrinksTopic,
   supplements: SupplementsTopic,
   glucose: GlucoseTopic,
+  labs: LabsTopic,
 };
 
 type Group = 'Body' | 'Food';
@@ -50,6 +52,7 @@ const TOPICS: { id: string; label: string; group: Group }[] = [
   { id: 'activity', label: 'Activity', group: 'Body' },
   { id: 'heart', label: 'Heart rate', group: 'Body' },
   { id: 'bp', label: 'Blood pressure', group: 'Body' },
+  { id: 'labs', label: 'Blood tests', group: 'Body' },
   { id: 'journeys', label: 'Past journeys', group: 'Body' },
   { id: 'food', label: 'Food', group: 'Food' },
   { id: 'histamine', label: 'Histamine and FODMAP', group: 'Food' },
