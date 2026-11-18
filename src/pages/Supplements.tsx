@@ -1,0 +1,376 @@
+import { useState } from 'preact/hooks';
+import { useApp } from '../state';
+import type { Model } from '../data/store';
+import { addDays, formatShort, todayIso, type IsoDate } from '../data/dates';
+import { Tile } from '../ui/Tile';
+import { STATUS_LABEL, fmtAmount, vsPlan, type SuppStatus, type SuppTake } from '../data/supplements';
+import { SLOT_LABEL, amountStep, dueOn, keyOf, ruleLabel, suppStats, todayView, type Slot, type SuppItem, type TodayRow } from '../calc/supplements';
+
+// Supplements: the Today card (due vs taken, tap to take your usual amount,
+// tap the amount to change it), My supplements (Taking / As needed / Paused)
+// and one supplement's page. Ticks go to the Supplement log tab and the usual
+// x in Tracking; statuses and usual amounts go to the Supplement list tab.
+
+const nowHm = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const dayShort = (d: IsoDate) => new Date(`${d}T12:00:00`).toLocaleDateString('en-NZ', { weekday: 'short', day: 'numeric', month: 'short' });
+const pills = (n: number) => { const v = Math.round(n * 100) / 100; return `${v} ${v === 1 ? 'pill' : 'pills'}`; };
+const href = (it: SuppItem) => `#/supplements/${encodeURIComponent(it.name)}`;
+
+function useTicks() {
+  const { model, supp, toast } = useApp();
+  const today = todayIso();
+  const run = async (f: () => Promise<void>) => {
+    try { await f(); } catch (e) { toast(e instanceof Error ? e.message : String(e)); }
+  };
+  const takesFor = (it: SuppItem) => (model?.supps.log ?? []).filter((t) => t.date === today && keyOf(t.name) === it.key);
+  const xOn = (it: SuppItem) => !!(it.column && model?.byDate.get(today)?.supps[it.column.name]);
+  const take = (it: SuppItem, slot: Slot, amount: number | null, unit: string) => run(async () => {
+    const t: Omit<SuppTake, 'row'> = {
+      date: today, time: nowHm(), name: it.name, amount, unit,
+      pills: it.pill && amount != null ? Math.round((amount / it.pill) * 100) / 100 : null,
+      slot: SLOT_LABEL[slot], vsPlan: vsPlan(amount, unit, it.range), source: 'App', note: '',
+    };
+    await supp({ kind: 'take', take: t }, it.column && !xOn(it) ? { column: it.column.name, on: true } : undefined);
+  });
+  const untake = (it: SuppItem, slot: Slot | null) => run(async () => {
+    const label = slot ? SLOT_LABEL[slot] : '';
+    const others = takesFor(it).filter((t) => label && t.slot !== label);
+    await supp({ kind: 'untake', date: today, name: it.name, slot: others.length ? label : '' }, it.column && xOn(it) && !others.length ? { column: it.column.name, on: false } : undefined);
+  });
+  return { take, untake };
+}
+
+// ---------- Today ----------
+
+export function SuppTodayCard({ model }: { model: Model }) {
+  const today = todayIso();
+  const { take, untake } = useTicks();
+  const [edit, setEdit] = useState<TodayRow | null>(null);
+  const items = model.supps.items;
+  if (!items.length) return null;
+  const v = todayView(items, model.supps.log, model.byDate.get(today), today);
+  if (!v.due && !v.needed.length && !v.later.length) {
+    return (
+      <a class="card between" href="#/supplements" style={{ color: 'inherit' }}>
+        <span><b>Supplements</b><br /><span class="small muted">Nothing set to Taking. Tap to choose what you take.</span></span>
+        <span aria-hidden="true">›</span>
+      </a>
+    );
+  }
+  const left = v.due - v.done;
+  return (
+    <div class="card supp-card">
+      <div class="between">
+        <h2 style={{ margin: 0, fontSize: '17px' }}>Supplements</h2>
+        <a class="small" href="#/supplements" style={{ fontWeight: 600 }}>My list</a>
+      </div>
+      {v.due > 0 && (
+        <div>
+          <div class="between small" style={{ margin: '8px 0 6px' }}>
+            <span><b>{v.done} of {v.due}</b> due today taken</span>
+            <span class="muted">{left === 0 ? 'All done' : `${left} still due`}</span>
+          </div>
+          <div class="supp-bar" role="img" aria-label={`${v.done} of ${v.due} taken`}><div style={{ width: `${(v.done / v.due) * 100}%` }} /></div>
+        </div>
+      )}
+      {v.slots.map(({ slot, rows }) => {
+        const open = rows.filter((r) => !r.taken);
+        return (
+          <div key={slot} class="supp-slot">
+            <div class="between">
+              <span class="supp-slot-label">{SLOT_LABEL[slot]}</span>
+              {open.length > 1 && <button class="btn small-btn" onClick={() => open.forEach((r) => take(r.item, slot, r.item.usual, r.item.unit))}>Take all</button>}
+            </div>
+            {rows.map((r) => <SuppRow key={r.item.key + slot} r={r} onToggle={() => (r.taken ? untake(r.item, r.xOnly ? null : slot) : take(r.item, slot, r.item.usual, r.item.unit))} onEdit={() => setEdit(r)} />)}
+          </div>
+        );
+      })}
+      {v.warnings.map((w) => <div key={w} class="banner warn small">{w}</div>)}
+      {v.later.length > 0 && (
+        <div class="supp-slot">
+          <span class="supp-slot-label">Not due today</span>
+          {v.later.map(({ item, next }) => (
+            <a key={item.key} class="supp-later" href={href(item)}>
+              <span><b>{item.name}</b><br /><span class="small muted">{ruleLabel(item.rule)}{item.takenDays.length ? ` · last ${dayShort(item.takenDays[item.takenDays.length - 1])}` : ''}</span></span>
+              <span class="small" style={{ fontWeight: 600 }}>{next ? `Next ${dayShort(next)}` : ''}</span>
+            </a>
+          ))}
+        </div>
+      )}
+      {v.needed.length > 0 && (
+        <div class="supp-slot">
+          <span class="supp-slot-label">As needed</span>
+          <div class="chips">
+            {v.needed.map(({ item, taken }) => (
+              <button key={item.key} class="chip" aria-pressed={taken ? 'true' : 'false'} onClick={() => (taken ? untake(item, null) : take(item, 'any', item.usual, item.unit))}>
+                {item.name}{taken ? ' ✓' : ''}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <div class="small muted">Tap the circle to take your usual amount. Tap the amount to change it for today.</div>
+      {edit && <AmountSheet row={edit} onClose={() => setEdit(null)} />}
+    </div>
+  );
+}
+
+function SuppRow({ r, onToggle, onEdit }: { r: TodayRow; onToggle: () => void; onEdit: () => void }) {
+  const it = r.item;
+  const differs = r.taken && r.take && r.amount != null && it.usual != null && Math.abs(r.amount - it.usual) > 1e-9;
+  const sub = [ruleLabel(it.rule), it.withFood ? 'with food' : '', it.plan?.dose ? `plan ${it.plan.dose}` : ''].filter(Boolean).join(' · ');
+  return (
+    <div class="supp-row">
+      <button class={`supp-check${r.taken ? ' on' : ''}`} aria-pressed={r.taken ? 'true' : 'false'} aria-label={`${r.taken ? 'Untick' : 'Take'} ${it.name}`} onClick={onToggle}>
+        <span>{r.taken && <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>}</span>
+      </button>
+      <a href={href(it)} class="supp-name">
+        <div>{it.name}</div>
+        <div class="small muted">{sub}</div>
+      </a>
+      <button class={`supp-amt${differs ? ' differs' : r.taken ? ' on' : ''}`} onClick={onEdit}>
+        {r.taken ? fmtAmount(r.amount, r.unit) : `Due · ${fmtAmount(it.usual, it.unit)}`}
+      </button>
+    </div>
+  );
+}
+
+function AmountSheet({ row, onClose }: { row: TodayRow; onClose: () => void }) {
+  const { saveSuppSettings, toast } = useApp();
+  const { take, untake } = useTicks();
+  const it = row.item;
+  const [amount, setAmount] = useState<number>(row.amount ?? it.usual ?? 1);
+  const [makeUsual, setMakeUsual] = useState(false);
+  const step = amountStep(it);
+  const unit = row.unit || it.unit;
+  const quick: { v: number; label: string }[] = [];
+  const add = (v: number | null, label: string) => { if (v != null && v > 0 && !quick.some((q) => Math.abs(q.v - v) < 1e-9)) quick.push({ v, label }); };
+  add(it.usual, `Usual · ${fmtAmount(it.usual, unit)}`);
+  if (it.pill) { add(it.pill, `1 pill · ${fmtAmount(it.pill, unit)}`); add(it.pill * 2, `2 pills · ${fmtAmount(it.pill * 2, unit)}`); }
+  const check = vsPlan(amount, unit, it.range);
+  const planText = it.plan?.dose ? `Plan: ${it.plan.dose}.` : 'Not on the plan.';
+  const planLine = check === 'Above' ? `Above the plan (${it.plan?.dose}). It's saved as you took it.` : check === 'Below' ? `Below the plan (${it.plan?.dose}).` : check === 'Within' ? `${planText} Within the plan.` : planText;
+  const save = async () => {
+    onClose();
+    await take(it, row.slot, amount, unit);
+    if (makeUsual) {
+      try { await saveSuppSettings([{ name: it.name, usual: amount, unit }]); toast(`${it.name}: usual amount now ${fmtAmount(amount, unit)}`); } catch (e) { toast(e instanceof Error ? e.message : String(e)); }
+    }
+  };
+  return (
+    <div class="supp-sheet" role="dialog" aria-modal="true" aria-label={`${it.name} amount`} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div class="supp-sheet-body stack">
+        <div>
+          <div style={{ fontSize: '18px', fontWeight: 700 }}>{it.name}</div>
+          <div class="small muted">How much did you take today?</div>
+        </div>
+        <div class="supp-stepper">
+          <button class="btn" aria-label="Less" onClick={() => setAmount(Math.max(step, Math.round((amount - step) * 1000) / 1000))}>−</button>
+          <div style={{ textAlign: 'center' }}>
+            <div class="supp-amount-big">{fmtAmount(amount, unit)}</div>
+            <div class="small muted">{it.pill ? `${pills(amount / it.pill)} of ${fmtAmount(it.pill, unit)}` : `Steps of ${fmtAmount(step, unit)}`}</div>
+          </div>
+          <button class="btn" aria-label="More" onClick={() => setAmount(Math.round((amount + step) * 1000) / 1000)}>+</button>
+        </div>
+        {quick.length > 1 && <div class="chips">{quick.map((q) => <button key={q.v} class="chip" aria-pressed={Math.abs(q.v - amount) < 1e-9 ? 'true' : 'false'} onClick={() => setAmount(q.v)}>{q.label}</button>)}</div>}
+        <div class={`banner small${check === 'Above' || check === 'Below' ? ' warn' : ''}`}>{planLine}</div>
+        <label class="row" style={{ minHeight: '44px', fontSize: '14px' }}>
+          <input type="checkbox" checked={makeUsual} onChange={(e) => setMakeUsual((e.target as HTMLInputElement).checked)} style={{ width: '20px', height: '20px' }} />
+          Make this my usual amount from now on
+        </label>
+        <div class="supp-sheet-actions">
+          <button class="btn" onClick={() => { onClose(); if (row.taken) void untake(it, row.xOnly ? null : row.slot); }}>{row.taken ? 'Not taken' : 'Cancel'}</button>
+          <button class="btn primary" onClick={save}>Taken</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- My supplements ----------
+
+export function SupplementsPage({ sub }: { sub?: string }) {
+  const { model } = useApp();
+  if (!model) return <div class="page"><h1>Supplements</h1><div class="card muted">Your sheet hasn't loaded yet.</div></div>;
+  if (sub) {
+    const it = model.supps.items.find((x) => x.key === keyOf(decodeURIComponent(sub)));
+    if (it) return <SuppDetail model={model} item={it} />;
+  }
+  return <SuppList model={model} />;
+}
+
+const NEXT: Record<SuppStatus, { to: SuppStatus; label: string }> = {
+  taking: { to: 'paused', label: 'Pause' },
+  paused: { to: 'taking', label: 'Start taking' },
+  needed: { to: 'paused', label: 'Pause' },
+};
+
+function SuppList({ model }: { model: Model }) {
+  const { saveSuppSettings, toast } = useApp();
+  const [tab, setTab] = useState<SuppStatus>('taking');
+  const [busy, setBusy] = useState<string>();
+  const today = todayIso();
+  const items = model.supps.items;
+  const count = (s: SuppStatus) => items.filter((i) => i.status === s).length;
+  const shown = items.filter((i) => i.status === tab);
+  const setStatus = async (it: SuppItem, status: SuppStatus) => {
+    setBusy(it.key);
+    try {
+      await saveSuppSettings([{ name: it.name, status }]);
+      toast(`${it.name}: ${STATUS_LABEL[status]}`);
+    } catch (e) { toast(e instanceof Error ? e.message : String(e)); }
+    setBusy(undefined);
+  };
+  const notes: Record<SuppStatus, string> = {
+    taking: 'Shown on Today when due.',
+    needed: 'Never due. Shown as quick chips on Today so you can tick them.',
+    paused: 'Not shown on Today. Their history is kept. Tap Start taking to bring one back.',
+  };
+  return (
+    <div class="page">
+      <div>
+        <a class="small" href="#/today">‹ Today</a>
+        <h1>My supplements</h1>
+      </div>
+      <div class="seg wide" role="group" aria-label="Show">
+        {(['taking', 'needed', 'paused'] as SuppStatus[]).map((s) => <button key={s} aria-pressed={tab === s ? 'true' : 'false'} onClick={() => setTab(s)}>{STATUS_LABEL[s]} {count(s)}</button>)}
+      </div>
+      <div class="small muted">{notes[tab]}</div>
+      {!model.supps.list.length && <div class="banner small">These start from what you took in the last 30 days. Your first change here creates the Supplement list tab in your sheet.</div>}
+      <div class="card" style={{ padding: '4px 14px' }}>
+        {!shown.length && <div class="muted" style={{ padding: '12px 0' }}>None.</div>}
+        {shown.map((it) => {
+          const n30 = it.takenDays.filter((d) => d > addDays(today, -30)).length;
+          const subParts = [ruleLabel(it.rule), it.slots.map((s) => SLOT_LABEL[s]).join(' and '), it.usual != null ? `usual ${fmtAmount(it.usual, it.unit)}` : '', `${n30} of last 30 days`];
+          const flag = flagFor(it);
+          return (
+            <div key={it.key} class="supp-list-row">
+              <a href={href(it)} style={{ color: 'inherit', minWidth: 0 }}>
+                <div style={{ fontWeight: 600 }}>{it.name}{!it.plan && <span class="status-pill" style={{ marginLeft: '6px' }}>Not on plan</span>}</div>
+                <div class="small muted">{subParts.filter(Boolean).join(' · ')}</div>
+                {flag && <div class="small" style={{ color: 'var(--warn-ink)' }}>{flag}</div>}
+              </a>
+              <button class={`btn small-btn${tab === 'paused' ? ' soft' : ''}`} disabled={busy === it.key} onClick={() => setStatus(it, NEXT[it.status].to)}>{NEXT[it.status].label}</button>
+            </div>
+          );
+        })}
+      </div>
+      <div class="small muted">To add a supplement, add a row to the {model.settings.tabs.plan} tab in your sheet (Frequency, Supplement, Dose, Timing, and My Dose per Pill if you know it). It shows up here as Taking the next time the app loads. Adding a column for it in Tracking is optional: ticks are kept in the Supplement log either way.</div>
+    </div>
+  );
+}
+
+/** A short note when your usual amount sits outside the plan, or the plan has no dose. */
+function flagFor(it: SuppItem): string {
+  if (!it.plan) return '';
+  if (!it.plan.dose) return 'No dose on the plan';
+  const c = vsPlan(it.usual, it.unit, it.range);
+  if (c === 'Above' || c === 'Below') return `Usual ${fmtAmount(it.usual, it.unit)} is ${c.toLowerCase()} the plan's ${it.plan.dose}`;
+  return '';
+}
+
+// ---------- one supplement ----------
+
+function SuppDetail({ model, item: it }: { model: Model; item: SuppItem }) {
+  const { saveSuppSettings, toast } = useApp();
+  const today = todayIso();
+  const [usual, setUsual] = useState<number | null>(it.usual);
+  const [unit, setUnit] = useState(it.unit);
+  const [pill, setPill] = useState<string>(it.pill != null ? String(it.pill) : '');
+  const [busy, setBusy] = useState(false);
+  const step = amountStep({ pill: Number(pill) || null, unit, usual });
+  const stats = suppStats(it, model.supps.log, today, 30);
+  const due = dueOn(it, today);
+  const dirty = usual !== it.usual || unit !== it.unit || (Number(pill) || null) !== it.pill;
+  const recent = model.supps.log.filter((t) => keyOf(t.name) === it.key).slice(-8).reverse();
+  const pairs = Object.entries(it.plan?.pairs ?? {});
+  const check = vsPlan(usual, unit, it.range);
+
+  const save = async (c: Parameters<typeof saveSuppSettings>[0][number]) => {
+    setBusy(true);
+    try { await saveSuppSettings([c]); toast(`Saved ${it.name}`); } catch (e) { toast(e instanceof Error ? e.message : String(e)); }
+    setBusy(false);
+  };
+
+  return (
+    <div class="page">
+      <div>
+        <a class="small" href="#/supplements">‹ My supplements</a>
+        <h1>{it.name}</h1>
+        <div class="small muted">{it.plan ? `${it.plan.frequency || 'No frequency'} · ${it.plan.timing || 'no timing'} on your plan` : 'Not on your plan'}</div>
+      </div>
+
+      <div class="seg wide" role="group" aria-label="Status">
+        {(['taking', 'needed', 'paused'] as SuppStatus[]).map((s) => <button key={s} disabled={busy} aria-pressed={it.status === s ? 'true' : 'false'} onClick={() => it.status !== s && save({ name: it.name, status: s })}>{STATUS_LABEL[s]}</button>)}
+      </div>
+
+      <div class="card stack">
+        <h2 style={{ margin: 0, fontSize: '16px' }}>My usual amount</h2>
+        <div class="supp-stepper">
+          <button class="btn" aria-label="Less" onClick={() => setUsual(Math.max(step, Math.round(((usual ?? step) - step) * 1000) / 1000))}>−</button>
+          <div style={{ textAlign: 'center' }}>
+            <div class="supp-amount-big">{fmtAmount(usual, unit)}</div>
+            {Number(pill) > 0 && usual != null && <div class="small muted">{pills(usual / Number(pill))} of {fmtAmount(Number(pill), unit)}</div>}
+          </div>
+          <button class="btn" aria-label="More" onClick={() => setUsual(Math.round(((usual ?? 0) + step) * 1000) / 1000)}>+</button>
+        </div>
+        <div class="row" style={{ flexWrap: 'wrap' }}>
+          <label class="small" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>Unit
+            <select value={unit} onChange={(e) => setUnit((e.target as HTMLSelectElement).value)} style={{ minHeight: '40px' }}>
+              {['mg', 'g', 'mcg', 'IU', 'billion CFU', 'capsule', 'tablet', 'serve', ...(['mg', 'g', 'mcg', 'IU', 'billion CFU', 'capsule', 'tablet', 'serve'].includes(unit) ? [] : [unit])].map((u) => <option key={u} value={u}>{u || '(none)'}</option>)}
+            </select>
+          </label>
+          <label class="small" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>Pill size ({unit || 'unit'})
+            <input inputMode="decimal" value={pill} onInput={(e) => setPill((e.target as HTMLInputElement).value)} placeholder="optional" style={{ minHeight: '40px', width: '110px' }} />
+          </label>
+        </div>
+        {it.plan?.dose && <div class={`banner small${check === 'Above' || check === 'Below' ? ' warn' : ''}`}>Plan: {it.plan.dose}{it.plan.pill ? ` · your pill on the plan: ${it.plan.pill}` : ''}.{check ? ` Usual is ${check.toLowerCase()} the plan.` : ''}</div>}
+        <button class="btn primary" disabled={!dirty || busy} onClick={() => save({ name: it.name, usual, unit, pill: Number(pill) || null })}>Save usual amount</button>
+        <div class="small muted">Days already logged keep their amount. Days with only an x in Tracking count as your usual amount.</div>
+      </div>
+
+      <div class="card stack">
+        <h2 style={{ margin: 0, fontSize: '16px' }}>How often</h2>
+        <div><b>{ruleLabel(it.rule)}</b>{it.plan?.cycle && !/^daily$/i.test(it.plan.cycle) ? <span class="muted"> · plan cycle: {it.plan.cycle}</span> : null}</div>
+        <div class="small muted">
+          {due.state === 'due' ? 'Due today.' : due.state === 'later' ? `Next due ${due.next ? dayShort(due.next) : ''}.` : due.state === 'asNeeded' ? 'As needed: never due.' : 'Paused: not shown on Today.'}
+          {' '}Slot: {it.slots.map((s) => SLOT_LABEL[s]).join(' and ')}{it.withFood ? ', with food' : ''}. Change how often or when in the {model.settings.tabs.plan} tab.
+        </div>
+      </div>
+
+      {it.plan && (
+        <div class="card stack">
+          <h2 style={{ margin: 0, fontSize: '16px' }}>From your plan</h2>
+          <dl class="supp-dl">
+            {it.plan.goals.length > 0 && <><dt>Goal</dt><dd>{it.plan.goals.join(', ')}</dd></>}
+            {it.plan.benefit && <><dt>Main benefit</dt><dd>{it.plan.benefit}</dd></>}
+            {it.plan.trouble && <><dt>Signs of trouble</dt><dd>{it.plan.trouble}</dd></>}
+            {it.plan.food && <><dt>Food instead</dt><dd>{it.plan.food}</dd></>}
+          </dl>
+          {pairs.length > 0 && (
+            <>
+              <div class="small" style={{ fontWeight: 600 }}>With other supplements</div>
+              <div class="chips">{pairs.map(([o, m]) => <span key={o} class={`status-pill ${m === 'S' ? 'good' : 'bad'}`}>{o} · {m === 'S' ? 'works together' : m === '!' ? 'warning' : 'works against'}</span>)}</div>
+            </>
+          )}
+        </div>
+      )}
+
+      <div class="card stack">
+        <h2 style={{ margin: 0, fontSize: '16px' }}>Taken</h2>
+        <div class="tiles">
+          <Tile label="Last 30 days" value={`${stats.taken} days`} sub={stats.planned != null ? `${stats.planned} planned` : 'As needed'} />
+          <Tile label="Average logged" value={stats.avg != null ? fmtAmount(Math.round(stats.avg * 100) / 100, it.unit) : '–'} sub={`${stats.logged} logged ${stats.logged === 1 ? 'day' : 'days'}`} />
+        </div>
+        {recent.length > 0 && (
+          <div class="table-wrap">
+            <table class="data">
+              <thead><tr><th>Day</th><th>Slot</th><th class="num">Amount</th><th>vs plan</th></tr></thead>
+              <tbody>{recent.map((t) => <tr key={`${t.date}${t.slot}${t.row}`}><td>{formatShort(t.date)}{t.time ? ` ${t.time}` : ''}</td><td>{t.slot}</td><td class="num">{fmtAmount(t.amount, t.unit)}</td><td>{t.vsPlan}</td></tr>)}</tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

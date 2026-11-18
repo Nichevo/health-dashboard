@@ -29,6 +29,10 @@ export function SupplementsTopic() {
 
   return (
     <>
+      <a class="banner between" href="#/supplements" style={{ color: 'inherit' }}>
+        <span><b>My supplements:</b> what you take, usual amounts, and what each one does.</span>
+        <span aria-hidden="true">›</span>
+      </a>
       <div class="tiles wide">
         <Tile label="Daily items, last 30 days" value={pct(head.daily)} sub="of planned doses" subClass={head.daily != null && head.daily >= 0.8 ? 'good' : ''} />
         <Tile label="Every-3-day items" value={pct(head.every3)} sub="of planned doses" />

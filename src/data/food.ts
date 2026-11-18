@@ -162,21 +162,54 @@ export interface PlanItem {
   timing: string;
   dose: string;
   benefit: string;
+  /** 'My Dose per Pill', e.g. "1000mg". */
+  pill: string;
+  /** 'Pulsing/Cycle', e.g. "5 days ON / 2 days OFF". */
+  cycle: string;
+  trouble: string;
+  food: string;
+  /** Goal columns ticked with an x (Sexual, Long Life, Stress, Fat Loss / Muscle). */
+  goals: string[];
+  /** Pairs from the S / C / ! grid: other supplement name -> mark. */
+  pairs: Record<string, 'S' | 'C' | '!'>;
 }
+
+const GOALS = ['Sexual', 'Long Life', 'Stress', 'Fat Loss / Muscle'];
 
 export function parsePlan(rows: unknown[][]): PlanItem[] {
   const start = rows.findIndex((r) => (r ?? []).some((c) => str(c) === 'Supplement'));
   if (start < 0) return [];
-  // Drop columns left of the table so the header lookup starts at "Frequency".
+  const head = (rows[start] ?? []).map(str);
+  // Short upper-case codes after "Why it works" head the interaction grid; the
+  // n-th code is the n-th supplement on the plan (its own cell is blank).
+  const why = head.indexOf('Why it works');
+  const grid: number[] = [];
+  head.forEach((h, i) => { if (i > why && why >= 0 && /^[A-Z0-9]{2,5}$/.test(h)) grid.push(i); });
   const t = readTable(rows.slice(start));
-  const out: PlanItem[] = [];
-  for (const get of t.rows) {
+  const items: PlanItem[] = [];
+  const marks: Record<string, string>[] = [];
+  for (let i = 0; i < t.rows.length; i++) {
+    const get = t.rows[i];
     const name = str(get('Supplement'));
     if (!name) {
-      if (out.length) break; // the plan table ends at the first blank row
+      if (items.length) break; // the plan table ends at the first blank row
       continue;
     }
-    out.push({ name, frequency: str(get('Frequency')), timing: str(get('Timing')), dose: str(get('Dose (mg)')), benefit: str(get('Main Benefit')) });
+    const row = rows[start + 1 + i] ?? [];
+    marks.push(Object.fromEntries(grid.map((g, j) => [String(j), str(row[g])])));
+    items.push({
+      name, frequency: str(get('Frequency')), timing: str(get('Timing')), dose: str(get('Dose (mg)')), benefit: str(get('Main Benefit')),
+      pill: str(get('My Dose per Pill')), cycle: str(get('Pulsing/Cycle')), trouble: str(get('Signs of Trouble')), food: str(get('Food Alternative')),
+      goals: GOALS.filter((g) => /x/i.test(str(get(g)))), pairs: {},
+    });
   }
-  return out;
+  items.forEach((it, r) => {
+    for (const [j, m] of Object.entries(marks[r] ?? {})) {
+      const other = items[Number(j)];
+      if (!other || other === it || (m !== 'S' && m !== 'C' && m !== '!')) continue;
+      it.pairs[other.name] = m;
+      if (!other.pairs[it.name] || m === '!') other.pairs[it.name] = m;
+    }
+  });
+  return items;
 }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useApp } from '../state';
+import { dueOn } from '../calc/supplements';
 import { addDays, formatWithDay, todayIso, isIsoDate, type IsoDate } from '../data/dates';
 import { TRACKING_FIELDS } from '../data/fields';
 import type { LogEntry } from '../data/write';
@@ -42,7 +43,9 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
   const setE = (k: string) => (v: string) => setForm({ ...form, exercises: { ...form.exercises, [k]: v } });
   const toggle = (name: string) => setForm({ ...form, supps: { ...form.supps, [name]: !form.supps[name] } });
   const supplements = model.cols.supplements;
-  const daily = supplements.filter((c) => /^daily/i.test(c.plan));
+  // Due that day from the Plan and your Supplement list (Taking only), not the old row-2 tags.
+  const dueCols = new Set((model.supps?.items ?? []).filter((i) => i.column && dueOn(i, date).state === 'due').map((i) => i.column!.name));
+  const daily = supplements.filter((c) => dueCols.has(c.name));
   const lastTarget = (key: string) => {
     for (let i = model.days.length - 1; i >= 0; i--) {
       const t = model.days[i].ex[key]?.target;
@@ -120,7 +123,7 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
             <div class="section-label">Supplements</div>
             {daily.length > 0 && (
               <button class="btn" style={{ minHeight: '36px' }} onClick={() => setForm({ ...form, supps: { ...form.supps, ...Object.fromEntries(daily.map((c) => [c.name, true])) } })}>
-                All daily ✓
+                All due ✓
               </button>
             )}
           </div>
