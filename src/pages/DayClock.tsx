@@ -9,9 +9,9 @@ import { openBedTap, type Model } from '../data/store';
 import { Tile } from '../ui/Tile';
 import { fmt } from '../ui/format';
 
-// The day clock: the last 24 hours on one circle, midnight at the top. The
-// outer ring is only fasting (orange, light orange still to the target, grey
-// while eating); the inner ring is only sleep (blue asleep, light blue in bed
+// The day clock, midnight at the top. The outer ring is one fast: dark orange
+// from the last bite to now, light orange from now to the target (or, while
+// eating, the fast that just ended). The inner ring is the last 24 hours of sleep is only sleep (blue asleep, light blue in bed
 // awake, grey while up). Oura's times win once they sync; your own Bed and Up
 // taps are kept and listed under the clock.
 
@@ -27,8 +27,6 @@ const C = 150;
 const R_FOOD = 120;
 const R_SLEEP = 84;
 const W = 20;
-/** Thin track just outside the fasting ring for the time still to go to the target. */
-const R_AHEAD = R_FOOD + W / 2 + 6;
 
 /** Point on a ring for a sheet serial (its clock time; midnight at the top). */
 function pt(s: number, r: number): [number, number] {
@@ -63,13 +61,15 @@ export function DayClockCard({ model, now, onEnd }: { model: Model; now: number;
   const target = run ? run.target ?? goal : null;
   const targetAt = run && target != null ? run.start + target / 24 : null;
   const win = clockWindow(now);
-  // The rest of the fast, to the target, goes on a thin track outside the ring, so it can run past
-  // midnight without hiding the last 24 hours.
-  const ahead = targetAt != null && targetAt > now ? { a: now, b: Math.min(targetAt, now + 1 - 0.5 / 24) } : null;
+  const lastDone = [...model.fasts].reverse().find((f) => f.end != null && !f.leaveOut) ?? null;
+  // The outer ring is one fast: the running one, dark orange so far and light orange on to the
+  // target (past midnight if need be). While eating, it shows the fast that just ended.
+  const fastFrom = run ? Math.max(run.start, win.from) : lastDone?.end != null && lastDone.end > win.from ? Math.max(lastDone.start, win.from) : null;
+  const done = fastFrom == null ? null : { a: fastFrom, b: run ? now : lastDone!.end! };
+  const ahead = run && targetAt != null && targetAt > now && fastFrom != null ? { a: now, b: Math.min(targetAt, fastFrom + 1 - 0.5 / 24) } : null;
   const parts = spans(model.fasts, model.nights, win.from, win.to, now, goal);
   const night = lastNight(model.nights, now);
   const open = openBedTap(model, now);
-  const lastDone = [...model.fasts].reverse().find((f) => f.end != null && !f.leaveOut) ?? null;
   const asleepNow = !!open;
   const hour = Number(timeOf(now).slice(0, 2));
   const bedtime = !asleepNow && (hour >= 20 || hour < 3);
@@ -90,12 +90,12 @@ export function DayClockCard({ model, now, onEnd }: { model: Model; now: number;
   const ticks = Array.from({ length: 24 }, (_, h) => {
     const s = h / 24;
     const major = h % 6 === 0;
-    const [x1, y1] = pt(s, R_FOOD + 22);
-    const [x2, y2] = pt(s, R_FOOD + (major ? 31 : 27));
+    const [x1, y1] = pt(s, R_FOOD + 15);
+    const [x2, y2] = pt(s, R_FOOD + (major ? 24 : 20));
     return <line key={h} x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--muted)" stroke-width={major ? 2 : 1} />;
   });
   const labels = ([[0, 'midnight'], [6, '6 am'], [12, 'noon'], [18, '6 pm']] as const).map(([h, text]) => {
-    const [x, y] = pt(h / 24, R_FOOD + 44);
+    const [x, y] = pt(h / 24, R_FOOD + 37);
     return <text key={h} x={x} y={y} text-anchor="middle" dominant-baseline="middle" font-size="11" font-weight="600" fill="var(--muted)">{text}</text>;
   });
   const [nx, ny] = pt(now, R_FOOD);
@@ -117,16 +117,18 @@ export function DayClockCard({ model, now, onEnd }: { model: Model; now: number;
     <>
       <div class="card stack" style={{ gap: '10px', alignItems: 'center' }}>
         <div class="day-clock">
-          <svg viewBox="-46 -30 392 360" role="img" aria-label={`Last 24 hours, midnight at the top. Outer ring fasting, inner ring sleep: ${describe || 'nothing logged yet'}`}>
+          <svg viewBox="-46 -30 392 360" role="img" aria-label={`Midnight at the top. Outer ring this fast and the time to its target, inner ring sleep over the last 24 hours: ${describe || 'nothing logged yet'}`}>
             <circle cx={C} cy={C} r={R_FOOD} fill="none" stroke="var(--grid)" stroke-width={W} />
             <circle cx={C} cy={C} r={R_SLEEP} fill="none" stroke="var(--grid)" stroke-width={W} />
             {ticks}
             {labels}
-            {ring('fast').map((p, i) => <path key={`f${i}`} d={arc(p.a, p.b, R_FOOD)} fill="none" stroke={COLORS.fast} stroke-width={W} />)}
-            {ahead && <path d={arc(ahead.a, ahead.b, R_AHEAD)} fill="none" stroke={COLORS.target} stroke-width="7" stroke-linecap="round" />}
-            {ahead && targetAt != null && ahead.b === targetAt && (() => { const [x, y] = pt(targetAt, R_AHEAD); return <circle cx={x} cy={y} r="5" fill="var(--card)" stroke="var(--fast-ring)" stroke-width="2.5" />; })()}
+            {done && <path d={arc(done.a, done.b, R_FOOD)} fill="none" stroke={COLORS.fast} stroke-width={W} />}
+            {ahead && <path d={arc(ahead.a, ahead.b, R_FOOD)} fill="none" stroke={COLORS.target} stroke-width={W} />}
             {(['bed', 'sleep'] as const).flatMap((k) => ring(k).map((p, i) => <path key={`${k}${i}`} d={arc(p.a, p.b, R_SLEEP)} fill="none" stroke={COLORS[k]} stroke-width={W} />))}
-            {ends(ring('fast'), R_FOOD, 'var(--fast-ring)', now, win.from)}
+            {done && run?.start === done.a && dot(done.a, R_FOOD, 'var(--fast-ring)')}
+            {done && !run && dot(done.a, R_FOOD, 'var(--fast-ring)')}
+            {done && !run && dot(done.b, R_FOOD, 'var(--fast-ring)')}
+            {ahead && ahead.b === targetAt && dot(ahead.b, R_FOOD, 'var(--fast-ring)')}
             {ends(ring('bed'), R_SLEEP, 'var(--sleep-ring)', now, win.from)}
             <circle cx={nx} cy={ny} r="8" fill="var(--ink)" stroke="var(--card)" stroke-width="3" />
           </svg>
@@ -146,11 +148,11 @@ export function DayClockCard({ model, now, onEnd }: { model: Model; now: number;
             )}
           </div>
         </div>
-        <div class="small muted" style={{ fontWeight: 500 }}>Last 24 hours up to now ({timeOf(now)})</div>
+        <div class="small muted" style={{ fontWeight: 500 }}>Now {timeOf(now)}. Outer: {run ? 'this fast' : 'your last fast'}. Inner: sleep, last 24 hours.</div>
         <div class="clock-legend">
-          <span><i style={{ background: 'var(--fast-ring)' }} />Outer: fasting</span>
-          <span><i style={{ background: 'var(--fast-light)' }} />Outer line: still to target</span>
-          <span><i style={{ background: 'var(--sleep-ring)' }} />Inner: asleep</span>
+          <span><i style={{ background: 'var(--fast-ring)' }} />Fasted so far</span>
+          <span><i style={{ background: 'var(--fast-light)' }} />Still to target</span>
+          <span><i style={{ background: 'var(--sleep-ring)' }} />Asleep</span>
           <span><i style={{ background: 'var(--sleep-light)' }} />In bed, awake</span>
         </div>
         <div class="small muted" style={{ textAlign: 'center' }}>Grey means eating (outer) or up (inner).</div>
@@ -203,6 +205,11 @@ function ends(ps: Span[], r: number, color: string, now: number, from: number) {
     const [x, y] = pt(s, r);
     return <circle key={`${r}-${i}`} cx={x} cy={y} r="5" fill="var(--card)" stroke={color} stroke-width="2.5" />;
   });
+}
+
+function dot(s: number, r: number, color: string) {
+  const [x, y] = pt(s, r);
+  return <circle cx={x} cy={y} r="5" fill="var(--card)" stroke={color} stroke-width="2.5" />;
 }
 
 function bedNote(n: Night): string {
