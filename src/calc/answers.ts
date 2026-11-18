@@ -1,6 +1,7 @@
 import { addDays, formatShort, todayIso, type IsoDate } from '../data/dates';
 import type { DayRow } from '../data/tracking';
 import type { TestDef } from '../data/tests';
+import { noticeFor, sizeOf } from './effect';
 import { GLUCOSE_OUTCOMES, OUTCOMES, compareDates, compareFilter, evaluate, matches } from './testEngine';
 import { RECOVERY, evaluateAlert, evaluateEvent } from './testKinds';
 import { difference, type Read } from './food';
@@ -170,6 +171,7 @@ function alertAnswer(t: TestDef, byDate: Map<IsoDate, DayRow>, today: IsoDate, l
   if (a.state === 'no_data') return { tone: 'info', tag: 'No data', title: `Not enough ${lc(label)} readings`, line: 'Needs 4 or more readings in each 28-day window.', short: 'Not enough readings' };
   const line = `${label} <b>${f(a.now, dp)}</b> over the last 28 days vs <b>${f(a.before, dp)}</b> the 28 before, ${change} (limit ${a.limit}).`;
   if (a.state === 'rising') return { tone: 'watch', tag: TONE_TAG.watch, title: `${label} is moving the wrong way`, line, sub: t.notes && !/^new\./i.test(t.notes) ? t.notes : undefined, short: `Watch: ${lc(label)} ${change}` };
+  if (a.state === 'maybe') return { tone: 'lean', tag: 'Maybe', title: `${label} may be moving the wrong way`, line: `${line} Only ${Math.round((a.sure ?? 0.5) * 100)}% sure it's more than the usual swings from week to week, so it isn't flagged yet.`, short: `Maybe: ${lc(label)} ${change}` };
   return { tone: 'clear', tag: 'Quiet', title: `${label} is steady`, line, short: `Quiet · ${lc(label)} ${change}` };
 }
 
@@ -197,6 +199,8 @@ export interface EraRow {
   other: number;
   better: 'test' | 'comparison' | null;
   read: 'clear' | 'leaning' | 'none' | 'few';
+  /** Separate days these are worth, once similar days count less. */
+  worth: number;
 }
 
 export interface ThenNow {
@@ -214,23 +218,35 @@ export interface Confidence {
   gap: number;
   days: number;
   word: 'Low' | 'Some' | 'Good' | 'High' | 'Very high';
+  /** Size: the gap's uncertainty, 80% likely range, the smallest change you'd notice and how sure it's at least that. */
+  se: number;
+  lo: number;
+  hi: number;
+  notice: number;
+  pNotice: number;
+  worth: number;
 }
 
-/** Normal CDF (Abramowitz and Stegun 7.1.26), accurate to about 1e-7. */
-export function phi(z: number) {
-  const t = 1 / (1 + 0.3275911 * Math.abs(z) / Math.SQRT2);
-  const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-(z * z) / 2);
-  return z >= 0 ? (1 + y) / 2 : (1 - y) / 2;
+import { phi, stdev } from './stats';
+export { phi };
+
+/** The smallest change you'd notice for a test's outcome; outcomes with no default use a fifth of their spread over the last year. */
+export function testNotice(t: Pick<TestDef, 'outcome'>, byDate: Map<IsoDate, DayRow>, today: IsoDate, settings?: Record<string, string>): number {
+  const o = OUTCOMES.find((x) => x.id === t.outcome);
+  const vals: number[] = [];
+  if (o) for (let d = addDays(today, -365); d < today; d = addDays(d, 1)) { const v = o.value(byDate, d); if (v != null) vals.push(v); }
+  return noticeFor(t.outcome, settings, stdev(vals));
 }
 
 /**
  * Pools periods that don't overlap (inverse-variance weights), so each new
  * day adds to what history already showed instead of starting again.
  */
-export function pooledConfidence(rows: EraRow[], want: 'higher' | 'lower'): Confidence | null {
+export function pooledConfidence(rows: EraRow[], want: 'higher' | 'lower', notice = 0): Confidence | null {
   let w = 0;
   let wg = 0;
   let days = 0;
+  let worth = 0;
   for (const r of rows) {
     if (r.gap == null || r.hi == null || r.test < 3 || r.other < 3) continue;
     const se = (r.hi - r.gap) / 2;
@@ -238,14 +254,16 @@ export function pooledConfidence(rows: EraRow[], want: 'higher' | 'lower'): Conf
     w += 1 / (se * se);
     wg += r.gap / (se * se);
     days += r.test + r.other;
+    worth += r.worth;
   }
   if (!w) return null;
   const gap = wg / w;
-  const z = gap * Math.sqrt(w);
-  const sure = phi(Math.abs(z));
+  const se = 1 / Math.sqrt(w);
+  const size = sizeOf(gap, se, notice);
+  const sure = size.sure;
   const better = (gap > 0) === (want === 'higher') ? 'test' : 'comparison';
   const word = sure >= 0.99 ? 'Very high' : sure >= 0.95 ? 'High' : sure >= 0.85 ? 'Good' : sure >= 0.7 ? 'Some' : 'Low';
-  return { sure, better, gap, days, word };
+  return { sure, better, gap, days, word, se, lo: size.lo, hi: size.hi, notice, pNotice: size.pNotice, worth };
 }
 
 /**
@@ -253,7 +271,7 @@ export function pooledConfidence(rows: EraRow[], want: 'higher' | 'lower'): Conf
  * own dates, so you can see whether a past lesson still holds, has grown, or
  * has faded, without rerunning the test.
  */
-export function thenAndNow(t: TestDef, byDate: Map<IsoDate, DayRow>, today = todayIso()): ThenNow | null {
+export function thenAndNow(t: TestDef, byDate: Map<IsoDate, DayRow>, today = todayIso(), settings?: Record<string, string>): ThenNow | null {
   if (t.kind !== 'compare' || t.testRule === 'on_dates' || t.testSource.startsWith('days:')) return null;
   let first: IsoDate | null = null;
   for (const d of byDate.keys()) if (!first || d < first) first = d;
@@ -268,7 +286,7 @@ export function thenAndNow(t: TestDef, byDate: Map<IsoDate, DayRow>, today = tod
     if (!r.test.length && !r.comparison.length) return null;
     const enough = r.test.length >= need && r.comparison.length >= need;
     const read: EraRow['read'] = !enough ? 'few' : r.verdict === 'clear' ? 'clear' : r.verdict === 'leaning' ? 'leaning' : 'none';
-    return { label, from, to, gap: r.gap, lo: r.se != null && r.gap != null ? r.gap - 2 * r.se : null, hi: r.se != null && r.gap != null ? r.gap + 2 * r.se : null, test: r.test.length, other: r.comparison.length, better: r.better, read };
+    return { label, from, to, gap: r.gap, lo: r.se != null && r.gap != null ? r.gap - 2 * r.se : null, hi: r.se != null && r.gap != null ? r.gap + 2 * r.se : null, test: r.test.length, other: r.comparison.length, better: r.better, read, worth: r.worth };
   };
   const rows = [
     era('Earlier years', first, earlierEnd, HISTORY_MIN),
@@ -294,5 +312,5 @@ export function thenAndNow(t: TestDef, byDate: Map<IsoDate, DayRow>, today = tod
     }[change];
   }
   const want = (t.better || OUTCOMES.find((o) => o.id === t.outcome)?.better || 'higher') as 'higher' | 'lower';
-  return { rows, change, line, confidence: pooledConfidence(rows, want) };
+  return { rows, change, line, confidence: pooledConfidence(rows, want, testNotice(t, byDate, today, settings)) };
 }

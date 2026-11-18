@@ -1,4 +1,6 @@
-import { findingNews } from './useFindings';
+import { findingNews, useFindings } from './useFindings';
+import { findingHref } from './Findings';
+import { pct, sizeText } from '../calc/effect';
 import { addDays, todayIso } from '../data/dates';
 import type { Model } from '../data/store';
 import { headline, summaryWeek, weekSummary, type WeekLine } from '../calc/week';
@@ -33,6 +35,11 @@ export function WeekCard({ model }: { model: Model }) {
   const week = summaryWeek(today);
   const w = weekSummary(model.days, model.byDate, week, today, model.settings, model.lifeEvents);
   const news = findingNews(model, today);
+  // One finding worth acting on, a different one each week.
+  const result = useFindings();
+  const archived = new Set(model.findings.filter((r) => r.archivedOn).map((r) => r.key));
+  const worth = (result?.findings ?? []).filter((f) => f.group === 'confirmed' && f.helps && !archived.has(f.key));
+  const pick = worth.length ? worth[Math.floor(Date.parse(week.from) / (7 * 86_400_000)) % worth.length] : null;
   const open = today === week.to || today === addDays(week.to, 1);
   const tests = model.tests
     .filter((t) => (t.kind === 'compare' || t.kind === 'event' || t.kind === 'alert') && !/done|off/i.test(t.status) && (t.kind === 'alert' || (t.start && t.start <= week.to && (!t.end || t.end >= week.from))))
@@ -45,7 +52,7 @@ export function WeekCard({ model }: { model: Model }) {
         <div class="week-kicker">{today <= week.to ? 'Your week so far' : 'Your week'} · {shortDate(week.from)} – {shortDate(week.to)}</div>
         <div class="week-head">{headline(w)}</div>
         {w.events.length > 0 && <div class="small">Also this week: {w.events.map((e) => `${e.kind.toLowerCase()}${e.note ? ` (${e.note})` : ''}`).join(', ')}.</div>}
-        {news.length > 0 && <div class="small">Findings: {news.map((r) => `${r.name} ${r.group === 'confirmed' ? 'confirmed' : 'faded'}`).join('; ')}.</div>}
+        {news.length > 0 && <div class="small">Findings: {news.map((r) => `${r.name} ${r.group === 'confirmed' ? 'now worth acting on' : 'faded'}`).join('; ')}.</div>}
       </div>
       <ul class="plain week-lines">
         {w.lines.map((l) => (
@@ -65,6 +72,9 @@ export function WeekCard({ model }: { model: Model }) {
             {tests.map(({ t, a }) => <li key={t.id}><a href={`#/tests/${t.id}`} style={{ flex: 1 }}>{t.name}</a><span class="small muted" style={{ textAlign: 'right' }}>{a.short.replace(/<\/?b>/g, '')}</span></li>)}
           </ul>
         </>
+      )}
+      {pick && (
+        <div class="banner" style={{ marginTop: '12px' }}><b>Worth acting on:</b> <a href={findingHref(pick.key)}>{pick.habit.name}</a>, {sizeText(pick.gap, pick.unit)} {pick.outcomeLabel.charAt(0).toLowerCase() + pick.outcomeLabel.slice(1)} ({pct(pick.pNotice)} sure it's enough to notice).</div>
       )}
       {w.focus && (
         <div class="banner" style={{ marginTop: '12px' }}><b>One thing for next week:</b> {w.focus.text}</div>

@@ -1,11 +1,11 @@
 import { addDays, type IsoDate } from '../data/dates';
 import type { DayRow } from '../data/tracking';
 import { isArchived, type Rule, type TestDef } from '../data/tests';
-import type { FindingGroup, FindingRecord } from '../data/findings';
+import { FINDING_METHOD, type FindingGroup, type FindingRecord } from '../data/findings';
 import { OUTCOMES, matches, type OutcomeDef } from './testEngine';
 import { IDEA_OUTCOMES, type IdeaSource } from './ideas';
-import { phi } from './answers';
-import { mean, stdev } from './stats';
+import { mean, phi, stdev } from './stats';
+import { acf, inflationOf, noticeFor, sizeOf, typicalSpread } from './effect';
 
 // Findings: natural tests the app runs by itself. Every habit you log is
 // checked against every outcome over all your years, the same way a test
@@ -15,13 +15,20 @@ import { mean, stdev } from './stats';
 //    also changed over those months look like a cause;
 //  - blank isn't "no": a supplement left blank on a day nothing was marked
 //    doesn't count as skipped;
-//  - many pairs means some flukes, so Confirmed needs 99% and to hold in at
-//    least two separate periods.
+//  - similar days count less, and lucky pairs are pulled back (see effect.ts);
+//  - size first: "Worth acting on" (group 'confirmed') needs an 80% chance the
+//    gap is at least the smallest change you'd notice, holding in at least two
+//    separate periods. Sure of some effect but probably too small to notice is
+//    "Real but small".
 // Days of a focused test on the same habit and outcome are read as their own
 // period, so a focused test adds to what history showed.
 
-export const CONFIRMED_SURE = 0.99;
-export const BUILDING_SURE = 0.95;
+/** Worth acting on: at least this sure the gap is big enough to notice. */
+export const WORTH_NOTICE = 0.8;
+/** Real but small: this sure of some effect, but under SMALL_NOTICE sure it's noticeable. */
+export const SMALL_SURE = 0.95;
+export const SMALL_NOTICE = 0.2;
+export const BUILDING_SURE = 0.9;
 const ERA_MIN = 10;
 const PAIR_MIN = 15;
 const FOCUS_MIN = 15;
@@ -51,6 +58,8 @@ export interface Era {
   se: number | null;
   test: number;
   other: number;
+  /** About how many separate days these are worth, once similar days count less. */
+  worth: number;
 }
 
 export interface Finding {
@@ -66,8 +75,23 @@ export interface Finding {
   sure: number;
   /** Habit days come out better on this outcome. */
   helps: boolean;
-  /** Trend-adjusted gap, habit days minus other days, pooled. */
+  /** Trend-adjusted gap, habit days minus other days, pooled, pulled back for luck. */
   gap: number;
+  /** Uncertainty of `gap`, and its 80% likely range. */
+  se: number;
+  lo: number;
+  hi: number;
+  /** The gap before pulling back for luck, and its uncertainty. */
+  rawGap: number;
+  rawSe: number;
+  /** The outcome's usual day-to-day spread (trend-adjusted), for comparing outcomes. */
+  sd: number;
+  /** The smallest change you'd notice in this outcome, and how sure the gap is at least that. */
+  notice: number;
+  pNotice: number;
+  /** Separate days the data is worth, and how much wider similar days made the uncertainty. */
+  worth: number;
+  inflation: number;
   /** Plain averages on habit and other days, for reading. */
   testMean: number | null;
   otherMean: number | null;
@@ -80,6 +104,8 @@ export interface Finding {
   /** Why a focused test is needed, for group 'focus'. */
   reason?: string;
 }
+
+const NO_SIZE = { se: 0, lo: 0, hi: 0, rawGap: 0, rawSe: 0, sd: 1, notice: 0, pNotice: 0, worth: 0, inflation: 1 };
 
 export const habitKey = (h: Pick<Habit, 'source' | 'rule' | 'value' | 'and'>) =>
   `${h.source}|${h.rule}|${h.value}${h.and ? `&${h.and.source}|${h.and.rule}|${h.and.value}` : ''}`;
@@ -104,7 +130,7 @@ export function habitOn(day: DayRow | undefined, source: string, rule: Rule | ''
   return matches(day, source, rule, value);
 }
 
-function habitSeries(dates: IsoDate[], byDate: Map<IsoDate, DayRow>, h: Habit): (boolean | null)[] {
+export function habitSeries(dates: IsoDate[], byDate: Map<IsoDate, DayRow>, h: Habit): (boolean | null)[] {
   return dates.map((d) => {
     const day = byDate.get(d);
     const a = habitOn(day, h.source, h.rule, h.value);
@@ -174,9 +200,30 @@ function changeOf(a?: Era, b?: Era): Finding['change'] {
 export interface Prepared {
   dates: IsoDate[];
   index: Map<IsoDate, number>;
-  outcomes: Map<string, { def: OutcomeDef; raw: (number | null)[]; adj: (number | null)[] }>;
+  outcomes: Map<string, OutcomeSeries>;
   byDate: Map<IsoDate, DayRow>;
   today: IsoDate;
+  /** Settings (for the smallest change you'd notice). */
+  settings?: Record<string, string>;
+  /** How big real gaps typically are, in units of each outcome's spread; set once every pair is read. */
+  tau?: number;
+}
+
+export interface OutcomeSeries {
+  def: OutcomeDef;
+  raw: (number | null)[];
+  adj: (number | null)[];
+  /** How much each day echoes the days before, trend-adjusted and plain. */
+  acf: number[];
+  rawAcf: number[];
+  sd: number;
+  rawSd: number;
+}
+
+function series(def: OutcomeDef, dates: IsoDate[], byDate: Map<IsoDate, DayRow>): OutcomeSeries {
+  const s = outcomeSeries(dates, byDate, def);
+  const sdOf = (xs: (number | null)[]) => stdev(xs.filter((v): v is number => v != null)) || 1;
+  return { def, ...s, acf: acf(s.adj), rawAcf: acf(s.raw), sd: sdOf(s.adj), rawSd: sdOf(s.raw) };
 }
 
 /** Works out each outcome's series once, for every finding to share. */
@@ -188,15 +235,29 @@ export const BODY_OUTCOMES = ['stress_same', 'daytime_hr_same', 'steps_same', 'w
 export const BUILDUP_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'awake_night', 'stress_same', 'readiness_next', 'ketosis_next'];
 export const FINDING_OUTCOMES = [...new Set([...DAILY_OUTCOMES, ...BODY_OUTCOMES, ...BUILDUP_OUTCOMES])];
 
-export function prepare(byDate: Map<IsoDate, DayRow>, today: IsoDate, outcomeIds = FINDING_OUTCOMES): Prepared {
+export function prepare(byDate: Map<IsoDate, DayRow>, today: IsoDate, outcomeIds = FINDING_OUTCOMES, settings?: Record<string, string>, tau?: number): Prepared {
   const dates = dateRange(byDate, today);
-  const outcomes = new Map<string, { def: OutcomeDef; raw: (number | null)[]; adj: (number | null)[] }>();
+  const outcomes = new Map<string, OutcomeSeries>();
   for (const id of outcomeIds) {
     const def = OUTCOMES.find((o) => o.id === id);
-    if (def) outcomes.set(id, { def, ...outcomeSeries(dates, byDate, def) });
+    if (def) outcomes.set(id, series(def, dates, byDate));
   }
-  return { dates, index: new Map(dates.map((d, i) => [d, i])), outcomes, byDate, today };
+  return { dates, index: new Map(dates.map((d, i) => [d, i])), outcomes, byDate, today, settings, tau };
 }
+
+/** An outcome's series, worked out on first use. */
+export function outcomeOf(p: Prepared, id: string): OutcomeSeries | undefined {
+  const have = p.outcomes.get(id);
+  if (have) return have;
+  const def = OUTCOMES.find((x) => x.id === id);
+  if (!def) return undefined;
+  const s = series(def, p.dates, p.byDate);
+  p.outcomes.set(id, s);
+  return s;
+}
+
+/** A habit's echo from day to day (1 = done, 0 = not). */
+export const habitAcf = (on: (boolean | null)[]) => acf(on.map((m) => (m == null ? null : m ? 1 : 0)));
 
 /** One habit against one outcome. Focused tests on the same pair become their own period. */
 /** A reading of one habit against one outcome, kept even when it isn't a finding (group null). */
@@ -204,13 +265,13 @@ export interface Effect extends Omit<Finding, 'group'> {
   group: FindingGroup | null;
 }
 
-export function readFinding(p: Prepared, h: Habit, outcomeId: string, on: (boolean | null)[], focused: { start: IsoDate; end: IsoDate }[] = []): Finding | null {
-  const e = readEffect(p, h, outcomeId, on, focused);
+export function readFinding(p: Prepared, h: Habit, outcomeId: string, on: (boolean | null)[], focused: { start: IsoDate; end: IsoDate }[] = [], hAcf = habitAcf(on)): Finding | null {
+  const e = readEffect(p, h, outcomeId, on, focused, hAcf);
   return e && e.group ? (e as Finding) : null;
 }
 
-export function readEffect(p: Prepared, h: Habit, outcomeId: string, on: (boolean | null)[], focused: { start: IsoDate; end: IsoDate }[] = []): Effect | null {
-  const o = p.outcomes.get(outcomeId);
+export function readEffect(p: Prepared, h: Habit, outcomeId: string, on: (boolean | null)[], focused: { start: IsoDate; end: IsoDate }[] = [], hAcf = habitAcf(on)): Effect | null {
+  const o = outcomeOf(p, outcomeId);
   if (!o) return null;
   const cut = addDays(p.today, -365);
   const inFocus = (d: IsoDate) => focused.some((f) => d >= f.start && d <= f.end);
@@ -228,10 +289,13 @@ export function readEffect(p: Prepared, h: Habit, outcomeId: string, on: (boolea
     const r = o.raw[i];
     if (r != null) (m ? rawT : rawC).push(r);
   });
+  // Similar days count less: widen each period's uncertainty by how much the
+  // habit and the outcome echo the days before.
+  const infl = inflationOf(hAcf, o.acf);
   const era = (label: string, b: (typeof buckets)['earlier']): Era | null => {
     if (!b.t.length && !b.c.length) return null;
     const w = welch(b.t, b.c);
-    return { label, from: b.from!, to: b.to!, gap: w.gap, se: w.se, test: b.t.length, other: b.c.length };
+    return { label, from: b.from!, to: b.to!, gap: w.gap, se: w.se != null ? w.se * Math.sqrt(infl) : null, test: b.t.length, other: b.c.length, worth: Math.round((b.t.length + b.c.length) / infl) };
   };
   const eras = [era('Earlier years', buckets.earlier), era('Last 12 months', buckets.recent), era('Focused test', buckets.focused)].filter((e): e is Era => !!e);
   const test = eras.reduce((s, e) => s + e.test, 0);
@@ -241,35 +305,49 @@ export function readEffect(p: Prepared, h: Habit, outcomeId: string, on: (boolea
   if (test < FOCUS_MIN || other < FOCUS_MIN) {
     // Only habits you nearly always do: one you never do yet isn't a finding.
     if (test + other < 60 || other >= FOCUS_MIN) return null;
-    const always = true;
-    return { ...base, group: 'focus', sure: 0.5, helps: false, gap: 0, change: null, score: 0, reason: always ? `You do it on ${pct(test, test + other)} of days, so there are only ${other} days without it to compare.` : `Only ${test} days with it so far.` };
+    return { ...base, ...NO_SIZE, group: 'focus', sure: 0.5, helps: false, gap: 0, change: null, score: 0, reason: `You do it on ${pct(test, test + other)} of days, so there are only ${other} days without it to compare.` };
   }
   const pooled = pool(eras);
   if (!pooled) return null;
-  const sure = phi(Math.abs(pooled.z));
-  const helps = (pooled.gap > 0) === (o.def.better === 'higher');
-  const all = o.adj.filter((v): v is number => v != null);
-  const sd = stdev(all) || 1;
-  const score = (Math.abs(pooled.gap) / sd) * (sure - 0.5) * 2;
   const change = changeOf(eras.find((e) => e.label === 'Earlier years'), eras.find((e) => e.label === 'Last 12 months'));
-  // Confirmed: very sure, and at least two periods with enough days agree.
-  const agreeing = eras.filter((e) => enough(e) && e.gap != null && Math.sign(e.gap) === Math.sign(pooled.gap) && Math.abs(zOf(e) ?? 0) >= 1).length;
-  const earlier = eras.find((e) => e.label === 'Earlier years');
-  const recent = eras.find((e) => e.label === 'Last 12 months');
+  const e: Effect = {
+    ...base, ...NO_SIZE, group: null, sure: 0.5, helps: false, gap: pooled.gap, change, score: 0,
+    rawGap: pooled.gap, rawSe: Math.abs(pooled.gap / (pooled.z || 1e-9)), sd: o.sd, worth: Math.round((test + other) / infl), inflation: infl,
+  };
+  return settle(e, p);
+}
+
+/**
+ * Size and group for a read, once it's known how big real gaps typically are
+ * (p.tau): pull the gap back for luck, then how sure it's real, and how sure
+ * it's big enough to notice.
+ */
+export function settle(e: Effect, p: Prepared): Effect {
+  if (e.group === 'focus') return e;
+  const notice = noticeFor(e.outcome, p.settings, e.sd);
+  const size = sizeOf(e.rawGap, e.rawSe, notice, p.tau != null ? p.tau * e.sd : null);
+  const helps = (size.gap > 0) === (e.better === 'higher');
+  const score = (Math.abs(size.gap) / (e.sd || 1)) * (size.sure - 0.5) * 2 * (0.5 + size.pNotice);
   let group: FindingGroup | null = null;
-  if (sure >= CONFIRMED_SURE && agreeing >= 2) group = 'confirmed';
-  else if (enough(earlier) && enough(recent) && Math.abs(zOf(earlier) ?? 0) >= 2 && (Math.abs(zOf(recent) ?? 0) < 1 || change === 'reversed')) group = 'faded';
-  else if (sure >= BUILDING_SURE) group = 'building';
-  return { ...base, group, sure, helps, gap: pooled.gap, change, score };
+  if (e.kind === 'buildup') {
+    const agree = e.eras.filter((x) => Math.sign(x.gap ?? 0) === Math.sign(size.gap)).length;
+    if (e.eras.length >= 3 && size.pNotice >= WORTH_NOTICE && agree / e.eras.length >= 2 / 3) group = 'confirmed';
+    else if (size.sure >= SMALL_SURE && size.pNotice < SMALL_NOTICE) group = 'small';
+    else if (size.sure >= BUILDING_SURE) group = 'building';
+  } else {
+    // Worth acting on: big enough to notice, and at least two periods with enough days agree.
+    const agreeing = e.eras.filter((x) => enough(x) && x.gap != null && Math.sign(x.gap) === Math.sign(size.gap) && Math.abs(zOf(x) ?? 0) >= 1).length;
+    const earlier = e.eras.find((x) => x.label === 'Earlier years');
+    const recent = e.eras.find((x) => x.label === 'Last 12 months');
+    if (size.pNotice >= WORTH_NOTICE && agreeing >= 2) group = 'confirmed';
+    else if (enough(earlier) && enough(recent) && Math.abs(zOf(earlier) ?? 0) >= 2 && Math.abs(earlier!.gap ?? 0) >= notice && (Math.abs(zOf(recent) ?? 0) < 1 || e.change === 'reversed')) group = 'faded';
+    else if (size.sure >= SMALL_SURE && size.pNotice < SMALL_NOTICE) group = 'small';
+    else if (size.sure >= BUILDING_SURE) group = 'building';
+  }
+  return { ...e, group, sure: size.sure, helps, gap: size.gap, se: size.se, lo: size.lo, hi: size.hi, notice, pNotice: size.pNotice, score };
 }
 
 const pct = (a: number, b: number) => `${Math.round((a / b) * 100)}%`;
-
-export interface FindingsResult {
-  findings: Finding[];
-  /** Number of habit and outcome pairs checked, for honesty about chance. */
-  checked: number;
-}
 
 /**
  * Every habit against every outcome. Focused (compare) tests on the same
@@ -355,14 +433,24 @@ export const buildupName = (h: Habit) => `${h.name}, ${h.source.startsWith('supp
  * A build-up read: around each start or stop, the 4 weeks before against
  * weeks 3 to 6 after, on plain (not trend-adjusted) values, since a slow
  * effect is exactly what trend adjustment removes. Each switch is one check;
- * Confirmed needs at least 3 that mostly agree.
+ * Worth acting on needs at least 3 that mostly agree.
  */
+/** A step from off to on: how a habit looks around one start or stop. */
+const STEP_ACF = acf([...Array(28).fill(0), ...Array(28).fill(1)]);
+
 export function readBuildUp(p: Prepared, h: Habit, outcomeId: string, on: (boolean | null)[], sw = switchesOf(on)): Finding | null {
-  const o = p.outcomes.get(outcomeId);
+  const e = readBuildUpEffect(p, h, outcomeId, on, sw);
+  return e && e.group ? (e as Finding) : null;
+}
+
+export function readBuildUpEffect(p: Prepared, h: Habit, outcomeId: string, on: (boolean | null)[], sw = switchesOf(on)): Effect | null {
+  const o = outcomeOf(p, outcomeId);
   if (!o || !sw.length) return null;
   const eras: Era[] = [];
   const reg: number[] = [];
   const off: number[] = [];
+  // Days next to each other move together, so each window counts for less than its days.
+  const infl = inflationOf(STEP_ACF, o.rawAcf);
   for (const { i, start } of sw) {
     const pre = o.raw.slice(Math.max(0, i - 28), i).filter((v): v is number => v != null);
     const post = o.raw.slice(i + 14, i + 42).filter((v): v is number => v != null);
@@ -370,36 +458,26 @@ export function readBuildUp(p: Prepared, h: Habit, outcomeId: string, on: (boole
     const [r, n] = start ? [post, pre] : [pre, post];
     const w = welch(r, n);
     if (w.gap == null || !w.se) continue;
-    // Days next to each other move together, so each window counts for less than its days.
-    eras.push({ label: `${start ? 'Started' : 'Stopped'} ${monthYear(p.dates[i])}`, from: p.dates[Math.max(0, i - 28)], to: p.dates[Math.min(p.dates.length - 1, i + 41)], gap: w.gap, se: w.se * 2, test: r.length, other: n.length });
+    eras.push({ label: `${start ? 'Started' : 'Stopped'} ${monthYear(p.dates[i])}`, from: p.dates[Math.max(0, i - 28)], to: p.dates[Math.min(p.dates.length - 1, i + 41)], gap: w.gap, se: w.se * Math.sqrt(infl), test: r.length, other: n.length, worth: Math.round((r.length + n.length) / infl) });
     reg.push(...r);
     off.push(...n);
   }
   if (!eras.length) return null;
   const pooled = pool(eras.map((e) => ({ ...e, test: Math.max(e.test, 5), other: Math.max(e.other, 5) })));
   if (!pooled) return null;
-  let z = pooled.z;
+  let se = Math.abs(pooled.gap / (pooled.z || 1e-9));
   if (eras.length >= 3) {
     // With several switches, their spread is the honest uncertainty.
     const gaps = eras.map((e) => e.gap!);
-    const sd = stdev(gaps) ?? 0;
-    const se = Math.max(sd / Math.sqrt(gaps.length), Math.abs(pooled.gap / (pooled.z || 1)));
-    z = pooled.gap / se;
+    se = Math.max((stdev(gaps) ?? 0) / Math.sqrt(gaps.length), se);
   }
-  const sure = phi(Math.abs(z));
-  const helps = (pooled.gap > 0) === (o.def.better === 'higher');
-  const agree = eras.filter((e) => Math.sign(e.gap!) === Math.sign(pooled.gap)).length;
-  let group: FindingGroup | null = null;
-  if (eras.length >= 3 && sure >= CONFIRMED_SURE && agree / eras.length >= 2 / 3) group = 'confirmed';
-  else if (sure >= BUILDING_SURE) group = 'building';
-  if (!group) return null;
-  const sd = stdev(o.raw.filter((v): v is number => v != null)) || 1;
   const bh: Habit = { ...h, name: buildupName(h), phrase: `${h.phrase} regularly` };
-  return {
+  const e: Effect = {
     key: `${habitKey(h)}~build>${outcomeId}`, kind: 'buildup', habit: bh, outcome: outcomeId, outcomeLabel: o.def.label, unit: o.def.unit ?? '', better: o.def.better,
-    group, sure, helps, gap: pooled.gap, testMean: mean(reg), otherMean: mean(off), test: reg.length, other: off.length, eras, change: null,
-    score: (Math.abs(pooled.gap) / sd) * (sure - 0.5) * 2,
+    ...NO_SIZE, group: null, sure: 0.5, helps: false, gap: pooled.gap, rawGap: pooled.gap, rawSe: se, sd: o.rawSd, inflation: infl, worth: eras.reduce((a, x) => a + x.worth, 0),
+    testMean: mean(reg), otherMean: mean(off), test: reg.length, other: off.length, eras, change: null, score: 0,
   };
+  return settle(e, p);
 }
 
 /** Weekly averages of an outcome (plain values) and whether you were doing the habit regularly that week, for the build-up chart. */
@@ -433,34 +511,50 @@ const focusedFor = (tests: TestDef[], h: Habit, oid: string, today: IsoDate) =>
  */
 export function habitEffects(p: Prepared, h: Habit, tests: TestDef[]): Effect[] {
   const on = habitSeries(p.dates, p.byDate, h);
+  const hAcf = habitAcf(on);
   const out: Effect[] = [];
   for (const oid of p.outcomes.keys()) {
     if ((BODY_SKIP[h.source] ?? []).includes(oid)) continue;
-    const e = readEffect(p, h, oid, on, focusedFor(tests, h, oid, p.today));
+    const e = readEffect(p, h, oid, on, focusedFor(tests, h, oid, p.today), hAcf);
     if (e && e.group !== 'focus') out.push(e);
   }
   return out.sort((a, b) => b.sure - a.sure);
 }
 
-export function findAll(byDate: Map<IsoDate, DayRow>, habits: Habit[], tests: TestDef[], today: IsoDate, p = prepare(byDate, today)): FindingsResult {
-  const out: Finding[] = [];
-  let checked = 0;
+export interface FindingsResult {
+  findings: Finding[];
+  /** Number of habit and outcome pairs checked, for honesty about chance. */
+  checked: number;
+  /** The same, by kind. */
+  checkedBy: Record<FindingKind, number>;
+  /** How big real gaps typically are (in units of each outcome's spread), used to pull lucky ones back. */
+  tau: number;
+}
+
+export function findAll(byDate: Map<IsoDate, DayRow>, habits: Habit[], tests: TestDef[], today: IsoDate, opts: { p?: Prepared; settings?: Record<string, string> } = {}): FindingsResult {
+  const p = opts.p ?? prepare(byDate, today, FINDING_OUTCOMES, opts.settings);
+  if (opts.settings) p.settings = opts.settings;
+  p.tau = undefined;
+  // First pass: every pair, unshrunk, so the spread of all of them can be measured.
+  const all: Effect[] = [];
+  const checkedBy: Record<FindingKind, number> = { daily: 0, body: 0, buildup: 0 };
   for (const h of habits) {
     const on = habitSeries(p.dates, byDate, h);
+    const hAcf = habitAcf(on);
     let focusDone = false;
+    const kind: FindingKind = isBodySource(h.source) ? 'body' : 'daily';
     for (const oid of h.outcomes ?? DAILY_OUTCOMES) {
       if (!p.outcomes.has(oid)) continue;
-      const focused = focusedFor(tests, h, oid, today);
-      checked++;
-      const f = readFinding(p, h, oid, on, focused);
-      if (!f) continue;
+      checkedBy[kind]++;
+      const e = readEffect(p, h, oid, on, focusedFor(tests, h, oid, today), hAcf);
+      if (!e) continue;
       // One "needs a focused test" card per habit is enough.
-      if (f.group === 'focus') {
+      if (e.group === 'focus') {
         if (focusDone) continue;
         focusDone = true;
-        f.key = `${habitKey(h)}>*`;
+        e.key = `${habitKey(h)}>*`;
       }
-      out.push(f);
+      all.push(e);
     }
   }
   // Build-ups: supplements and strength exercise, the things that might take weeks.
@@ -470,15 +564,22 @@ export function findAll(byDate: Map<IsoDate, DayRow>, habits: Habit[], tests: Te
     const sw = switchesOf(on);
     if (!sw.length) continue;
     for (const oid of BUILDUP_OUTCOMES) {
-      checked++;
-      const f = readBuildUp(p, h, oid, on, sw);
-      if (f) out.push(f);
+      checkedBy.buildup++;
+      const e = readBuildUpEffect(p, h, oid, on, sw);
+      if (e) all.push(e);
     }
   }
-  const rank: Record<FindingGroup, number> = { confirmed: 0, building: 1, focus: 2, faded: 3 };
+  // How big real gaps typically are, then pull every gap back by that.
+  const read = all.filter((e) => e.group !== 'focus' && e.rawSe > 0);
+  p.tau = typicalSpread(read.map((e) => ({ d: e.rawGap / (e.sd || 1), s: e.rawSe / (e.sd || 1) })));
+  const out = all.map((e) => (e.group === 'focus' ? e : settle(e, p))).filter((e): e is Finding => !!e.group);
+  const rank: Record<FindingGroup, number> = { confirmed: 0, building: 1, small: 2, focus: 3, faded: 4 };
   out.sort((a, b) => rank[a.group] - rank[b.group] || b.score - a.score);
-  return { findings: out, checked };
+  return { findings: out, checked: checkedBy.daily + checkedBy.body + checkedBy.buildup, checkedBy, tau: p.tau };
 }
+
+/** Roughly how many of these could be chance: the summed doubt about each one's direction. */
+export const chanceCount = (fs: Pick<Finding, 'sure' | 'group'>[]) => Math.round(fs.filter((f) => f.group !== 'focus').reduce((a, f) => a + (1 - f.sure), 0));
 
 // ---------- could something else explain it? ----------
 
@@ -552,18 +653,17 @@ export interface PairResult {
   togetherRaw: number | null;
   bestAloneRaw: number | null;
   better: 'higher' | 'lower';
+  /** Together minus the better one alone (trend-adjusted): size, range and how sure it's noticeable. */
+  size: import('./effect').Size | null;
+  unit: string;
+  worth: number;
 }
 
 export function readPair(p: Prepared, t: Pick<TestDef, 'testSource' | 'testRule' | 'testValue' | 'andSource' | 'andRule' | 'andValue' | 'outcome'>): PairResult | null {
-  const o = p.outcomes.get(t.outcome) ?? (() => {
-    const def = OUTCOMES.find((x) => x.id === t.outcome);
-    if (!def) return undefined;
-    const s = { def, ...outcomeSeries(p.dates, p.byDate, def) };
-    p.outcomes.set(t.outcome, s);
-    return s;
-  })();
+  const o = outcomeOf(p, t.outcome);
   if (!o || !t.andSource) return null;
   const groups = new Map<string, { adj: number[]; raw: number[] }>();
+  const cellOf: (string | null)[] = p.dates.map(() => null);
   p.dates.forEach((d, i) => {
     const day = p.byDate.get(d);
     const a = habitOn(day, t.testSource, t.testRule, t.testValue);
@@ -571,6 +671,7 @@ export function readPair(p: Prepared, t: Pick<TestDef, 'testSource' | 'testRule'
     const v = o.adj[i];
     if (a == null || b == null || v == null) return;
     const k = `${a}${b}`;
+    cellOf[i] = k;
     const g = groups.get(k) ?? { adj: [], raw: [] };
     g.adj.push(v);
     if (o.raw[i] != null) g.raw.push(o.raw[i]!);
@@ -587,6 +688,8 @@ export function readPair(p: Prepared, t: Pick<TestDef, 'testSource' | 'testRule'
   let bestAlone: number | null = null;
   let togetherRaw: number | null = null;
   let bestAloneRaw: number | null = null;
+  let size: PairResult['size'] = null;
+  let worth = 0;
   if (ready) {
     const tt = groups.get('truetrue')!.adj;
     const keys = ['truefalse', 'falsetrue'];
@@ -601,12 +704,18 @@ export function readPair(p: Prepared, t: Pick<TestDef, 'testSource' | 'testRule'
     togetherRaw = mean(groups.get('truetrue')!.raw);
     bestAloneRaw = mean(groups.get(pickKey)!.raw);
     if (w.gap != null && w.se) {
-      const z = w.gap / w.se;
+      // Similar days count less: both-days and best-alone days come in runs.
+      const x = cellOf.map((k) => (k === 'truetrue' ? 1 : k === pickKey ? 0 : null));
+      const infl = inflationOf(acf(x), o.acf);
+      const se = w.se * Math.sqrt(infl);
+      worth = Math.round((tt.length + pick.length) / infl);
+      size = sizeOf(w.gap, se, noticeFor(t.outcome, p.settings, o.sd));
+      const z = w.gap / se;
       // Sure that together is better than the best single habit.
       sure = phi(better === 'higher' ? z : -z);
     }
   }
-  return { cells, ready, sure, together, bestAlone, togetherRaw, bestAloneRaw, better };
+  return { cells, ready, sure, together, bestAlone, togetherRaw, bestAloneRaw, better, size, unit: o.def.unit ?? '', worth };
 }
 
 /** Pairs worth suggesting: two single findings on the same outcome, done together often enough, not already watched. */
@@ -652,24 +761,129 @@ export const MAX_ACTIVE_PAIRS = 10;
 /**
  * Records to write: new findings, findings whose group changed, and ones that
  * dropped out. The very first time, nothing counts as news (no "since").
+ * The first run after the way of working things out changed rewrites every
+ * row once, keeping each one's old group and % in "before", and marks the
+ * ones that moved (moved_on) instead of announcing them as news on Today.
  */
 export function groupChanges(saved: FindingRecord[], now: Finding[], today: IsoDate): Omit<FindingRecord, 'row'>[] {
   const first = saved.length === 0;
+  const migrating = !first && !saved.some((r) => (r.method ?? 1) >= FINDING_METHOD);
   // A kind of finding read for the first time shouldn't flood Today either.
   const seenKinds = new Set(saved.map((r) => kindOfKey(r.key)));
   const byKey = new Map(saved.map((r) => [r.key, r]));
+  const was = (r: FindingRecord) => `${r.group}${r.sure != null ? ` ${r.sure}` : ''}`;
   const out: Omit<FindingRecord, 'row'>[] = [];
   for (const f of now) {
     const r = byKey.get(f.key);
     if (r?.archivedOn) continue;
-    if (!r || r.group !== f.group) out.push({ key: f.key, name: findingName(f), group: f.group, since: first || !seenKinds.has(f.kind) ? undefined : today, sure: f.group === 'focus' ? null : f.sure, archivedOn: undefined });
+    if (r && r.group === f.group && !migrating) continue;
+    const moved = migrating && !!r && r.group !== f.group;
+    const since = migrating ? r?.since : first || !seenKinds.has(f.kind) ? undefined : today;
+    out.push({ key: f.key, name: findingName(f), group: f.group, since, sure: f.group === 'focus' ? null : f.sure, archivedOn: undefined, method: FINDING_METHOD, before: moved ? was(r!) : r?.before, movedOn: moved ? today : r?.movedOn });
   }
   const live = new Set(now.map((f) => f.key));
-  for (const r of saved) if (!live.has(r.key) && !r.archivedOn && r.group) out.push({ ...r, group: '', since: today });
-  return out;
+  for (const r of saved) {
+    if (live.has(r.key) || r.archivedOn || !r.group) continue;
+    out.push(migrating ? { ...r, group: '', method: FINDING_METHOD, before: was(r), movedOn: today } : { ...r, group: '', since: today, method: FINDING_METHOD });
+  }
+  return out.map(({ row: _row, ...x }: Omit<FindingRecord, 'row'> & { row?: number }) => x);
 }
 
 export function findingName(f: Pick<Finding, 'habit' | 'outcomeLabel' | 'group'>): string {
   return f.group === 'focus' ? f.habit.name : `${f.habit.name} → ${/^[A-Z]{2}/.test(f.outcomeLabel) ? f.outcomeLabel : f.outcomeLabel.charAt(0).toLowerCase() + f.outcomeLabel.slice(1)}`;
 }
 
+
+// ---------- how much: the amount that does it ----------
+
+export interface DoseBin {
+  from: number;
+  to: number;
+  /** Trend-adjusted outcome on those days, against the lowest bin. */
+  gain: number;
+  days: number;
+}
+
+/**
+ * For a habit that's an amount (walking minutes, fast hours), the outcome by
+ * how much you did, in up to 5 bins of about equal days, as the gain over the
+ * lowest bin. Null for yes/no habits or too few days.
+ */
+export function doseCurve(p: Prepared, h: Habit, outcomeId: string): DoseBin[] | null {
+  if (!h.source.startsWith('field:') || h.and || (h.rule !== 'at_least' && h.rule !== 'below')) return null;
+  const o = outcomeOf(p, outcomeId);
+  if (!o) return null;
+  const key = h.source.slice(6);
+  const pts: { x: number; y: number }[] = [];
+  p.dates.forEach((d, i) => {
+    const x = p.byDate.get(d)?.f[key];
+    const y = o.adj[i];
+    if (typeof x === 'number' && y != null) pts.push({ x, y });
+  });
+  if (pts.length < 60) return null;
+  pts.sort((a, b) => a.x - b.x);
+  const bins: DoseBin[] = [];
+  const n = 5;
+  let start = 0;
+  for (let k = 1; k <= n; k++) {
+    let end = Math.round((pts.length * k) / n);
+    // Keep equal amounts in one bin.
+    while (end < pts.length && end > 0 && pts[end].x === pts[end - 1].x) end++;
+    if (end <= start) continue;
+    const part = pts.slice(start, end);
+    bins.push({ from: part[0].x, to: part[part.length - 1].x, gain: mean(part.map((q) => q.y))!, days: part.length });
+    start = end;
+    if (start >= pts.length) break;
+  }
+  if (bins.length < 3) return null;
+  const base = bins[0].gain;
+  return bins.map((b) => ({ ...b, gain: b.gain - base }));
+}
+
+/** The amount by which most (80%) of the best gain is reached, or null. */
+export function mostGainBy(bins: DoseBin[], better: 'higher' | 'lower'): DoseBin | null {
+  const sign = better === 'higher' ? 1 : -1;
+  const best = Math.max(...bins.map((b) => sign * b.gain));
+  if (!(best > 0)) return null;
+  return bins.find((b) => sign * b.gain >= 0.8 * best) ?? null;
+}
+
+// ---------- what changes one measure ----------
+
+/** Share of days on which both habits agree they were done, of days either was (Jaccard). */
+export function overlap(p: Prepared, a: Habit, b: Habit): number {
+  const x = habitSeries(p.dates, p.byDate, a);
+  const y = habitSeries(p.dates, p.byDate, b);
+  let both = 0;
+  let either = 0;
+  x.forEach((m, i) => {
+    if (m == null || y[i] == null) return;
+    if (m && y[i]) both++;
+    if (m || y[i]) either++;
+  });
+  return either ? both / either : 0;
+}
+
+export interface ChangeRow {
+  f: Finding;
+  /** Other findings on mostly the same days, folded into this row. */
+  same: Finding[];
+}
+
+/**
+ * Everything that changes one measure, biggest noticeable first. Habits done
+ * on mostly the same days (walking 45 min and 8,000 steps) are folded into
+ * the strongest of them, so one thing isn't counted three times.
+ */
+export function whatChanges(p: Prepared, findings: Finding[], outcome: string): ChangeRow[] {
+  const list = findings
+    .filter((f) => f.outcome === outcome && f.group !== 'focus' && f.group !== 'faded')
+    .sort((a, b) => b.pNotice - a.pNotice || Math.abs(b.gap) - Math.abs(a.gap));
+  const rows: ChangeRow[] = [];
+  for (const f of list) {
+    const home = rows.find((r) => r.f.helps === f.helps && r.f.kind === f.kind && (r.f.habit.source === f.habit.source || (f.kind !== 'buildup' && overlap(p, r.f.habit, f.habit) >= 0.6)));
+    if (home) home.same.push(f);
+    else rows.push({ f, same: [] });
+  }
+  return rows.sort((a, b) => (b.f.helps ? 1 : 0) - (a.f.helps ? 1 : 0) || b.f.pNotice - a.f.pNotice);
+}

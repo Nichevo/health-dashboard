@@ -2,7 +2,7 @@ import { useApp } from '../state';
 import { findingHref } from './Findings';
 import { findingNews } from './useFindings';
 
-/** Findings that became Confirmed or Faded this week, on Today. */
+/** Findings that became Worth acting on or Faded this week, on Today. */
 export function FindingNews() {
   const { model } = useApp();
   if (!model) return null;
@@ -14,7 +14,7 @@ export function FindingNews() {
       {news.map((r) => (
         <a key={r.key} class="between" href={findingHref(r.key)} style={{ color: 'inherit', gap: '10px' }}>
           <span>{r.name}</span>
-          <span class={`status-pill ${r.group === 'confirmed' ? 'strong' : ''}`}>{r.group === 'confirmed' ? `Confirmed${r.sure != null ? ` · ${Math.min(99, Math.round(r.sure * 100))}%` : ''}` : 'Faded'}</span>
+          <span class={`status-pill ${r.group === 'confirmed' ? 'strong' : ''}`}>{r.group === 'confirmed' ? 'Worth acting on' : 'Faded'}</span>
         </a>
       ))}
     </div>

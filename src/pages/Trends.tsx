@@ -24,6 +24,7 @@ import { GlucoseTopic } from './trends/Glucose';
 import type { FunctionComponent } from 'preact';
 import { eventBands } from '../ui/bands';
 import { TopicWarnings } from './Warnings';
+import { TOPIC_OUTCOME, WhatChangesLink } from './WhatChanges';
 
 const PAGES: Record<string, FunctionComponent> = {
   weight: () => <WeightTopic />,
@@ -95,6 +96,7 @@ export function TrendsPage({ topic }: { topic: string }) {
         <div class="stack" style={{ gap: '14px', minWidth: 0 }}>
           <TopicWarnings topic={current.id} />
           <P />
+          {TOPIC_OUTCOME[current.id] && <WhatChangesLink outcome={TOPIC_OUTCOME[current.id]} />}
         </div>
       </div>
     </div>

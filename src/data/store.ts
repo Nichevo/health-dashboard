@@ -532,9 +532,12 @@ export async function saveFindings(sheetId: string, model: Model, recs: Omit<Fin
   }
   const byKey = new Map(model.findings.map((f) => [f.key, f]));
   const last = String.fromCharCode(64 + FINDING_COLUMNS.length);
-  const updates = recs.filter((r) => byKey.has(r.key)).map((r) => ({ range: `${tab(FINDINGS_TAB)}!A${byKey.get(r.key)!.row}:${last}${byKey.get(r.key)!.row}`, values: [findingToRow(r)] }));
+  // The header is rewritten each time, so columns added later get their names.
+  const header = { range: `${tab(FINDINGS_TAB)}!A1:${last}1`, values: [[...FINDING_COLUMNS] as (string | number)[]] };
+  const rows = recs.filter((r) => byKey.has(r.key)).map((r) => ({ range: `${tab(FINDINGS_TAB)}!A${byKey.get(r.key)!.row}:${last}${byKey.get(r.key)!.row}`, values: [findingToRow(r)] }));
+  const updates = [header, ...rows];
   const fresh = recs.filter((r) => !byKey.has(r.key)).map(findingToRow);
-  if (updates.length) await batchUpdateValues(sheetId, updates);
+  await batchUpdateValues(sheetId, updates);
   if (fresh.length) await append(sheetId, `${tab(FINDINGS_TAB)}!A:${last}`, fresh);
 }
 
