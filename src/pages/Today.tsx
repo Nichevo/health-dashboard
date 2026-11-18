@@ -20,6 +20,7 @@ import { WeekCard } from './WeekCard';
 import { FastTodayCard } from './Fast';
 import { SuppTodayCard } from './Supplements';
 import { GoalsCard } from './Goals';
+import { PlanTodayCard } from './Plan';
 
 export function TodayPage() {
   const { model } = useApp();
@@ -80,6 +81,8 @@ export function TodayPage() {
         <div class="stack" style={{ gap: '14px' }}>
           <WarningsCard />
           <FindingNews />
+
+          <PlanTodayCard model={model} />
 
           {(() => { const dow = (new Date().getDay() + 6) % 7; return dow >= 6 || dow === 0; })() && <WeekCard model={model} />}
           <a class="cta" href="#/log">

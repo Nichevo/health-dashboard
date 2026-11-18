@@ -542,3 +542,7 @@ table.glance-table td:first-child, table.glance-table th:first-child { padding-l
 .labbar .band { position: absolute; top: 0; bottom: 0; border-radius: 4px; background: var(--good); opacity: 0.35; }
 .labbar .dot { position: absolute; top: -3px; width: 14px; height: 14px; margin-left: -7px; border-radius: 7px; border: 2px solid var(--card); box-sizing: border-box; background: var(--ink); }
 .labbar .dot.out { background: var(--goal); }
+
+/* Plan for today. */
+ul.plan-lines li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 9px 0; border-top: 1px solid var(--grid); }
+.plan-tag { width: 28px; height: 28px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; }
