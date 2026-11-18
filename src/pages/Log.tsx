@@ -117,10 +117,10 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
         </div>
       )}
 
-      {supplements.length > 0 && (
+      {!compact && supplements.length > 0 && (
         <div class="card stack">
           <div class="between">
-            <div class="section-label">Supplements</div>
+            <div class="section-label">Supplements <span class="muted" style={{ fontWeight: 400 }}>· x only; tick on Today to log amounts</span></div>
             {daily.length > 0 && (
               <button class="btn" style={{ minHeight: '36px' }} onClick={() => setForm({ ...form, supps: { ...form.supps, ...Object.fromEntries(daily.map((c) => [c.name, true])) } })}>
                 All due ✓
