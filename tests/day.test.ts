@@ -66,7 +66,7 @@ describe('day clock spans', () => {
     const w = clockWindow(now, at('2026-11-17', '13:15'));
     const s = spans(fasts, nights, w.from, w.to, now, 18);
     const kinds = s.map((x) => x.kind).sort();
-    expect(kinds).toEqual(['eat', 'fast', 'sleep', 'target']);
+    expect(kinds).toEqual(['bed', 'eat', 'fast', 'sleep', 'target']);
     const target = s.find((x) => x.kind === 'target')!;
     expect(target.b).toBeCloseTo(at('2026-11-17', '13:15'), 8);
     const eat = s.find((x) => x.kind === 'eat')!;

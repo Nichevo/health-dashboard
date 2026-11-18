@@ -18,6 +18,8 @@ export interface Night {
   tap?: SleepTap;
   /** Oura's sleep minutes, when it has them. */
   sleepMin: number | null;
+  /** Minutes from getting into bed to falling asleep (Oura). */
+  latencyMin: number | null;
 }
 
 /** One night per morning. Oura's bed and wake times win; your taps stay attached. */
@@ -25,26 +27,28 @@ export function buildNights(oura: OuraDay[], taps: SleepTap[]): Night[] {
   const by = new Map<IsoDate, Night>();
   for (const o of oura) {
     if (o.bedStart == null || o.bedEnd == null || o.bedEnd <= o.bedStart) continue;
-    by.set(o.date, { wake: o.date, bed: o.bedStart, up: o.bedEnd, from: 'Oura', sleepMin: o.sleepMin });
+    by.set(o.date, { wake: o.date, bed: o.bedStart, up: o.bedEnd, from: 'Oura', sleepMin: o.sleepMin, latencyMin: o.latencyMin });
   }
   for (const t of taps) {
     const wake = tapWakeDate(t);
     const n = by.get(wake);
     if (n) n.tap = t;
-    else by.set(wake, { wake, bed: t.bed, up: t.up, from: 'You', tap: t, sleepMin: null });
+    else by.set(wake, { wake, bed: t.bed, up: t.up, from: 'You', tap: t, sleepMin: null, latencyMin: null });
   }
   return [...by.values()].sort((a, b) => (a.wake < b.wake ? -1 : 1));
 }
 
-export type SpanKind = 'eat' | 'fast' | 'target' | 'sleep' | 'tap';
+/** eat and fast are food; bed is time in bed, sleep is asleep (bed plus Oura's latency). */
+export type SpanKind = 'eat' | 'fast' | 'target' | 'bed' | 'sleep';
 export interface Span { kind: SpanKind; a: number; b: number }
 
 /** Gaps between fasts longer than this are missing data, not an eating window. */
 export const MAX_EATING_H = 16;
 
 /**
- * Eating, fasting, time still to target, Oura sleep and your tapped sleep,
- * clipped to [from, to]. A running fast runs to `now`; an open bed tap too.
+ * Eating, fasting, time still to target, time in bed and time asleep, clipped
+ * to [from, to]. A running fast runs to `now`; an open bed tap too. Asleep is
+ * only known from Oura (bed plus its latency); a tapped night is all "in bed".
  */
 export function spans(fasts: Fast[], nights: Night[], from: number, to: number, now: number, goal: number): Span[] {
   const out: Span[] = [];
@@ -63,11 +67,11 @@ export function spans(fasts: Fast[], nights: Night[], from: number, to: number, 
     if (f.end != null && eatTo != null && eatTo > f.end && (eatTo - f.end) * 24 <= MAX_EATING_H) add('eat', f.end, eatTo);
   });
   for (const n of nights) {
+    if (n.bed == null) continue;
     // A bed tap with no wake-up runs to now, but never more than 16 h.
-    const open = (bed: number) => Math.min(now, bed + 16 / 24);
-    if (n.bed != null) add('sleep', n.bed, n.up ?? open(n.bed));
-    const t = n.tap;
-    if (t && t.bed != null && n.from === 'Oura') add('tap', t.bed, t.up ?? open(t.bed));
+    const up = n.up ?? Math.min(now, n.bed + 16 / 24);
+    add('bed', n.bed, up);
+    if (n.from === 'Oura') add('sleep', n.bed + (n.latencyMin ?? 0) / 1440, up);
   }
   return out;
 }
