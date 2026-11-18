@@ -3,7 +3,7 @@ import { useApp } from '../state';
 import { todayIso } from '../data/dates';
 import { isArchived, newTestId, type TestDef } from '../data/tests';
 import type { FindingRecord } from '../data/findings';
-import { KIND_LABEL, MAX_ACTIVE_PAIRS, buildUpWeeks, chanceCount, confounder, doseCurve, habitEffects, habitKey, kindOfKey, mostGainBy, prepare, readPair, starterPairs, suggestPairs, type Effect, type Finding, type FindingKind, type FindingsResult, type Habit } from '../calc/findings';
+import { KIND_LABEL, MAX_ACTIVE_PAIRS, bestCutoff, buildUpWeeks, cutoffs, type Cutoff, chanceCount, confounder, doseCurve, habitEffects, habitKey, kindOfKey, mostGainBy, prepare, readPair, starterPairs, suggestPairs, type Effect, type Finding, type FindingKind, type FindingsResult, type Habit } from '../calc/findings';
 import { amountText, atLeast, pct, sizeText } from '../calc/effect';
 import { thenAndNow } from '../calc/answers';
 import { Ladder, SizeHead, TwoChances, helpsHref } from './sizeViews';
@@ -49,6 +49,8 @@ export function findingLine(f: Finding): string {
   if (f.group === 'focus') return f.reason ?? '';
   const dp = dpFor(f);
   const u = f.unit ? ` ${f.unit}` : '';
+  if (f.kind === 'event') return `${f.outcomeLabel} <b>${fmt(f.testMean, dp)}${u}</b> in the 2 weeks after vs <b>${fmt(f.otherMean, dp)}${u}</b> in the 4 weeks before, across ${f.eras.length} ${f.eras.length === 1 ? 'time' : 'times'} (gap ${signed(f.gap, dp === 0 ? 0 : dp)}).`;
+  if (f.kind === 'later') return `${f.outcomeLabel} <b>${fmt(f.testMean, dp)}${u}</b> when you ${f.habit.phrase} vs <b>${fmt(f.otherMean, dp)}${u}</b> when you didn't (trend-adjusted gap ${signed(f.gap, dp === 0 ? 0 : dp)}).`;
   if (f.kind === 'buildup') return `${f.outcomeLabel} <b>${fmt(f.testMean, dp)}${u}</b> while doing it regularly vs <b>${fmt(f.otherMean, dp)}${u}</b> while not, around ${f.eras.length} ${f.eras.length === 1 ? 'start or stop' : 'starts and stops'} (gap ${signed(f.gap, dp === 0 ? 0 : dp)}).`;
   return `${f.outcomeLabel} <b>${fmt(f.testMean, dp)}${u}</b> on those days vs <b>${fmt(f.otherMean, dp)}${u}</b> on others (trend-adjusted gap ${signed(f.gap, dp === 0 ? 0 : dp)}).`;
 }
@@ -77,7 +79,7 @@ function AlsoLine({ also }: { also: Finding[] }) {
 
 /** "Day to day · 1,240 days, worth about 380 · same as earlier years". */
 function metaLine(f: Finding): string {
-  const days = f.kind === 'buildup' ? `${f.eras.length} ${f.eras.length === 1 ? 'start or stop' : 'starts and stops'}` : `${(f.test + f.other).toLocaleString()} days, worth about ${f.worth.toLocaleString()}`;
+  const days = f.kind === 'buildup' ? `${f.eras.length} ${f.eras.length === 1 ? 'start or stop' : 'starts and stops'}` : f.kind === 'event' ? `${f.eras.length} ${f.eras.length === 1 ? 'time' : 'times'}` : `${(f.test + f.other).toLocaleString()} days, worth about ${f.worth.toLocaleString()}`;
   return `${KIND_LABEL[f.kind]} · ${days}${f.change ? ` · ${CHANGE_TEXT[f.change]}` : ''}`;
 }
 
@@ -97,7 +99,7 @@ function FindingCard({ f, onArchive, also = [] }: { f: Finding; onArchive: (f: F
         <div class="small muted">{focus ? KIND_LABEL[f.kind] : metaLine(f)}</div>
       </a>
       <div class="row" style={{ gap: '8px', flexWrap: 'wrap' }}>
-        {(focus || f.group === 'building' || f.group === 'faded') && <a class="btn small-btn" href={focusLink(f.habit, f.group === 'focus' ? 'stress_same' : f.outcome)}>Make it a focused test</a>}
+        {(focus || f.group === 'building' || f.group === 'faded') && f.kind !== 'event' && <a class="btn small-btn" href={focusLink(f.habit, f.group === 'focus' ? 'stress_same' : f.outcome)}>Make it a focused test</a>}
         <button class="btn small-btn quiet" onClick={() => onArchive(f)}>Archive</button>
       </div>
     </div>
@@ -210,7 +212,8 @@ export function FindingsTab() {
 
   return (
     <>
-      {!filtered && <Glance result={result} live={liveAll} model={model} onKind={(k) => setFlt({ ...flt, kind: k })} />}
+      <Glance result={result} live={liveAll} model={model} kind={flt.kind} onKind={(k) => setFlt({ ...flt, kind: flt.kind === k ? '' : k })} />
+      {filtered && <div class="banner small between" style={{ gap: '8px' }}><span>Filters on: showing {live.length} of {liveAll.length} findings.</span><button class="link-btn" onClick={() => setFlt({ measure: '', habit: '', kind: '', way: 'all' })}>Show all</button></div>}
       <MovedNote records={model.findings} />
       <div class="small muted">Natural tests, checked by the app every day over all your years, in three kinds: <b>Day to day</b> (a habit on a day vs days without it), <b>Your body</b> (starting from last night's sleep, HRV or a stressful day) and <b>Build-up</b> (weeks of doing something regularly, read around each time you started or stopped). Each card leads with <b>how big</b> the change is, then two chances: that there's <b>any effect</b>, and that it's at least the <b>smallest change you'd notice</b> (set per measure in Settings). <b>Worth acting on</b> needs 80%+ on the second, holding in two separate periods.</div>
       <FilterBar flt={flt} setFlt={setFlt} findings={liveAll} pairs={pairsAll} shown={live.length} />
@@ -279,7 +282,7 @@ export function FindingsTab() {
 }
 
 /** At a glance, by kind: how many pairs are checked, how many show some effect, how many are big enough to matter. */
-function Glance({ result, live, model, onKind }: { result: FindingsResult; live: Finding[]; model: Model; onKind: (k: FindingKind) => void }) {
+function Glance({ result, live, model, kind, onKind }: { result: FindingsResult; live: Finding[]; model: Model; kind: FindingKind | ''; onKind: (k: FindingKind) => void }) {
   const today = todayIso();
   const shows = (f: Finding) => f.group === 'confirmed' || f.group === 'building' || f.group === 'small';
   const effect = live.filter(shows);
@@ -314,13 +317,13 @@ function Glance({ result, live, model, onKind }: { result: FindingsResult; live:
           {kinds.map((k) => {
             const e = effect.filter((f) => f.kind === k);
             const m = matters.filter((f) => f.kind === k);
-            return <tr key={k}><td><button class="link-btn" onClick={() => onKind(k)}>{KIND_LABEL[k]}</button></td><td class="num">{result.checkedBy[k]}</td><td class="num">{e.length}</td><td class="num"><b>{m.length}</b>{arrows(m)}</td></tr>;
+            return <tr key={k}><td><button class="link-btn" aria-pressed={kind === k ? 'true' : 'false'} style={kind === k ? { textDecoration: 'none', background: 'var(--accent)', color: '#fff', borderRadius: '6px', padding: '2px 6px' } : undefined} onClick={() => onKind(k)}>{KIND_LABEL[k]}</button></td><td class="num">{result.checkedBy[k]}</td><td class="num">{e.length}</td><td class="num"><b>{m.length}</b>{arrows(m)}</td></tr>;
           })}
           {focused.length > 0 && <tr><td><a href="#/tests?focused">Focused tests</a></td><td class="num">{focused.length} running</td><td class="num">{fEffect.length}</td><td class="num"><b>{fMatter.length}</b></td></tr>}
           {history.length > 0 && <tr><td>From history</td><td class="num">{history.length} questions</td><td class="num" colSpan={2}>{answered} answered</td></tr>}
         </tbody>
       </table></div>
-      <div class="small muted">↑ helps · ↓ worse · tap a kind to see just those</div>
+      <div class="small muted">↑ helps · ↓ worse · tap a kind to see just those, tap again for all</div>
       {outcomes.length > 0 && (
         <div class="stack" style={{ gap: '8px' }}>
           <b>What helps…</b>
@@ -442,7 +445,7 @@ export function FindingDetail({ k }: { k: string }) {
   // Every measure the app knows, not just the finding ones, for the "what else changes" table.
   const effects = useMemo(() => {
     const f = result?.findings.find((x) => x.key === key);
-    if (!model || !f || f.group === 'focus' || f.kind === 'buildup') return [];
+    if (!model || !f || f.group === 'focus' || (f.kind !== 'daily' && f.kind !== 'body')) return [];
     return habitEffects(prepare(model.testByDate, today, OUTCOMES.map((o) => o.id), model.settings.raw, result?.tau), f.habit, model.tests);
   }, [model, result, key, today]);
   const back = <a href="#/tests" style={{ fontWeight: 600, minHeight: '44px', display: 'flex', alignItems: 'center' }}>‹ Findings</a>;
@@ -450,10 +453,14 @@ export function FindingDetail({ k }: { k: string }) {
   const f = result.findings.find((x) => x.key === key);
   const rec = model.findings.find((r) => r.key === key);
   if (!f) return <div class="page">{back}<div class="card muted">{rec ? `${rec.name}: no longer a finding with today's data.` : 'Finding not found.'}</div></div>;
-  const build = f.kind === 'buildup';
+  const build = f.kind === 'buildup' || f.kind === 'event';
+  const event = f.kind === 'event';
   const focus = f.group === 'focus';
-  const conf = build ? null : confounder(p, f, habitsFor(model));
-  const dose = build || focus ? null : doseCurve(p, f.habit, f.outcome);
+  // Same-day reads only: a delayed or event read isn't about the habit on the day.
+  const plain = f.kind === 'daily' || f.kind === 'body';
+  const conf = plain ? confounder(p, f, habitsFor(model)) : null;
+  const dose = plain && !focus ? doseCurve(p, f.habit, f.outcome) : null;
+  const cuts = plain && !focus ? cutoffs(p, f.habit, f.outcome) : [];
 
   const dp = dpFor(f);
   const archive = async () => {
@@ -482,23 +489,26 @@ export function FindingDetail({ k }: { k: string }) {
         </div>
       )}
       <div class="card">
-        <h2>{build ? 'Each start and stop' : 'Then and now'}</h2>
+        <h2>{event ? 'Each time' : build ? 'Each start and stop' : 'Then and now'}</h2>
         <div class="table-wrap"><table class="data">
           <thead><tr><th>Period</th><th class="opt">Dates</th><th class="num">Gap</th>{!focus && <th class="num">≥ {notice}</th>}<th class="num">Days</th><th class="num opt">Worth</th></tr></thead>
           <tbody>{f.eras.map((e) => (
             <tr key={e.label}><td>{e.label}</td><td class="opt muted">{shortDate(e.from)} {e.from.slice(2, 4)} – {shortDate(e.to)} {e.to.slice(2, 4)}</td><td class="num">{sizeText(e.gap, f.unit)}</td>{!focus && <td class="num">{e.gap != null && e.se ? pct(atLeast({ gap: e.gap, se: e.se }, f.notice)) : '–'}</td>}<td class="num">{e.test} vs {e.other}</td><td class="num opt">{e.worth}</td></tr>
           ))}</tbody>
         </table></div>
-        {build
+        {event
+          ? <div class="small muted">Each row compares the 4 weeks before it started with the 2 weeks after it ended. Plain values, not trend-adjusted, so a season or something else at the same time could also explain one row. Rows that agree are what count. Add events in Log.</div>
+          : build
           ? <div class="small muted">Each row compares the 4 weeks before a start or stop with weeks 3 to 6 after, as the gap while doing it regularly. Plain values, not trend-adjusted, because a slow effect is what trend adjustment removes; so a season or another change at the same time could also explain one row. Rows that agree are what count.</div>
           : <>
             <div class="small">{f.change ? `Lately the effect is ${CHANGE_TEXT[f.change]}.` : 'Not enough days in both periods to compare them yet.'}</div>
-            <div class="small muted">Gap is trend-adjusted: each day against your own 28 days before. Worth is how many separate days they count as. A focused test on this habit and outcome adds its own row.</div>
+            <div class="small muted">Gap is trend-adjusted: each day against your own 28 days before. Worth is how many separate days they count as.{f.kind === 'later' ? ' Only days with nothing done since count, so a habit done in runs doesn’t just repeat its same-day effect.' : ' A focused test on this habit and outcome adds its own row.'}</div>
           </>}
       </div>
-      {build && <BuildUpChart f={f} p={p} />}
+      {f.kind === 'buildup' && <BuildUpChart f={f} p={p} />}
       {dose && <DoseCard f={f} bins={dose} />}
-      {!focus && !build && <EffectsCard effects={effects} main={f.outcome} findingKeys={new Set(result.findings.map((x) => x.key))} />}
+      {cuts.length >= 3 && <CutoffCard f={f} cuts={cuts} />}
+      {!focus && plain && <EffectsCard effects={effects} main={f.outcome} findingKeys={new Set(result.findings.map((x) => x.key))} />}
       {conf && (
         <div class="card stack">
           <h2>Could something else explain it?</h2>
@@ -508,14 +518,14 @@ export function FindingDetail({ k }: { k: string }) {
       {!focus && (
         <div class="card stack">
           <h2 style={{ margin: 0 }}>Why it isn't simply 99%</h2>
-          <div class="small"><b>Similar days count less.</b> {build ? 'Weeks around each start or stop are alike' : 'Neighbouring days are alike (habits come in runs, and one night is a lot like the last)'}, so {(f.test + f.other).toLocaleString()} days are worth about <b>{f.worth.toLocaleString()}</b> separate ones.</div>
+          <div class="small"><b>Similar days count less.</b> {event ? 'Weeks around each event are alike' : build ? 'Weeks around each start or stop are alike' : 'Neighbouring days are alike (habits come in runs, and one night is a lot like the last)'}, so {(f.test + f.other).toLocaleString()} days are worth about <b>{f.worth.toLocaleString()}</b> separate ones.</div>
           <div class="small"><b>Lucky pairs get pulled back.</b> {result.checked.toLocaleString()} pairs are checked, so the biggest gaps are partly luck.{shrunk ? <> The raw gap of {sizeText(f.rawGap, f.unit)} is pulled back to <b>{sizeText(f.gap, f.unit)}</b>.</> : ' This one barely moves.'}</div>
           <div class="small"><b>Size, not just direction.</b> {pct(f.sure)} sure there's some effect; {pct(f.pNotice)} sure it's at least {notice}.</div>
         </div>
       )}
       {!focus && <a class="card between" href={helpsHref(f.outcome)} style={{ color: 'inherit' }}><b>Everything that changes {lc(f.outcomeLabel)}</b><span aria-hidden="true">›</span></a>}
       <div class="row" style={{ gap: '8px', flexWrap: 'wrap' }}>
-        <a class="btn primary" href={focusLink(f.habit, f.group === 'focus' ? 'stress_same' : f.outcome)}>Make it a focused test</a>
+        {!event && <a class="btn primary" href={focusLink(f.habit, f.group === 'focus' ? 'stress_same' : f.outcome)}>Make it a focused test</a>}
         <button class="btn" onClick={archive}>{rec?.archivedOn ? 'Restore' : 'Archive'}</button>
       </div>
     </div>
@@ -588,6 +598,28 @@ function DoseCard({ f, bins }: { f: Finding; bins: import('../calc/findings').Do
       </svg>
       <div class="small">{most && most !== bins[0] ? <>Most of the gain is reached by about <b>{n(most.from)}</b>; more than that adds little.</> : 'No clear pattern by amount.'}</div>
       <div class="small muted">Days split into five groups of about the same size by {label}, each shown as the change from the lowest group (trend-adjusted).</div>
+    </div>
+  );
+}
+
+/** The same read at several cut-offs, with the one most likely to be noticeable marked. */
+function CutoffCard({ f, cuts }: { f: Finding; cuts: Cutoff[] }) {
+  const best = bestCutoff(cuts, f.better);
+  const label = sourceLabelShort(f.habit.source.slice(6));
+  const word = f.habit.rule === 'below' ? 'under' : 'at least';
+  const n = (x: number) => (Math.abs(x) >= 1000 ? x.toLocaleString('en-NZ') : String(x));
+  const now = Number(f.habit.value);
+  return (
+    <div class="card">
+      <h2>Best cut-off</h2>
+      <div class="small">{best ? <>Drawing the line at <b>{word} {n(best.value)}</b> gives the best chance of a change you'd notice ({pct(best.pNotice)}){best.value === now ? ', the cut-off used here.' : <>; this finding uses {n(now)}.</>}</> : 'No cut-off gives a change in the better direction.'}</div>
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>{label[0].toUpperCase() + label.slice(1)} {word}</th><th class="num">Gain</th><th class="num">≥ {amountText(f.notice, f.unit)}</th><th class="num opt">Days</th></tr></thead>
+        <tbody>{cuts.map((c) => (
+          <tr key={c.value} class={best && c.value === best.value ? 'main' : ''}><td>{n(c.value)}{c.value === now && <span class="main-tag">this</span>}</td><td class="num">{sizeText(c.gap, f.unit)}</td><td class="num">{pct(c.pNotice)}</td><td class="num opt">{c.test} vs {c.other}</td></tr>
+        ))}</tbody>
+      </table></div>
+      <div class="small muted">Each row is the same trend-adjusted read with a different line between yes and no days. Picking the best of several flatters it a little, so a focused test at that amount is the real check.</div>
     </div>
   );
 }

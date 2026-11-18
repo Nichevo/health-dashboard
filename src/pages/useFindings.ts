@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { get, set } from 'idb-keyval';
 import { useApp } from '../state';
 import { todayIso } from '../data/dates';
-import { bodyHabits, findAll, groupChanges, type FindingsResult, type Habit } from '../calc/findings';
+import { bodyHabits, findAll, moreHabits, groupChanges, type FindingsResult, type Habit } from '../calc/findings';
 export { findingName } from '../calc/findings';
 import { ideaSources } from '../calc/ideas';
 import { isArchived } from '../data/tests';
@@ -16,11 +16,13 @@ const SYNCED = 'hd.findings.synced';
 
 /** Your habits, then states of your body (last night's sleep, HRV, a stressful day) as starting points. */
 export function habitsFor(model: Model): Habit[] {
-  return [...ideaSources(model.cols.supplements.map((c) => c.name), model.settings), ...bodyHabits(model.testByDate, todayIso())];
+  const today = todayIso();
+  const exercises = model.cols.exercises.map((e) => ({ key: e.def.key, label: e.def.label }));
+  return [...ideaSources(model.cols.supplements.map((c) => c.name), model.settings), ...moreHabits(model.testByDate, today, exercises), ...bodyHabits(model.testByDate, today)];
 }
 
 /** Bumped when findings change shape, so an older cached copy isn't used. */
-const VERSION = 3;
+const VERSION = 4;
 
 let memo: { stamp: string; result: FindingsResult } | null = null;
 
@@ -40,7 +42,7 @@ export function useFindings(): FindingsResult | null {
       else {
         // Let the page draw first.
         await new Promise((ok) => setTimeout(ok, 30));
-        r = findAll(model.testByDate, habitsFor(model), model.tests, today, { settings: model.settings.raw });
+        r = findAll(model.testByDate, habitsFor(model), model.tests, today, { settings: model.settings.raw, events: model.lifeEvents });
         set(CACHE, { stamp, result: r }).catch(() => {});
       }
       memo = { stamp, result: r };

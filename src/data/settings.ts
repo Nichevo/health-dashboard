@@ -65,7 +65,7 @@ export interface SettingSpec {
 }
 
 /** The measures whose "smallest change you'd notice" is listed in Settings (others keep their default). */
-const NOTICE_SHOWN = ['sleep_hours_night', 'sleep_score_night', 'hrv_night', 'lowest_hr_night', 'awake_night', 'readiness_next', 'stress_same', 'daytime_hr_same', 'steps_same', 'weight_change_3', 'ketosis_next', 'net_carbs_same', 'kcal_same', 'fast_hours_same'];
+const NOTICE_SHOWN = ['sleep_hours_night', 'sleep_score_night', 'hrv_night', 'lowest_hr_night', 'awake_night', 'readiness_next', 'stress_same', 'daytime_hr_same', 'steps_same', 'weight_change_3', 'ketosis_next', 'net_carbs_same', 'kcal_same', 'fast_hours_same', 'latency_night', 'steps_next', 'bp_am_sys_next', 'glucose_avg_same', 'glucose_in_range_same'];
 
 /** Rows the app creates in a new Settings tab. Personal values start empty. */
 export const SETTING_SPECS: SettingSpec[] = [

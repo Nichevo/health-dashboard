@@ -130,6 +130,7 @@ export const NOTICE: Record<string, NoticeSpec> = {
   stress_same: { value: 15, unit: 'min', label: 'High-stress minutes' },
   daytime_hr_same: { value: 2, unit: 'bpm', label: 'Daytime heart rate' },
   steps_same: { value: 1000, unit: 'steps', label: 'Steps' },
+  steps_next: { value: 1000, unit: 'steps', label: 'Steps, next day' },
   walk_same: { value: 10, unit: 'min', label: 'Walking minutes' },
   weight_change_next: { value: 0.1, unit: 'kg', label: 'Weight, next morning' },
   weight_change_3: { value: 0.2, unit: 'kg', label: 'Weight, 3 mornings later' },
@@ -142,6 +143,7 @@ export const NOTICE: Record<string, NoticeSpec> = {
   fast_hours_same: { value: 1, unit: 'h', label: 'Fast length' },
   bp_am_sys_next: { value: 3, unit: 'mmHg', label: 'Morning systolic' },
   glucose_avg_same: { value: 0.2, unit: 'mmol/L', label: 'Average glucose' },
+  glucose_in_range_same: { value: 5, unit: '%', label: 'Glucose time in range' },
 };
 
 export const noticeKey = (outcome: string) => `notice_${outcome}`;
