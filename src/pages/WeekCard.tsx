@@ -1,4 +1,5 @@
 import { findingNews, useFindings } from './useFindings';
+import { SundayReview } from './Goals';
 import { findingHref } from './Findings';
 import { pct, sizeText } from '../calc/effect';
 import { addDays, todayIso } from '../data/dates';
@@ -79,6 +80,7 @@ export function WeekCard({ model }: { model: Model }) {
       {w.focus && (
         <div class="banner" style={{ marginTop: '12px' }}><b>One thing for next week:</b> {w.focus.text}</div>
       )}
+      {open && <SundayReview model={model} />}
     </>
   );
   return open ? (

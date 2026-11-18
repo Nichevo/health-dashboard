@@ -6,6 +6,8 @@ import { SETTINGS_TAB, defaultSettingsRows, parseSettings, type Settings } from 
 import { eveningWalkDays, sleepHours, walkMinutesByDay } from '../calc/oura';
 import { parseHistory, parseOuraDaily, parseWorkouts, toDate, type HistoryDay, type OuraDay, type Workout } from './oura';
 import { parseRoadmap, type RoadmapItem } from './roadmap';
+import { REVIEW_COLUMNS, parseReviews, reviewToRow, type Review } from './reviews';
+import { parseLabs, type LabResult } from './labs';
 import { LIFE_EVENT_COLUMNS, eventToRow, leftOutDays, parseLifeEvents, type LifeEvent } from './lifeEvents';
 import { parseGlucose, type GlucoseDay } from './glucose';
 import { FAST_COLUMNS, fastToRow, parseFasts, trackingCells, type Fast } from './fasts';
@@ -61,6 +63,9 @@ export interface Snapshot {
   /** The app's Supplement list and Supplement log tabs. */
   suppListRows?: unknown[][];
   suppLogRows?: unknown[][];
+  /** The app's Reviews (Sunday review) and Labs (blood tests) tabs. */
+  reviewRows?: unknown[][];
+  labRows?: unknown[][];
   tabs: string[];
 }
 
@@ -98,6 +103,10 @@ export interface Model {
   /** One per morning: Oura's bed and wake times, or your taps when Oura has none. */
   nights: Night[];
   supps: SuppModel;
+  /** Sunday reviews, oldest first. */
+  reviews: Review[];
+  /** Blood test results, oldest first. */
+  labs: LabResult[];
 }
 
 export interface SuppModel {
@@ -154,6 +163,8 @@ export function buildModel(snapshot: Snapshot): Model {
   const byDate = new Map(days.map((d) => [d.date, d]));
   return {
     supps,
+    reviews: parseReviews(snapshot.reviewRows ?? []),
+    labs: parseLabs(snapshot.labRows ?? []),
     snapshot,
     map,
     settings,
@@ -369,7 +380,7 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
   ]);
   // Second round: the Oura, History and Roadmap tabs, by the names in Settings.
   const names = parseSettings(settings.values ?? []).tabs;
-  const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan];
+  const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs];
   const present = [...new Set(extra.filter((t) => tabs.includes(t)))];
   // Narrow ranges for the food tabs keep the download small.
   const width: Record<string, string> = { [names.suppList]: 'A1:I', [names.suppLog]: 'A1:J', [names.fasts]: 'A1:I', [names.sleepTimes]: 'A1:E', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
@@ -398,6 +409,8 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
     sleepRows: present.includes(names.sleepTimes) ? rowsOf(names.sleepTimes) : [],
     suppListRows: present.includes(names.suppList) ? rowsOf(names.suppList) : [],
     suppLogRows: present.includes(names.suppLog) ? rowsOf(names.suppLog) : [],
+    reviewRows: present.includes(names.reviews) ? rowsOf(names.reviews) : [],
+    labRows: present.includes(names.labs) ? rowsOf(names.labs) : [],
     tabs,
   };
   await set(CACHE_KEY, snapshot).catch(() => {});
@@ -607,6 +620,17 @@ export async function addLifeEvent(sheetId: string, model: Model, e: Omit<LifeEv
 /** Sets the last day of an event that is still going. */
 export async function endLifeEvent(sheetId: string, model: Model, e: LifeEvent, to: IsoDate): Promise<void> {
   await batchUpdateValues(sheetId, [{ range: `${tab(model.settings.tabs.lifeEvents)}!C${e.row}`, values: [[to]] }]);
+}
+
+// ---- Reviews tab ----
+
+/** Saves a Sunday review, replacing an earlier one for the same week. Creates the tab the first time. */
+export async function saveReview(sheetId: string, model: Model, r: Omit<Review, 'row'>): Promise<void> {
+  const name = model.settings.tabs.reviews;
+  const created = await ensureTab(sheetId, model, name, REVIEW_COLUMNS);
+  const old = created ? undefined : model.reviews.find((x) => x.week === r.week);
+  if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:F${old.row}`, values: [reviewToRow(r)] }]);
+  else await append(sheetId, `${tab(name)}!A:F`, [reviewToRow(r)]);
 }
 
 // ---- Fasts tab ----

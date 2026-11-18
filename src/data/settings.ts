@@ -30,6 +30,10 @@ export interface Settings {
   fastMissesPerWeek: number;
   netCarbsLimit: number;
   bigDayKcal: number;
+  /** Up to 3 goal kinds, comma separated (see calc/goals). */
+  goals?: string;
+  sleepGoalHours: number;
+  strengthDaysGoal: number;
   /** Tab names, in case they're renamed in the sheet. */
   tabs: {
     ouraDaily: string;
@@ -48,6 +52,8 @@ export interface Settings {
     portions: string;
     drinks: string;
     plan: string;
+    reviews: string;
+    labs: string;
   };
   /** Status page: days after which each feed counts as due (manual) or behind (automatic). */
   due: { weight: number; food: number; ketosis: number; measures: number; oura: number; drinks: number; supplements: number };
@@ -80,6 +86,9 @@ export const SETTING_SPECS: SettingSpec[] = [
   { section: 'Key dates', key: 'baseline_start', label: 'Comparison baseline from', note: 'Sleep, activity and heart-rate tiles compare with this period', kind: 'date' },
   { section: 'Key dates', key: 'baseline_end', label: 'Comparison baseline to', note: 'Last day of the baseline period', kind: 'date' },
   { section: 'Daily targets', key: 'walk_target_min', label: 'Walking target (min/day)', note: 'Activity targets', kind: 'number', default: '45' },
+  { section: 'Goals', key: 'goals', label: 'Your goals (up to 3)', note: 'Comma separated, from: weight, walking, steps, sleep, fast, strength, carbs. Shown on Today and in the Sunday review', kind: 'text', default: 'weight, walking, sleep' },
+  { section: 'Goals', key: 'sleep_goal_hours', label: 'Sleep goal (hours asleep)', note: 'Sleep goal', kind: 'number', default: '7' },
+  { section: 'Goals', key: 'strength_days_goal', label: 'Strength days a week', note: 'Strength goal', kind: 'number', default: '4' },
   { section: 'Daily targets', key: 'steps_target', label: 'Steps target (per day)', note: 'Activity targets', kind: 'number', default: '8000' },
   { section: 'Blood pressure', key: 'bp_limit_sys', label: 'Home limit, top number', note: 'Readings at or above this are flagged', kind: 'number', default: '135' },
   { section: 'Blood pressure', key: 'bp_limit_dia', label: 'Home limit, bottom number', note: 'Readings at or above this are flagged', kind: 'number', default: '85' },
@@ -160,6 +169,9 @@ export function parseSettings(rows: unknown[][]): Settings {
     fastMissesPerWeek: Math.max(0, Math.floor(num(raw.fast_streak_misses) ?? 1)),
     netCarbsLimit: pos(raw.net_carbs_limit) ?? 50,
     bigDayKcal: pos(raw.big_day_kcal) ?? 600,
+    goals: raw.goals || undefined,
+    sleepGoalHours: pos(raw.sleep_goal_hours) ?? 7,
+    strengthDaysGoal: pos(raw.strength_days_goal) ?? 4,
     tabs: {
       ouraDaily: raw['tab.oura_daily'] || 'Oura Daily',
       ouraWorkouts: raw['tab.oura_workouts'] || 'Oura Workouts',
@@ -177,6 +189,8 @@ export function parseSettings(rows: unknown[][]): Settings {
       portions: raw['tab.portions'] || 'Portion feed',
       drinks: raw['tab.drinks'] || 'My Water',
       plan: raw['tab.plan'] || 'Plan',
+      reviews: raw['tab.reviews'] || 'Reviews',
+      labs: raw['tab.labs'] || 'Labs',
     },
     due: {
       weight: pos(raw.due_weight_days) ?? 1,
