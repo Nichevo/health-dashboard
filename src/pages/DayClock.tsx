@@ -27,6 +27,8 @@ const C = 150;
 const R_FOOD = 120;
 const R_SLEEP = 84;
 const W = 20;
+/** Thin track just outside the fasting ring for the time still to go to the target. */
+const R_AHEAD = R_FOOD + W / 2 + 6;
 
 /** Point on a ring for a sheet serial (its clock time; midnight at the top). */
 function pt(s: number, r: number): [number, number] {
@@ -60,7 +62,10 @@ export function DayClockCard({ model, now, onEnd }: { model: Model; now: number;
   const run = runningFast(model.fasts);
   const target = run ? run.target ?? goal : null;
   const targetAt = run && target != null ? run.start + target / 24 : null;
-  const win = clockWindow(now, targetAt);
+  const win = clockWindow(now);
+  // The rest of the fast, to the target, goes on a thin track outside the ring, so it can run past
+  // midnight without hiding the last 24 hours.
+  const ahead = targetAt != null && targetAt > now ? { a: now, b: Math.min(targetAt, now + 1 - 0.5 / 24) } : null;
   const parts = spans(model.fasts, model.nights, win.from, win.to, now, goal);
   const night = lastNight(model.nights, now);
   const open = openBedTap(model, now);
@@ -85,12 +90,12 @@ export function DayClockCard({ model, now, onEnd }: { model: Model; now: number;
   const ticks = Array.from({ length: 24 }, (_, h) => {
     const s = h / 24;
     const major = h % 6 === 0;
-    const [x1, y1] = pt(s, R_FOOD + 14);
-    const [x2, y2] = pt(s, R_FOOD + (major ? 22 : 18));
+    const [x1, y1] = pt(s, R_FOOD + 22);
+    const [x2, y2] = pt(s, R_FOOD + (major ? 31 : 27));
     return <line key={h} x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--muted)" stroke-width={major ? 2 : 1} />;
   });
   const labels = ([[0, 'midnight'], [6, '6 am'], [12, 'noon'], [18, '6 pm']] as const).map(([h, text]) => {
-    const [x, y] = pt(h / 24, R_FOOD + 36);
+    const [x, y] = pt(h / 24, R_FOOD + 44);
     return <text key={h} x={x} y={y} text-anchor="middle" dominant-baseline="middle" font-size="11" font-weight="600" fill="var(--muted)">{text}</text>;
   });
   const [nx, ny] = pt(now, R_FOOD);
@@ -112,14 +117,16 @@ export function DayClockCard({ model, now, onEnd }: { model: Model; now: number;
     <>
       <div class="card stack" style={{ gap: '10px', alignItems: 'center' }}>
         <div class="day-clock">
-          <svg viewBox="-34 -18 368 336" role="img" aria-label={`Last 24 hours, midnight at the top. Outer ring fasting, inner ring sleep: ${describe || 'nothing logged yet'}`}>
+          <svg viewBox="-46 -30 392 360" role="img" aria-label={`Last 24 hours, midnight at the top. Outer ring fasting, inner ring sleep: ${describe || 'nothing logged yet'}`}>
             <circle cx={C} cy={C} r={R_FOOD} fill="none" stroke="var(--grid)" stroke-width={W} />
             <circle cx={C} cy={C} r={R_SLEEP} fill="none" stroke="var(--grid)" stroke-width={W} />
             {ticks}
             {labels}
-            {(['fast', 'target'] as const).flatMap((k) => ring(k).map((p, i) => <path key={`${k}${i}`} d={arc(p.a, p.b, R_FOOD)} fill="none" stroke={COLORS[k]} stroke-width={W} />))}
+            {ring('fast').map((p, i) => <path key={`f${i}`} d={arc(p.a, p.b, R_FOOD)} fill="none" stroke={COLORS.fast} stroke-width={W} />)}
+            {ahead && <path d={arc(ahead.a, ahead.b, R_AHEAD)} fill="none" stroke={COLORS.target} stroke-width="7" stroke-linecap="round" />}
+            {ahead && targetAt != null && ahead.b === targetAt && (() => { const [x, y] = pt(targetAt, R_AHEAD); return <circle cx={x} cy={y} r="5" fill="var(--card)" stroke="var(--fast-ring)" stroke-width="2.5" />; })()}
             {(['bed', 'sleep'] as const).flatMap((k) => ring(k).map((p, i) => <path key={`${k}${i}`} d={arc(p.a, p.b, R_SLEEP)} fill="none" stroke={COLORS[k]} stroke-width={W} />))}
-            {ends(ring('fast').concat(ring('target')), R_FOOD, 'var(--fast-ring)', now, win.from)}
+            {ends(ring('fast'), R_FOOD, 'var(--fast-ring)', now, win.from)}
             {ends(ring('bed'), R_SLEEP, 'var(--sleep-ring)', now, win.from)}
             <circle cx={nx} cy={ny} r="8" fill="var(--ink)" stroke="var(--card)" stroke-width="3" />
           </svg>
@@ -139,10 +146,10 @@ export function DayClockCard({ model, now, onEnd }: { model: Model; now: number;
             )}
           </div>
         </div>
-        <div class="small muted" style={{ fontWeight: 500 }}>Last 24 hours · now {timeOf(now)}</div>
+        <div class="small muted" style={{ fontWeight: 500 }}>Last 24 hours up to now ({timeOf(now)})</div>
         <div class="clock-legend">
           <span><i style={{ background: 'var(--fast-ring)' }} />Outer: fasting</span>
-          <span><i style={{ background: 'var(--fast-light)' }} />Still to target</span>
+          <span><i style={{ background: 'var(--fast-light)' }} />Outer line: still to target</span>
           <span><i style={{ background: 'var(--sleep-ring)' }} />Inner: asleep</span>
           <span><i style={{ background: 'var(--sleep-light)' }} />In bed, awake</span>
         </div>
