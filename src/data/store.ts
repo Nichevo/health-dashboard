@@ -224,6 +224,9 @@ function mergeOura(days: DayRow[], oura: OuraModel): void {
     const next = oura.byDate.get(addDays(d.date, 1));
     if (next?.dozes != null) d.f['oura.doze'] = next.dozes > 0 ? 1 : 0;
     if (o?.tempDev != null) d.f['oura.tempDev'] = o.tempDev;
+    // Bedtime that evening (the night ending on the next date), as minutes after noon so past midnight sorts last.
+    const bed = eveningMin(next?.bedtime);
+    if (bed != null && next?.nightOk !== false) d.f['oura.bedEve'] = bed;
     if (o?.wake) {
       // Wake time vs the median of the 28 mornings before (needs 10 of them).
       const prior: number[] = [];
@@ -272,6 +275,10 @@ function mergeFood(days: DayRow[], food: FoodModel, bigDayKcal: number): void {
   for (const d of days) {
     const fh = fastHours(d);
     if (fh != null) d.f['fast.hours'] = fh;
+    // Eating window: first meal (broke fast) to last meal (fast start), same day.
+    const first = toMin(d.f.fastEnd);
+    const last = toMin(d.f.fastStart);
+    if (first != null && last != null && last > first) d.f['day.eatHours'] = Math.round(((last - first) / 60) * 10) / 10;
     const fd = food.byDate.get(d.date);
     if (fd) {
       Object.assign(d.f, { 'food.netCarbs': fd.netCarbs, 'food.fibre': fd.fibre, 'food.kcal': fd.kcal });

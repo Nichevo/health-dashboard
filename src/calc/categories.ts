@@ -2,7 +2,7 @@
 import { isBodySource } from './findings';
 
 export const MEASURE_CATS = ['Sleep', 'Weight', 'Ketosis', 'Heart and stress', 'Activity', 'Food', 'Glucose'] as const;
-export const HABIT_CATS = ['Your body', 'Supplements', 'Exercise and walking', 'Food and fasting', 'Drinks', 'Evening'] as const;
+export const HABIT_CATS = ['Your body', 'Supplements', 'Exercise and walking', 'Food and fasting', 'Drinks', 'Evening and bedtime', 'Weekends and events'] as const;
 export type MeasureCat = (typeof MEASURE_CATS)[number];
 export type HabitCat = (typeof HABIT_CATS)[number];
 
@@ -21,7 +21,8 @@ export function habitCat(source: string): HabitCat {
   if (source.startsWith('supp:')) return 'Supplements';
   if (source.startsWith('ex:') || /oura\.(walkMin|steps|eveningWalk)/.test(source)) return 'Exercise and walking';
   if (source.startsWith('field:drink.')) return 'Drinks';
-  if (/oura\.doze|day\.biteToBed/.test(source)) return 'Evening';
+  if (/oura\.(doze|bedEve|wakeOffMin)|day\.biteToBed/.test(source)) return 'Evening and bedtime';
+  if (source.startsWith('dow:') || source.startsWith('event:')) return 'Weekends and events';
   return 'Food and fasting';
 }
 

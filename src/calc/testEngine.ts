@@ -1,5 +1,5 @@
 import { addDays, todayIso, type IsoDate } from '../data/dates';
-import { TRACKING_FIELDS } from '../data/fields';
+import { DEFAULT_EXERCISES, TRACKING_FIELDS } from '../data/fields';
 import type { DayRow } from '../data/tracking';
 import type { Rule, TestDef } from '../data/tests';
 import { mean, stdev } from './stats';
@@ -53,6 +53,7 @@ export const OUTCOMES: OutcomeDef[] = [
   { id: 'stress_same', label: 'High-stress minutes that day', better: 'lower', unit: 'min', value: (b, d) => numAt(b, d, 'oura.stressMin') },
   { id: 'daytime_hr_same', label: 'Daytime heart rate that day', better: 'lower', unit: 'bpm', value: (b, d) => numAt(b, d, 'oura.daytimeHr') },
   { id: 'steps_same', label: 'Steps that day', better: 'higher', value: (b, d) => numAt(b, d, 'oura.steps') },
+  { id: 'steps_next', label: 'Steps next day', better: 'higher', value: (b, d) => numAt(b, addDays(d, 1), 'oura.steps') },
   { id: 'walk_same', label: 'Walking minutes that day', better: 'higher', unit: 'min', value: (b, d) => numAt(b, d, 'oura.walkMin') },
   // From the food tabs (merged into each day as food.* and drink.*).
   { id: 'net_carbs_same', label: 'Net carbs that day', better: 'lower', unit: 'g', value: (b, d) => numAt(b, d, 'food.netCarbs') },
@@ -88,6 +89,7 @@ export const OURA_SOURCES: { key: string; label: string }[] = [
   { key: 'oura.doze', label: 'Evening doze before that night (Oura)' },
   { key: 'oura.wakeOffMin', label: 'Wake time, minutes off your usual (Oura)' },
   { key: 'oura.tempDev', label: 'Skin temperature vs normal, °C (Oura)' },
+  { key: 'oura.bedEve', label: 'Bedtime that evening, minutes after noon (Oura)' },
 ];
 
 /** Food and drink values merged into each Tracking day, usable as test sources. */
@@ -104,6 +106,7 @@ export const FOOD_SOURCES: { key: string; label: string; kind: 'flag' | 'number'
   { key: 'food.creamKcal', label: 'Cream coffee kcal', kind: 'number' },
   { key: 'fast.hours', label: 'Fast hours', kind: 'number' },
   { key: 'day.biteToBed', label: 'Last bite to bed, hours', kind: 'number' },
+  { key: 'day.eatHours', label: 'Eating window, hours (first to last meal)', kind: 'number' },
   { key: 'glucose.avg', label: 'Average glucose (CGM)', kind: 'number' },
   { key: 'glucose.high', label: 'Highest glucose (CGM)', kind: 'number' },
 ];
@@ -118,6 +121,8 @@ export function sourceOptions(supplements: string[]): SourceOption[] {
   return [
     ...supplements.map((s) => ({ id: `supp:${s}`, label: s, kind: 'flag' as const })),
     { id: 'ex:any', label: 'Any strength exercise done', kind: 'flag' as const },
+    ...DEFAULT_EXERCISES.map((e) => ({ id: `ex:${e.key}`, label: `${e.label} done`, kind: 'flag' as const })),
+    { id: 'dow:weekend', label: 'Weekend (Saturday or Sunday)', kind: 'flag' as const },
     ...TRACKING_FIELDS.filter((f) => f.kind !== 'text').map((f) => ({ id: `field:${f.key}`, label: f.label, kind: f.kind === 'time' ? ('time' as const) : ('number' as const) })),
     ...OURA_SOURCES.map((o) => ({ id: `field:${o.key}`, label: o.label, kind: o.key === 'oura.eveningWalk' || o.key === 'oura.doze' ? ('flag' as const) : ('number' as const) })),
     ...FOOD_SOURCES.map((o) => ({ id: `field:${o.key}`, label: o.label, kind: o.kind })),
@@ -160,7 +165,9 @@ export function matches(day: DayRow | undefined, source: string, rule: Rule | ''
   if (!day) return null;
   const [kind, key] = [source.slice(0, source.indexOf(':')), source.slice(source.indexOf(':') + 1)];
   if (kind === 'supp') return day.supps[key] ?? null;
-  if (kind === 'ex') return Object.values(day.ex).some((e) => (e.actual ?? 0) > 0);
+  if (kind === 'ex') return key === 'any' ? Object.values(day.ex).some((e) => (e.actual ?? 0) > 0) : (day.ex[key]?.actual ?? 0) > 0;
+  // Day of the week: "dow:weekend" is Saturday and Sunday.
+  if (kind === 'dow') return key === 'weekend' ? [0, 6].includes(new Date(`${day.date}T12:00:00Z`).getUTCDay()) : null;
   // Planned days: "days:<what>" with rule on_dates and a list of dates.
   if (kind === 'days') return dateList(value).includes(day.date);
   const v = day.f[key];

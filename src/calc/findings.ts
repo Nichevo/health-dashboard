@@ -2,6 +2,7 @@ import { addDays, type IsoDate } from '../data/dates';
 import type { DayRow } from '../data/tracking';
 import { isArchived, type Rule, type TestDef } from '../data/tests';
 import { FINDING_METHOD, type FindingGroup, type FindingRecord } from '../data/findings';
+import type { LifeEvent } from '../data/lifeEvents';
 import { OUTCOMES, matches, type OutcomeDef } from './testEngine';
 import { IDEA_OUTCOMES, type IdeaSource } from './ideas';
 import { mean, phi, stdev } from './stats';
@@ -45,10 +46,12 @@ export interface Habit extends IdeaSource {
  * How a finding was read:
  *  - daily: a habit on a day vs days without it (trend-adjusted);
  *  - body: the same, starting from a state of your body (last night's sleep, HRV, a stressful day);
- *  - buildup: weeks of taking something regularly, read around each time you started or stopped.
+ *  - buildup: weeks of taking something regularly, read around each time you started or stopped;
+ *  - later: a habit 2 or 3 days before, on days you didn't do it since (a delayed effect);
+ *  - event: the 2 weeks after a life event (sick, travel, holiday…) against the 4 weeks before it.
  */
-export type FindingKind = 'daily' | 'body' | 'buildup';
-export const KIND_LABEL: Record<FindingKind, string> = { daily: 'Day to day', body: 'Your body', buildup: 'Build-up' };
+export type FindingKind = 'daily' | 'body' | 'buildup' | 'later' | 'event';
+export const KIND_LABEL: Record<FindingKind, string> = { daily: 'Day to day', body: 'Your body', buildup: 'Build-up', later: 'Days later', event: 'Life events' };
 
 export interface Era {
   label: string;
@@ -227,13 +230,22 @@ function series(def: OutcomeDef, dates: IsoDate[], byDate: Map<IsoDate, DayRow>)
 }
 
 /** Works out each outcome's series once, for every finding to share. */
-/** Ideas' outcomes plus delayed reads for weight and ketosis, where effects can take 2 or 3 days to show. */
-export const DAILY_OUTCOMES = [...IDEA_OUTCOMES, 'weight_change_3', 'ketosis_2'];
+/**
+ * Ideas' outcomes, delayed reads for weight and ketosis (effects can take 2 or
+ * 3 days to show), and the rest of the day and next day: readiness, time to
+ * fall asleep, daytime heart rate, next-day steps, what you ate, and glucose.
+ */
+export const DAILY_OUTCOMES = [...IDEA_OUTCOMES, 'weight_change_3', 'ketosis_2', 'readiness_next', 'latency_night', 'daytime_hr_same', 'steps_next', 'net_carbs_same', 'kcal_same', 'glucose_avg_same', 'glucose_in_range_same'];
+/** What a habit 2 or 3 days before is read against. */
+export const LATER_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'readiness_next', 'stress_same', 'weight_change_next', 'ketosis_next'];
+export const LAGS = [2, 3];
+/** What the weeks after a life event are read against (plain values). */
+export const EVENT_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'readiness_next', 'stress_same', 'steps_same'];
 /** What a body state is read against: the rest of that day, that night and next morning. */
 export const BODY_OUTCOMES = ['stress_same', 'daytime_hr_same', 'steps_same', 'walk_same', 'net_carbs_same', 'kcal_same', 'sleep_score_night', 'sleep_hours_night', 'hrv_night', 'weight_change_next', 'ketosis_next'];
 /** What build-ups are read against: slow-moving measures, as plain values (not trend-adjusted). */
 export const BUILDUP_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'awake_night', 'stress_same', 'readiness_next', 'ketosis_next'];
-export const FINDING_OUTCOMES = [...new Set([...DAILY_OUTCOMES, ...BODY_OUTCOMES, ...BUILDUP_OUTCOMES])];
+export const FINDING_OUTCOMES = [...new Set([...DAILY_OUTCOMES, ...BODY_OUTCOMES, ...BUILDUP_OUTCOMES, ...LATER_OUTCOMES, ...EVENT_OUTCOMES])];
 
 export function prepare(byDate: Map<IsoDate, DayRow>, today: IsoDate, outcomeIds = FINDING_OUTCOMES, settings?: Record<string, string>, tau?: number): Prepared {
   const dates = dateRange(byDate, today);
@@ -329,7 +341,7 @@ export function settle(e: Effect, p: Prepared): Effect {
   const helps = (size.gap > 0) === (e.better === 'higher');
   const score = (Math.abs(size.gap) / (e.sd || 1)) * (size.sure - 0.5) * 2 * (0.5 + size.pNotice);
   let group: FindingGroup | null = null;
-  if (e.kind === 'buildup') {
+  if (e.kind === 'buildup' || e.kind === 'event') {
     const agree = e.eras.filter((x) => Math.sign(x.gap ?? 0) === Math.sign(size.gap)).length;
     if (e.eras.length >= 3 && size.pNotice >= WORTH_NOTICE && agree / e.eras.length >= 2 / 3) group = 'confirmed';
     else if (size.sure >= SMALL_SURE && size.pNotice < SMALL_NOTICE) group = 'small';
@@ -357,13 +369,24 @@ const pct = (a: number, b: number) => `${Math.round((a / b) * 100)}%`;
 
 const BODY_FIELDS = ['oura.sleepHours', 'oura.sleepScore', 'oura.hrv', 'oura.stressMin'];
 export const isBodySource = (source: string) => BODY_FIELDS.some((f) => source === `field:${f}`);
-/** Outcomes that just restate the starting state (or follow from it by definition). */
+/** Outcomes that just restate the habit or starting state (or follow from it by definition). */
 const BODY_SKIP: Record<string, string[]> = {
   'field:oura.sleepHours': ['sleep_hours_night'],
   'field:oura.sleepScore': ['sleep_score_night'],
   'field:oura.hrv': ['hrv_night'],
   'field:oura.stressMin': ['stress_same', 'daytime_hr_same'],
+  'field:oura.steps': ['steps_same', 'walk_same'],
+  'field:oura.walkMin': ['steps_same', 'walk_same'],
+  'field:oura.eveningWalk': ['steps_same', 'walk_same'],
+  'field:food.netCarbs': ['net_carbs_same'],
+  'field:food.kcal': ['kcal_same', 'calories_same'],
+  'field:food.bigDay': ['kcal_same', 'calories_same'],
+  'field:fast.hours': ['fast_hours_same'],
+  'field:day.eatHours': ['fast_hours_same'],
+  'field:ketosis': ['ketosis_same', 'ketosis_next', 'ketosis_2'],
 };
+/** Outcomes a habit isn't read against. Glucose habits skip every glucose outcome. */
+export const skipFor = (source: string): string[] => (source.startsWith('field:glucose.') ? ['glucose_avg_same', 'glucose_in_range_same', 'glucose_high_same', 'glucose_low_same'] : BODY_SKIP[source] ?? []);
 
 function quantile(xs: number[], q: number): number | null {
   if (xs.length < 60) return null;
@@ -382,7 +405,7 @@ export function bodyHabits(byDate: Map<IsoDate, DayRow>, today: IsoDate): Habit[
   const add = (source: string, rule: Rule, value: number | null, name: (v: string) => string, phrase: (v: string) => string) => {
     if (value == null) return;
     const v = String(value);
-    out.push({ source, rule, value: v, name: name(v), phrase: phrase(v), outcomes: BODY_OUTCOMES.filter((o) => !(BODY_SKIP[source] ?? []).includes(o)) });
+    out.push({ source, rule, value: v, name: name(v), phrase: phrase(v), outcomes: BODY_OUTCOMES.filter((o) => !skipFor(source).includes(o)) });
   };
   const q4 = (x: number | null) => (x == null ? null : Math.round(x * 4) / 4);
   const r = (x: number | null, to = 1) => (x == null ? null : Math.round(x / to) * to);
@@ -392,6 +415,63 @@ export function bodyHabits(byDate: Map<IsoDate, DayRow>, today: IsoDate): Habit[
   add('field:oura.sleepScore', 'at_least', r(quantile(vals('oura.sleepScore'), 2 / 3)), (v) => `Sleep score ${v}+`, (v) => `had a sleep score of ${v}+ the night before`);
   add('field:oura.hrv', 'at_least', r(quantile(vals('oura.hrv'), 2 / 3)), (v) => `High HRV night (${v} ms+)`, (v) => `had HRV of ${v} ms+ the night before`);
   add('field:oura.stressMin', 'at_least', r(quantile(vals('oura.stressMin'), 2 / 3), 5), (v) => `Stressful day (${v}+ min)`, (v) => `had ${v}+ high-stress minutes`);
+  return out;
+}
+
+// ---------- more habits, with cut-offs from your own data ----------
+
+/** "22:45" from minutes after noon. */
+const eveClock = (n: number) => {
+  const t = (Math.round(n) + 12 * 60) % (24 * 60);
+  return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+};
+
+/**
+ * Habits beyond the ones you log by name: bedtime, waking on time, first meal
+ * and eating window, a high-ketosis morning, each strength exercise, low-step
+ * and calorie days, glucose spikes, 24 h+ fasts and weekends. Cut-offs that
+ * depend on you (early bedtime, a low-step day) are your own top or bottom
+ * third over the last year.
+ */
+export function moreHabits(byDate: Map<IsoDate, DayRow>, today: IsoDate, exercises: { key: string; label: string }[] = []): Habit[] {
+  const from = addDays(today, -365);
+  const days = [...byDate.values()].filter((d) => d.date < today);
+  const vals = (k: string, all = false) => days.filter((d) => all || d.date >= from).map((d) => d.f[k]).filter((v): v is number => typeof v === 'number');
+  const q = (xs: number[], at: number, to: number, min = 60) => {
+    if (xs.length < min) return null;
+    const s = [...xs].sort((a, b) => a - b);
+    return Math.round(s[Math.min(s.length - 1, Math.floor(at * s.length))] / to) * to;
+  };
+  const out: Habit[] = [];
+  const add = (source: string, rule: Rule, value: number | string | null, name: string, phrase: string) => {
+    if (value == null) return;
+    out.push({ source, rule, value: String(value), name, phrase });
+  };
+  const bed = vals('oura.bedEve');
+  const early = q(bed, 1 / 3, 15);
+  const late = q(bed, 2 / 3, 15);
+  if (early != null) add('field:oura.bedEve', 'below', early, `In bed before ${eveClock(early)}`, `went to bed before ${eveClock(early)}`);
+  if (late != null && late !== early) add('field:oura.bedEve', 'at_least', late, `In bed ${eveClock(late)} or later`, `went to bed at ${eveClock(late)} or later`);
+  if (vals('oura.wakeOffMin').length >= 60) add('field:oura.wakeOffMin', 'below', 30, 'Up within 30 min of usual', 'woke within 30 minutes of your usual time');
+  add('field:fastEnd', 'after_time', '12:00', 'First meal after 12:00', 'had your first meal after 12:00');
+  const win = q(vals('day.eatHours'), 1 / 3, 0.5);
+  if (win != null && win > 0) add('field:day.eatHours', 'below', win, `Eating window under ${win} h`, `ate within ${win} hours`);
+  const ket = q(vals('ketosis', true), 2 / 3, 0.1);
+  if (ket != null && ket > 0) add('field:ketosis', 'at_least', Math.round(ket * 10) / 10, `Ketosis ${Math.round(ket * 10) / 10}+ that morning`, `had ketosis of ${Math.round(ket * 10) / 10}+ that morning`);
+  for (const e of exercises) {
+    if (days.some((d) => (d.ex[e.key]?.actual ?? 0) > 0)) add(`ex:${e.key}`, 'marked', '', e.label, `did ${e.label.toLowerCase()}`);
+  }
+  const steps = q(vals('oura.steps'), 1 / 3, 500);
+  if (steps != null && steps > 0) add('field:oura.steps', 'below', steps, `Under ${steps.toLocaleString('en-NZ')} steps`, `did under ${steps.toLocaleString('en-NZ')} steps`);
+  const kcal = vals('food.kcal');
+  const hiK = q(kcal, 2 / 3, 100);
+  const loK = q(kcal, 1 / 3, 100);
+  if (hiK != null) add('field:food.kcal', 'at_least', hiK, `${hiK.toLocaleString('en-NZ')}+ kcal day`, `ate ${hiK.toLocaleString('en-NZ')} kcal or more`);
+  if (loK != null && loK !== hiK) add('field:food.kcal', 'below', loK, `Under ${loK.toLocaleString('en-NZ')} kcal day`, `ate under ${loK.toLocaleString('en-NZ')} kcal`);
+  const spike = q(vals('glucose.high', true), 2 / 3, 0.5, 20);
+  if (spike != null) add('field:glucose.high', 'at_least', Math.max(7.8, spike), `Glucose spike (${Math.max(7.8, spike)}+)`, `had glucose reach ${Math.max(7.8, spike)} mmol/L or more`);
+  add('field:fast.hours', 'at_least', 24, 'Fast 24 h+', 'fasted 24 hours or more');
+  add('dow:weekend', 'marked', '', 'Weekend', 'it was a weekend');
   return out;
 }
 
@@ -497,6 +577,8 @@ export function buildUpWeeks(p: Prepared, h: Habit, outcomeId: string): { start:
 /** Which kind of read a saved finding key is. */
 export function kindOfKey(key: string): FindingKind {
   if (key.includes('~build>')) return 'buildup';
+  if (key.includes('~event>')) return 'event';
+  if (/~lag\d>/.test(key)) return 'later';
   return isBodySource(key.split('|')[0]) ? 'body' : 'daily';
 }
 
@@ -514,11 +596,129 @@ export function habitEffects(p: Prepared, h: Habit, tests: TestDef[]): Effect[] 
   const hAcf = habitAcf(on);
   const out: Effect[] = [];
   for (const oid of p.outcomes.keys()) {
-    if ((BODY_SKIP[h.source] ?? []).includes(oid)) continue;
+    if (skipFor(h.source).includes(oid)) continue;
     const e = readEffect(p, h, oid, on, focusedFor(tests, h, oid, p.today), hAcf);
     if (e && e.group !== 'focus') out.push(e);
   }
   return out.sort((a, b) => b.sure - a.sure);
+}
+
+// ---------- days later: a delayed effect ----------
+
+/**
+ * The habit `lag` days before each day, counted only when you didn't do it
+ * on the days since, so a habit done in runs doesn't simply repeat the
+ * same-day effect.
+ */
+export function laggedSeries(on: (boolean | null)[], lag: number): (boolean | null)[] {
+  return on.map((_, i) => {
+    if (i < lag || on[i - lag] == null) return null;
+    for (let j = i - lag + 1; j <= i; j++) if (on[j] !== false) return null;
+    return on[i - lag];
+  });
+}
+
+export const laterHabit = (h: Habit, lag: number): Habit => ({ ...h, name: `${h.name}, ${lag} days before`, phrase: `${h.phrase} ${lag} days before (and not since)` });
+
+export function readLater(p: Prepared, h: Habit, outcomeId: string, on: (boolean | null)[], lag: number): Effect | null {
+  const lo = laggedSeries(on, lag);
+  const e = readEffect(p, laterHabit(h, lag), outcomeId, lo);
+  if (!e || e.group === 'focus') return null;
+  return { ...e, key: `${habitKey(h)}~lag${lag}>${outcomeId}`, kind: 'later' };
+}
+
+// ---------- life events: the weeks after ----------
+
+const EVENT_BEFORE = 28;
+const EVENT_AFTER = 14;
+const EVENT_MIN = 7;
+
+export const eventHabit = (kind: string): Habit => ({ source: `event:${kind}`, rule: 'marked', value: '', name: `After ${kind.toLowerCase()}`, phrase: `were in the 2 weeks after ${kind.toLowerCase()}` });
+
+/**
+ * Each finished life event of one kind: the 2 weeks after it ended against
+ * the 4 weeks before it started, on plain values. Each event is one check,
+ * like each start or stop of a build-up.
+ */
+export function readEventEffect(p: Prepared, kind: string, events: LifeEvent[], outcomeId: string): Effect | null {
+  const o = outcomeOf(p, outcomeId);
+  if (!o) return null;
+  const eras: Era[] = [];
+  const after: number[] = [];
+  const before: number[] = [];
+  const infl = inflationOf(STEP_ACF, o.rawAcf);
+  for (const ev of events) {
+    if (ev.kind !== kind || !ev.to) continue;
+    const a = p.index.get(ev.from);
+    const b = p.index.get(addDays(ev.to, 1));
+    if (a == null || b == null || b + EVENT_AFTER > p.dates.length) continue;
+    const pre = o.raw.slice(Math.max(0, a - EVENT_BEFORE), a).filter((v): v is number => v != null);
+    const post = o.raw.slice(b, b + EVENT_AFTER).filter((v): v is number => v != null);
+    if (pre.length < EVENT_MIN || post.length < EVENT_MIN) continue;
+    const w = welch(post, pre);
+    if (w.gap == null || !w.se) continue;
+    eras.push({ label: `${kind} ${monthYear(ev.from)}`, from: p.dates[Math.max(0, a - EVENT_BEFORE)], to: p.dates[b + EVENT_AFTER - 1], gap: w.gap, se: w.se * Math.sqrt(infl), test: post.length, other: pre.length, worth: Math.round((post.length + pre.length) / infl) });
+    after.push(...post);
+    before.push(...pre);
+  }
+  if (!eras.length) return null;
+  const pooled = pool(eras.map((e) => ({ ...e, test: Math.max(e.test, 5), other: Math.max(e.other, 5) })));
+  if (!pooled) return null;
+  let se = Math.abs(pooled.gap / (pooled.z || 1e-9));
+  if (eras.length >= 3) se = Math.max((stdev(eras.map((e) => e.gap!)) ?? 0) / Math.sqrt(eras.length), se);
+  const h = eventHabit(kind);
+  const e: Effect = {
+    key: `${habitKey(h)}~event>${outcomeId}`, kind: 'event', habit: h, outcome: outcomeId, outcomeLabel: o.def.label, unit: o.def.unit ?? '', better: o.def.better,
+    ...NO_SIZE, group: null, sure: 0.5, helps: false, gap: pooled.gap, rawGap: pooled.gap, rawSe: se, sd: o.rawSd, inflation: infl, worth: eras.reduce((x, y) => x + y.worth, 0),
+    testMean: mean(after), otherMean: mean(before), test: after.length, other: before.length, eras, change: null, score: 0,
+  };
+  return settle(e, p);
+}
+
+// ---------- the best cut-off ----------
+
+export interface Cutoff {
+  value: number;
+  gap: number;
+  sure: number;
+  pNotice: number;
+  test: number;
+  other: number;
+}
+
+const nice = (x: number) => {
+  const m = Math.abs(x);
+  const step = m >= 2000 ? 500 : m >= 200 ? 50 : m >= 50 ? 5 : m >= 10 ? 1 : m >= 2 ? 0.5 : 0.1;
+  return Math.round(x / step) * step;
+};
+
+/**
+ * For an amount habit, the same read at several cut-offs (your 20th to 80th
+ * percentile), so you can see where the line is best drawn. Each cut-off is
+ * pulled back for luck the same way; picking the best of several still
+ * flatters it a little.
+ */
+export function cutoffs(p: Prepared, h: Habit, outcomeId: string): Cutoff[] {
+  if (!h.source.startsWith('field:') || h.and || (h.rule !== 'at_least' && h.rule !== 'below')) return [];
+  const key = h.source.slice(6);
+  const xs = p.dates.map((d) => p.byDate.get(d)?.f[key]).filter((v): v is number => typeof v === 'number').sort((a, b) => a - b);
+  if (xs.length < 60) return [];
+  const values = [...new Set([0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].map((q) => nice(xs[Math.floor(q * xs.length)])).concat(Number(h.value)))].filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  const out: Cutoff[] = [];
+  for (const v of values) {
+    const hv = { ...h, value: String(v) };
+    const e = readEffect(p, hv, outcomeId, habitSeries(p.dates, p.byDate, hv));
+    if (!e || e.group === 'focus' || !e.rawSe) continue;
+    out.push({ value: v, gap: e.gap, sure: e.sure, pNotice: e.pNotice, test: e.test, other: e.other });
+  }
+  return out;
+}
+
+/** The cut-off most likely to give a noticeable change in the better direction; when about as likely, the bigger change. */
+export function bestCutoff(cs: Cutoff[], better: 'higher' | 'lower'): Cutoff | null {
+  const good = cs.filter((c) => (c.gap > 0) === (better === 'higher'));
+  const rank = (c: Cutoff) => Math.round(c.pNotice * 50) * 1e6 + Math.abs(c.gap) / (Math.abs(c.gap) + 1);
+  return good.length ? good.reduce((a, b) => (rank(b) > rank(a) ? b : a)) : null;
 }
 
 export interface FindingsResult {
@@ -531,20 +731,21 @@ export interface FindingsResult {
   tau: number;
 }
 
-export function findAll(byDate: Map<IsoDate, DayRow>, habits: Habit[], tests: TestDef[], today: IsoDate, opts: { p?: Prepared; settings?: Record<string, string> } = {}): FindingsResult {
+export function findAll(byDate: Map<IsoDate, DayRow>, habits: Habit[], tests: TestDef[], today: IsoDate, opts: { p?: Prepared; settings?: Record<string, string>; events?: LifeEvent[] } = {}): FindingsResult {
   const p = opts.p ?? prepare(byDate, today, FINDING_OUTCOMES, opts.settings);
   if (opts.settings) p.settings = opts.settings;
   p.tau = undefined;
   // First pass: every pair, unshrunk, so the spread of all of them can be measured.
   const all: Effect[] = [];
-  const checkedBy: Record<FindingKind, number> = { daily: 0, body: 0, buildup: 0 };
+  const checkedBy: Record<FindingKind, number> = { daily: 0, body: 0, buildup: 0, later: 0, event: 0 };
   for (const h of habits) {
     const on = habitSeries(p.dates, byDate, h);
     const hAcf = habitAcf(on);
     let focusDone = false;
     const kind: FindingKind = isBodySource(h.source) ? 'body' : 'daily';
+    const skip = skipFor(h.source);
     for (const oid of h.outcomes ?? DAILY_OUTCOMES) {
-      if (!p.outcomes.has(oid)) continue;
+      if (!p.outcomes.has(oid) || skip.includes(oid)) continue;
       checkedBy[kind]++;
       const e = readEffect(p, h, oid, on, focusedFor(tests, h, oid, today), hAcf);
       if (!e) continue;
@@ -555,6 +756,29 @@ export function findAll(byDate: Map<IsoDate, DayRow>, habits: Habit[], tests: Te
         e.key = `${habitKey(h)}>*`;
       }
       all.push(e);
+    }
+  }
+  // Days later: your own habits (not body states, weekends or combinations), 2 and 3 days on.
+  for (const h of habits) {
+    if (h.and || isBodySource(h.source) || h.source.startsWith('dow:')) continue;
+    const on = habitSeries(p.dates, byDate, h);
+    const skip = skipFor(h.source);
+    for (const lag of LAGS) {
+      for (const oid of LATER_OUTCOMES) {
+        if (skip.includes(oid)) continue;
+        checkedBy.later++;
+        const e = readLater(p, h, oid, on, lag);
+        if (e) all.push(e);
+      }
+    }
+  }
+  // Life events: the 2 weeks after each kind, against the 4 weeks before.
+  const events = (opts.events ?? []).filter((e) => e.to && e.to < addDays(today, -EVENT_AFTER));
+  for (const kind of new Set(events.map((e) => e.kind))) {
+    for (const oid of EVENT_OUTCOMES) {
+      checkedBy.event++;
+      const e = readEventEffect(p, kind, events, oid);
+      if (e) all.push(e);
     }
   }
   // Build-ups: supplements and strength exercise, the things that might take weeks.
@@ -575,7 +799,7 @@ export function findAll(byDate: Map<IsoDate, DayRow>, habits: Habit[], tests: Te
   const out = all.map((e) => (e.group === 'focus' ? e : settle(e, p))).filter((e): e is Finding => !!e.group);
   const rank: Record<FindingGroup, number> = { confirmed: 0, building: 1, small: 2, focus: 3, faded: 4 };
   out.sort((a, b) => rank[a.group] - rank[b.group] || b.score - a.score);
-  return { findings: out, checked: checkedBy.daily + checkedBy.body + checkedBy.buildup, checkedBy, tau: p.tau };
+  return { findings: out, checked: Object.values(checkedBy).reduce((a, b) => a + b, 0), checkedBy, tau: p.tau };
 }
 
 /** Roughly how many of these could be chance: the summed doubt about each one's direction. */

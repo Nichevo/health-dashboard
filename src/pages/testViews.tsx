@@ -4,7 +4,7 @@ import { addDays, todayIso } from '../data/dates';
 import { otherEffects, type Answer, type Effect } from '../calc/answers';
 import type { Model } from '../data/store';
 import { RULE_LABELS, type Rule, type TestDef } from '../data/tests';
-import { TRACKING_FIELDS } from '../data/fields';
+import { DEFAULT_EXERCISES, TRACKING_FIELDS } from '../data/fields';
 import { FOOD_SOURCES, OURA_SOURCES, dateList } from '../calc/testEngine';
 import { RECOVERY, evaluateAlert, evaluateEvent, illness, seasonal, supplementMarkers, type AlertResult, type EventResult, type MarkerRow } from '../calc/testKinds';
 import { READ_LABEL } from '../calc/food';
@@ -29,7 +29,9 @@ export function sourceLabel(id: string): string {
   if (kind === 'supp' || kind === 'days') return key;
   if (EXTRA_LABELS[key]) return EXTRA_LABELS[key];
   if (key === 'oura.sleepScore') return 'Sleep score';
-  if (kind === 'ex') return 'Any strength exercise';
+  if (kind === 'ex') return key === 'any' ? 'Any strength exercise' : DEFAULT_EXERCISES.find((e) => e.key === key)?.label ?? key;
+  if (kind === 'dow') return 'Weekend';
+  if (kind === 'event') return `After ${key.toLowerCase()}`;
   return OURA_SOURCES.find((o) => o.key === key)?.label ?? FOOD_SOURCES.find((o) => o.key === key)?.label ?? TRACKING_FIELDS.find((f) => f.key === key)?.label ?? key;
 }
 
