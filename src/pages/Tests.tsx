@@ -9,16 +9,20 @@ import { shortDate, signed } from '../ui/format';
 import { IconPlus } from '../ui/icons';
 import { AlertView, AnswerBanner, AnswerText, EffectsTable, EventLines, EventView, HistoryView, cardInfo, historyAnswer, ruleText, sourceLabel } from './testViews';
 import { answerFor, otherEffects, pooledConfidence, thenAndNow, type ThenNow } from '../calc/answers';
-import { BigPct, ConfBar, FindingDetail, FindingsTab, PairView } from './Findings';
+import { FindingDetail, FindingsTab, PairView } from './Findings';
+import { SizeHead, TwoChances } from './sizeViews';
+import { amountText, sizeText } from '../calc/effect';
 import { MAX_ACTIVE_PAIRS } from '../calc/findings';
 import { eventsBetween } from '../data/lifeEvents';
 import { isWarning } from './Warnings';
+import { WhatChanges } from './WhatChanges';
 
 const pillClass = (r: Result) => (r.verdict === 'clear' ? 'strong' : r.verdict === 'leaning' ? 'good' : r.verdict === 'early' ? 'warn' : '');
 
 export function TestsPage({ sub }: { sub?: string }) {
   if (sub === 'new') return <NewTest />;
   if (sub?.startsWith('f~')) return <FindingDetail k={sub.slice(2)} />;
+  if (sub?.startsWith('helps~')) return <WhatChanges outcome={decodeURIComponent(sub.slice(6))} />;
   if (sub) return <TestDetail id={sub} />;
   return <TestList />;
 }
@@ -83,8 +87,9 @@ function FocusedCard({ t }: { t: TestDef }) {
   const today = todayIso();
   if (!model) return null;
   const a = answerFor(t, model.tests, model.testByDate, sourceLabel, today);
-  const tn = t.kind === 'compare' ? thenAndNow(t, model.testByDate, today) : null;
-  const sure = tn?.confidence?.sure ?? null;
+  const tn = t.kind === 'compare' ? thenAndNow(t, model.testByDate, today, model.settings.raw) : null;
+  const conf = tn?.confidence ?? null;
+  const unit = OUTCOMES.find((o) => o.id === t.outcome)?.unit ?? '';
   const c = t.kind === 'compare' ? null : cardInfo(t, model, today);
   const r = t.kind === 'compare' ? evaluate(t, model.testByDate, today) : null;
   const need = t.daysEachSide || 7;
@@ -97,11 +102,11 @@ function FocusedCard({ t }: { t: TestDef }) {
   return (
     <a class={`card stack test-card ${a.tone}`} href={`#/tests/${t.id}`} style={{ color: 'inherit', gap: '6px' }}>
       <div class="finding-main">
-        {t.kind === 'compare' && <BigPct sure={sure} />}
         <div class="stack" style={{ gap: '6px', minWidth: 0, flex: 1 }}>
           <div class="between" style={{ alignItems: 'flex-start' }}><b>{t.name}</b>{pill && <span class={`status-pill ${pill.cls}`}>{pill.text}</span>}</div>
           <div class="answer-short"><AnswerText text={a.tone === 'clear' || a.tone === 'lean' || a.tone === 'watch' || a.tone === 'none' ? `<b>${a.short.split(' · ')[0]}</b>${a.short.includes(' · ') ? ` · ${a.short.split(' · ').slice(1).join(' · ')}` : ''}` : a.short} /></div>
-          {sure != null && <ConfBar sure={sure} />}
+          {conf && <SizeHead gap={conf.gap} lo={conf.lo} hi={conf.hi} unit={unit} helps={conf.better === 'test'} small={conf.pNotice < 0.2} />}
+          {conf && <TwoChances sure={conf.sure} pNotice={conf.pNotice} notice={conf.notice} unit={unit} gap={conf.gap} helps={conf.better === 'test'} />}
           {histConf && tn?.rows.some((x) => x.label === 'This test') && <div class="small muted">Was {Math.min(99, Math.round(histConf.sure * 100))}% from your history alone</div>}
           <div class="small muted">{also ? `Also: ${also.label.toLowerCase()} ${also.verdict === 'better' ? 'better' : 'worse'} (${signed(also.gap, 1)})` : c ? c.sub : outcome}</div>
           {progress && <div class="row"><div class="progress" style={{ flex: 1 }}><div style={{ width: `${progress.pct * 100}%` }} /></div><span class="small muted">{progress.label}</span></div>}
@@ -161,7 +166,7 @@ function TestDetail({ id }: { id: string }) {
         </div>
       </div>
       <AnswerBanner a={answerFor(t, model.tests, model.testByDate, sourceLabel, today)} />
-      <ThenNowCard tn={thenAndNow(t, model.testByDate, today)} name={t.name} outcome={outcome?.label ?? t.outcome} unit={outcome?.unit ?? ''} />
+      <ThenNowCard tn={thenAndNow(t, model.testByDate, today, model.settings.raw)} name={t.name} outcome={outcome?.label ?? t.outcome} unit={outcome?.unit ?? ''} />
       <LeftOut t={t} model={full!} keepAll={keepAll} setKeepAll={setKeepAll} />
       <EffectsTable t={t} model={model} />
       {r.running.length > 1 && (
@@ -213,33 +218,33 @@ export function confidenceText(tn: ThenNow | null, name: string): string | null 
   return `Confidence ${c.word.toLowerCase()}, ${Math.min(99, Math.round(c.sure * 100))}%: ${c.better === 'test' ? lcFirst(name) + ' helps' : 'better without ' + lcFirst(name)}`;
 }
 
-/** Earlier years, the last 12 months and this test, pooled into one confidence figure. */
+/** Earlier years, the last 12 months and this test, pooled: how big, and how sure. */
 function ThenNowCard({ tn, name, outcome, unit }: { tn: ThenNow | null; name: string; outcome: string; unit: string }) {
   if (!tn || !tn.rows.length) return null;
   const c = tn.confidence;
-  const dp = Math.max(...tn.rows.map((r) => Math.abs(r.gap ?? 0))) >= 20 ? 0 : 1;
+  const helps = c?.better === 'test';
   return (
-    <div class="card">
-      <div class="card-title"><h2>What all your data says</h2>{c && <span class={`status-pill ${c.word === 'Very high' || c.word === 'High' ? 'strong' : c.word === 'Good' ? 'good' : c.word === 'Some' ? 'warn' : ''}`}>Confidence: {c.word}</span>}</div>
+    <div class="card stack">
+      <div class="card-title"><h2>What all your data says</h2>{c && <span class={`status-pill ${c.pNotice >= 0.8 ? 'strong' : c.sure >= 0.95 && c.pNotice < 0.2 ? '' : c.sure >= 0.9 ? 'warn' : ''}`}>{c.pNotice >= 0.8 ? 'Worth acting on' : c.sure >= 0.95 && c.pNotice < 0.2 ? 'Real but small' : c.sure >= 0.9 ? 'Building' : 'No clear answer yet'}</span>}</div>
       {c && (
-        <div class="conf">
-          <div class="conf-bar" aria-hidden="true"><i style={{ width: `${Math.round(((c.sure - 0.5) / 0.5) * 100)}%` }} /></div>
-          <div>
-            <b>{Math.min(99, Math.round(c.sure * 100))}% sure</b> that {c.better === 'test' ? <>days with <b>{lcFirst(name)}</b> do better</> : <>you do better <b>without {lcFirst(name)}</b></>} on {lcFirst(outcome)}, pooling {c.days} days from your history and this test.
-          </div>
-        </div>
+        <>
+          <div class="small">{helps ? <>Days with <b>{lcFirst(name)}</b></> : <>Days <b>without {lcFirst(name)}</b></>} on {lcFirst(outcome)}, pooling your history and this test:</div>
+          <SizeHead gap={c.gap} lo={c.lo} hi={c.hi} unit={unit} helps={helps} small={c.pNotice < 0.2} />
+          <TwoChances sure={c.sure} pNotice={c.pNotice} notice={c.notice} unit={unit} gap={c.gap} helps={helps} />
+          <div class="small muted">{c.days} days, worth about {c.worth} separate ones once similar days count less. Smallest change you'd notice: {amountText(c.notice, unit)} (Settings).</div>
+        </>
       )}
       <div class="table-wrap"><table class="data">
-        <thead><tr><th>Period</th><th class="opt">Dates</th><th class="num">Gap</th><th class="num">Days</th><th>Read</th></tr></thead>
+        <thead><tr><th>Period</th><th class="opt">Dates</th><th class="num">Gap</th><th class="num">Days</th><th class="num opt">Worth</th><th>Read</th></tr></thead>
         <tbody>{tn.rows.map((r) => (
           <tr key={r.label}>
             <td>{r.label}</td><td class="opt muted">{shortDate(r.from)} {r.from.slice(2, 4)} – {shortDate(r.to)} {r.to.slice(2, 4)}</td>
-            <td class="num">{signed(r.gap, dp)}{unit && r.gap != null ? ` ${unit}` : ''}</td><td class="num">{r.test} vs {r.other}</td><td>{READ_TEXT[r.read]}</td>
+            <td class="num">{sizeText(r.gap, unit)}</td><td class="num">{r.test} vs {r.other}</td><td class="num opt">{r.worth}</td><td>{READ_TEXT[r.read]}</td>
           </tr>
         ))}</tbody>
       </table></div>
       <div class="small"><b>Then and now:</b> {tn.line}</div>
-      <div class="small muted">Gap is test days minus other days. Each period is read on its own, then all of them are pooled, so new days build on what your history already showed rather than starting from zero. 50% means no idea, 95%+ is a firm answer. Past years weren't a planned test, so other changes can blur them; the test period is the cleanest read.</div>
+      <div class="small muted">Gap is test days minus other days. Each period is read on its own, then all of them are pooled, so new days build on what your history already showed rather than starting from zero. Neighbouring days are alike, so a block of test days counts for less than days mixed at random. Past years weren't a planned test, so other changes can blur them; the test period is the cleanest read.</div>
     </div>
   );
 }

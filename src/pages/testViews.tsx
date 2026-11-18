@@ -1,4 +1,5 @@
 import type { IsoDate } from '../data/dates';
+import { helpsHref } from './sizeViews';
 import { addDays, todayIso } from '../data/dates';
 import { otherEffects, type Answer, type Effect } from '../calc/answers';
 import type { Model } from '../data/store';
@@ -60,8 +61,8 @@ export function cardInfo(t: TestDef, model: Model, today: IsoDate): { pill: stri
   if (t.kind === 'alert') {
     const a = evaluateAlert(t, model.testByDate, today);
     return {
-      pill: a.state === 'rising' ? 'Rising' : a.state === 'quiet' ? 'Quiet' : 'No data',
-      pillClass: a.state === 'rising' ? 'bad' : a.state === 'quiet' ? 'good' : '',
+      pill: a.state === 'rising' ? 'Rising' : a.state === 'maybe' ? 'Maybe' : a.state === 'quiet' ? 'Quiet' : 'No data',
+      pillClass: a.state === 'rising' ? 'bad' : a.state === 'maybe' ? 'warn' : a.state === 'quiet' ? 'good' : '',
       sub: `${sourceLabel(t.testSource)}: ${fmtAlert(a, a.now)} vs ${fmtAlert(a, a.before)} · early warning`,
     };
   }
@@ -111,10 +112,10 @@ export function AlertView({ t, model }: { t: TestDef; model: Model }) {
   const dir = t.better === 'higher' ? 'drops' : 'rises';
   return (
     <>
-      <div class="small muted">Runs all the time: the last 28 full days against the 28 before. It turns Rising when {sourceLabel(t.testSource).toLowerCase()} {dir} by {a.limit} or more, and shows on Today until it settles.</div>
+      <div class="small muted">Runs all the time: the last 28 full days against the 28 before. It turns Rising when {sourceLabel(t.testSource).toLowerCase()} {dir} by {a.limit} or more and the app is at least 90% sure that's more than the usual swings, and shows on Today until it settles.{a.sure != null && (a.state === 'rising' || a.state === 'maybe') ? ` Now: ${Math.min(99, Math.round(a.sure * 100))}% sure.` : ''}</div>
       <div class="tiles">
         <Tile label="Last 28 days" value={fmtAlert(a, a.now)} sub={`vs ${fmtAlert(a, a.before)} the 28 before`} />
-        <Tile label="Change" value={changeText(a)} sub={`limit ${a.limit}`} subClass={a.state === 'rising' ? 'bad' : undefined} />
+        <Tile label="Change" value={changeText(a)} sub={`limit ${a.limit}`} subClass={a.state === 'rising' ? 'bad' : a.state === 'maybe' ? 'warn' : undefined} />
       </div>
       <div class="card">
         <h2>The last 56 days</h2>
@@ -270,13 +271,13 @@ export function EffectsTable({ t, model }: { t: TestDef; model: Model }) {
         <thead><tr><th>Measure</th><th>Test</th><th>Other</th><th class="opt">Gap</th><th>Read</th></tr></thead>
         <tbody>{rows.map((e) => (
           <tr key={e.id} class={e.main ? 'main' : ''}>
-            <td>{e.label}{e.main && <span class="main-tag">main</span>}</td>
+            <td><a href={helpsHref(e.id)}>{e.label} ›</a>{e.main && <span class="main-tag">main</span>}</td>
             <td>{fmt(e.test, dp(e))}</td><td class="muted">{fmt(e.other, dp(e))}</td><td class="opt">{signed(e.gap, dp(e))}</td>
             <td class={`read ${e.verdict ?? ''}`}>{READ_WORD(e)}</td>
           </tr>
         ))}</tbody>
       </table></div>
-      <div class="small muted">Test days vs the other days in the same period, on every measure the app has. Better or Worse needs the gap to be twice its uncertainty; Leaning, once; at least 5 days a side. One test can turn up chance findings, so treat a side effect as a lead for a new test.</div>
+      <div class="small muted">Test days vs the other days in the same period, on every measure the app has. Better or Worse needs the gap to be twice its uncertainty; Leaning, once; at least 5 days a side. One test can turn up chance findings, so treat a side effect as a lead for a new test. Tap a measure to see everything that changes it.</div>
     </div>
   );
 }

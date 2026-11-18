@@ -1,4 +1,5 @@
 import { isIsoDate, serialToIso, type IsoDate } from './dates';
+import { NOTICE, noticeKey } from '../calc/effect';
 
 // Personal settings live in a "Settings" tab in the user's own sheet, never in
 // this code. Each row is: key | value | note.
@@ -63,6 +64,9 @@ export interface SettingSpec {
   section: string;
 }
 
+/** The measures whose "smallest change you'd notice" is listed in Settings (others keep their default). */
+const NOTICE_SHOWN = ['sleep_hours_night', 'sleep_score_night', 'hrv_night', 'lowest_hr_night', 'awake_night', 'readiness_next', 'stress_same', 'daytime_hr_same', 'steps_same', 'weight_change_3', 'ketosis_next', 'net_carbs_same', 'kcal_same', 'fast_hours_same'];
+
 /** Rows the app creates in a new Settings tab. Personal values start empty. */
 export const SETTING_SPECS: SettingSpec[] = [
   { section: 'Body and goal', key: 'height_m', label: 'Height (m)', note: 'Used for BMI', kind: 'number' },
@@ -91,6 +95,7 @@ export const SETTING_SPECS: SettingSpec[] = [
   { section: 'Food', key: 'fast_streak_misses', label: 'Fasting streak: misses allowed a week', note: 'A streak keeps going through this many short days a week (Monday to Sunday)', kind: 'number', default: '1' },
   { section: 'Food', key: 'net_carbs_limit', label: 'Net carbs line (g/day)', note: 'Dashed line on the Food page', kind: 'number', default: '50' },
   { section: 'Food', key: 'big_day_kcal', label: 'Big day (kcal from container foods)', note: 'Portions page', kind: 'number', default: '600' },
+  ...NOTICE_SHOWN.map((id): SettingSpec => ({ section: "Tests: smallest change you'd notice", key: noticeKey(id), label: `${NOTICE[id].label}${NOTICE[id].unit ? ` (${NOTICE[id].unit})` : ''}`, note: 'Findings and tests say how sure a gap is at least this big', kind: 'number', default: String(NOTICE[id].value) })),
   { section: 'Sheet layout', key: 'supplement_group', label: 'Supplement group label', note: 'Row-1 label over the supplement columns in Tracking', kind: 'text', default: 'Vits' },
 ];
 

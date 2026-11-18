@@ -6,9 +6,13 @@ import { date as readDate } from './settings';
 // archived it. The numbers themselves are worked out fresh from the sheet.
 
 export const FINDINGS_TAB = 'Findings';
-export const FINDING_COLUMNS = ['key', 'name', 'group', 'since', 'sure', 'archived_on'] as const;
+export const FINDING_COLUMNS = ['key', 'name', 'group', 'since', 'sure', 'archived_on', 'method', 'before', 'moved_on'] as const;
 
-export type FindingGroup = 'confirmed' | 'building' | 'faded' | 'focus';
+/** How findings are worked out. 2 = size first, similar days count less, lucky pairs pulled back (Nov 2026). */
+export const FINDING_METHOD = 2;
+
+/** confirmed = "Worth acting on"; small = "Real but small". */
+export type FindingGroup = 'confirmed' | 'building' | 'small' | 'faded' | 'focus';
 
 export interface FindingRecord {
   key: string;
@@ -18,6 +22,12 @@ export interface FindingRecord {
   /** Last confidence, 0.5 to 1, kept for archived findings. */
   sure: number | null;
   archivedOn?: IsoDate;
+  /** Which way of working it out wrote this row (blank = the first). */
+  method?: number;
+  /** Group and % before the way of working it out changed, e.g. "confirmed 0.998". */
+  before?: string;
+  /** When it moved because of that change. */
+  movedOn?: IsoDate;
   /** 1-based sheet row. */
   row: number;
 }
@@ -41,6 +51,9 @@ export function parseFindings(rows: unknown[][]): FindingRecord[] {
       since: readDate(at(r, 'since')),
       sure: Number.isFinite(sure) && sure > 0 ? sure : null,
       archivedOn: readDate(at(r, 'archived_on')),
+      method: Number(at(r, 'method')) || undefined,
+      before: at(r, 'before') || undefined,
+      movedOn: readDate(at(r, 'moved_on')),
       row: i + 2,
     });
   });
@@ -55,6 +68,9 @@ export function findingToRow(f: Omit<FindingRecord, 'row'>): (string | number)[]
     since: f.since ?? '',
     sure: f.sure != null ? Math.round(f.sure * 1000) / 1000 : '',
     archived_on: f.archivedOn ?? '',
+    method: f.method ?? '',
+    before: f.before ?? '',
+    moved_on: f.movedOn ?? '',
   };
   return FINDING_COLUMNS.map((c) => m[c]);
 }

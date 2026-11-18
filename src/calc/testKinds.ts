@@ -3,7 +3,8 @@ import type { DayRow } from '../data/tracking';
 import type { OuraDay } from '../data/oura';
 import type { TestDef } from '../data/tests';
 import { matches } from './testEngine';
-import { mean } from './stats';
+import { mean, phi, stdev } from './stats';
+import { inflation } from './effect';
 import { difference, type Read } from './food';
 
 // Event, alert and history tests. Compare tests live in testEngine.ts.
@@ -107,7 +108,10 @@ export function evaluateEvent(t: Pick<TestDef, 'testSource' | 'testRule' | 'test
 // ---------- alerts ----------
 
 export interface AlertResult {
-  state: 'rising' | 'quiet' | 'no_data';
+  /** maybe = past the limit, but within the usual swings from week to week. */
+  state: 'rising' | 'maybe' | 'quiet' | 'no_data';
+  /** How sure the move the wrong way is real, not the usual swings (null when there's no move that way). */
+  sure: number | null;
   now: number | null;
   before: number | null;
   change: number | null;
@@ -135,10 +139,18 @@ export function evaluateAlert(t: Pick<TestDef, 'testSource' | 'testValue' | 'bet
   const mn = mean(now);
   const mb = mean(before);
   // Weigh-ins and the like are not daily, so 4 readings a side is enough.
-  if (now.length < 4 || before.length < 4 || mn == null || mb == null) return { state: 'no_data', now: mn, before: mb, change: null, limit, pct, series };
+  if (now.length < 4 || before.length < 4 || mn == null || mb == null) return { state: 'no_data', now: mn, before: mb, change: null, limit, pct, series, sure: null };
   const change = pct ? (mb ? ((mn - mb) / Math.abs(mb)) * 100 : 0) : mn - mb;
   const worse = t.better === 'higher' ? -change : change;
-  return { state: worse >= lim && lim > 0 ? 'rising' : 'quiet', now: mn, before: mb, change, limit, pct, series };
+  // Neighbouring days are alike, so two 28-day windows differ more by chance than their day counts suggest.
+  const sa = stdev(now) ?? 0;
+  const sb = stdev(before) ?? 0;
+  const infl = inflation(series.map((_, i) => i >= 28), series.map((x) => x.value));
+  const se = Math.sqrt((sa * sa) / now.length + (sb * sb) / before.length) * Math.sqrt(infl);
+  const worseRaw = (t.better === 'higher' ? -1 : 1) * (mn - mb);
+  const sure = worseRaw > 0 ? (se > 0 ? phi(worseRaw / se) : 1) : null;
+  const past = worse >= lim && lim > 0;
+  return { state: past ? ((sure ?? 0) >= 0.9 ? 'rising' : 'maybe') : 'quiet', now: mn, before: mb, change, limit, pct, series, sure };
 }
 
 // ---------- history questions ----------

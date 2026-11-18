@@ -20,7 +20,7 @@ export function habitsFor(model: Model): Habit[] {
 }
 
 /** Bumped when findings change shape, so an older cached copy isn't used. */
-const VERSION = 2;
+const VERSION = 3;
 
 let memo: { stamp: string; result: FindingsResult } | null = null;
 
@@ -40,7 +40,7 @@ export function useFindings(): FindingsResult | null {
       else {
         // Let the page draw first.
         await new Promise((ok) => setTimeout(ok, 30));
-        r = findAll(model.testByDate, habitsFor(model), model.tests, today);
+        r = findAll(model.testByDate, habitsFor(model), model.tests, today, { settings: model.settings.raw });
         set(CACHE, { stamp, result: r }).catch(() => {});
       }
       memo = { stamp, result: r };
@@ -59,7 +59,7 @@ export function useFindings(): FindingsResult | null {
   return result;
 }
 
-/** Findings that became Confirmed or Faded in the last 7 days, for Today and the weekly summary. */
+/** Findings that became Worth acting on or Faded in the last 7 days, for Today and the weekly summary. */
 export function findingNews(model: Model, today = todayIso()) {
   const week = new Date(Date.parse(today) - 7 * 86_400_000).toISOString().slice(0, 10);
   return model.findings.filter((r) => !r.archivedOn && r.since && r.since >= week && (r.group === 'confirmed' || r.group === 'faded'));
