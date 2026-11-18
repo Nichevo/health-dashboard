@@ -406,7 +406,8 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
 
 // ---- FatSecret entries (large, so only recent rows, loaded when a food page opens) ----
 
-const ENTRIES_KEY = 'hd.entries';
+// v2: entries carry their FatSecret meal.
+const ENTRIES_KEY = 'hd.entries.v2';
 
 export interface EntriesCache {
   loadedAt: number;
