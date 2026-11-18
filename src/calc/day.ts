@@ -48,7 +48,7 @@ export const MAX_EATING_H = 16;
 /**
  * Eating, fasting, time still to target, time in bed and time asleep, clipped
  * to [from, to]. A running fast runs to `now`; an open bed tap too. Asleep is
- * only known from Oura (bed plus its latency); a tapped night is all "in bed".
+ * bed plus Oura's latency; a tapped night counts as asleep from bed to up.
  */
 export function spans(fasts: Fast[], nights: Night[], from: number, to: number, now: number, goal: number): Span[] {
   const out: Span[] = [];
@@ -71,16 +71,15 @@ export function spans(fasts: Fast[], nights: Night[], from: number, to: number, 
     // A bed tap with no wake-up runs to now, but never more than 16 h.
     const up = n.up ?? Math.min(now, n.bed + 16 / 24);
     add('bed', n.bed, up);
-    if (n.from === 'Oura') add('sleep', n.bed + (n.latencyMin ?? 0) / 1440, up);
+    // Oura knows when you fell asleep; for a tapped night, bed to up counts as asleep.
+    add('sleep', n.bed + (n.from === 'Oura' ? (n.latencyMin ?? 0) / 1440 : 0), up);
   }
   return out;
 }
 
-/** The window the clock shows: 24 h ending a little after now, or at the target if that's soon. */
-export function clockWindow(now: number, targetAt: number | null): { from: number; to: number } {
-  const ahead = targetAt != null && targetAt > now ? Math.min(targetAt - now, 8 / 24) : 0;
-  const to = now + ahead + 0.25 / 24;
-  return { from: to - 1 + 0.5 / 24, to };
+/** The window the clock shows: the last 24 hours up to now (less a small gap, so start and end don't touch). */
+export function clockWindow(now: number): { from: number; to: number } {
+  return { from: now - 1 + 0.5 / 24, to: now };
 }
 
 /** The fast running at a moment (the last bite before it), or null if you were eating. */

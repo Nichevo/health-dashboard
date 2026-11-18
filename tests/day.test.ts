@@ -63,15 +63,15 @@ describe('day clock spans', () => {
   const now = at('2026-11-17', '10:00');
 
   it('shows eating between fasts, the running fast, the rest to target and sleep', () => {
-    const w = clockWindow(now, at('2026-11-17', '13:15'));
+    const w = { from: clockWindow(now).from, to: at('2026-11-17', '14:00') };
     const s = spans(fasts, nights, w.from, w.to, now, 18);
     const kinds = s.map((x) => x.kind).sort();
-    expect(kinds).toEqual(['bed', 'eat', 'fast', 'sleep', 'target']);
+    expect(kinds).toEqual(['bed', 'eat', 'fast', 'fast', 'sleep', 'target']);
     const target = s.find((x) => x.kind === 'target')!;
     expect(target.b).toBeCloseTo(at('2026-11-17', '13:15'), 8);
     const eat = s.find((x) => x.kind === 'eat')!;
     expect(eat.a).toBeGreaterThanOrEqual(w.from);
-    expect(w.to - w.from).toBeLessThan(1);
+    expect(clockWindow(now).to).toBe(now);
   });
 
   it("doesn't call a long gap in the data an eating window", () => {
