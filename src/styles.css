@@ -442,3 +442,4 @@ details.week[open] summary { margin-bottom: 10px; }
 
 /* Shown when a new version of the app has downloaded. */
 .update-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--accent-soft); border: 1px solid var(--accent-faint); border-radius: 14px; padding: 10px 12px; margin-bottom: 12px; font-size: 14px; font-weight: 600; }
+.time-row.as-button { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--grid); color: inherit; font: inherit; text-align: left; cursor: pointer; }

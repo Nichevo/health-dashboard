@@ -788,3 +788,18 @@ export async function flushSleepOps(sheetId: string, fetchModel: () => Promise<M
 
 /** The bed tap still waiting for a wake-up, if any. */
 export const openBedTap = (model: Model, now = nowSerial()) => openBed(model.sleepTaps, now);
+
+/** Saves an edited bed/up tap (old given) or adds one for a night that has none. */
+export async function saveSleepTap(sheetId: string, model: Model, t: Omit<SleepTap, 'row'>, old?: SleepTap): Promise<void> {
+  const name = model.settings.tabs.sleepTimes;
+  if (!model.snapshot.tabs.includes(name)) {
+    const tabs = await sheetTitles(sheetId);
+    if (!tabs.includes(name)) {
+      await addTab(sheetId, name);
+      await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A1`, values: [[...SLEEP_COLUMNS]] }]);
+    }
+  }
+  const last = String.fromCharCode(64 + SLEEP_COLUMNS.length);
+  if (old && old.row > 0) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [sleepToRow(t)] }]);
+  else await append(sheetId, `${tab(name)}!A:${last}`, [sleepToRow(t)]);
+}

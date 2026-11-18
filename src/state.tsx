@@ -6,11 +6,12 @@ import {
   addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox,
   pendingEntries, saveEntry, saveSettings as storeSaveSettings, type Model,
   flushFastOps, pendingFastOps, saveFast as storeSaveFast, saveFastOp, withPendingFasts, type FastOp,
-  flushSleepOps, pendingSleepOps, saveSleepOp, withPendingSleep, type SleepOp,
+  flushSleepOps, pendingSleepOps, saveSleepOp, withPendingSleep, saveSleepTap as storeSaveSleepTap, type SleepOp,
 } from './data/store';
 import { buildNights } from './calc/day';
 import { dailyFastHours } from './calc/fasts';
 import type { Fast } from './data/fasts';
+import type { SleepTap } from './data/sleepTimes';
 import type { LogEntry, WritePlan } from './data/write';
 import type { FindingRecord } from './data/findings';
 import type { TestDef } from './data/tests';
@@ -42,6 +43,8 @@ interface AppCtx {
   saveFast: (f: Omit<Fast, 'row'>, old?: Fast) => Promise<void>;
   /** Going to bed or getting up. Works offline: the tap is queued on this device. */
   sleepOp: (op: SleepOp) => Promise<void>;
+  /** Saves a changed bed/up time (old given) or adds one. */
+  saveSleepTap: (t: Omit<SleepTap, 'row'>, old?: SleepTap) => Promise<void>;
   toast: (msg: string) => void;
   toastMsg?: string;
 }
@@ -274,6 +277,12 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
         setSleepOps(await pendingSleepOps());
         if (navigator.onLine && isSignedIn()) await load(config.healthSheetId);
       } else await load(config.healthSheetId);
+    },
+    saveSleepTap: async (t, old) => {
+      if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      await tapSignIn();
+      await storeSaveSleepTap(config.healthSheetId, model, t, old);
+      await load(config.healthSheetId);
     },
     saveFast: async (f, old) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
