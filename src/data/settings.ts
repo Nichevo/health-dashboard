@@ -39,6 +39,8 @@ export interface Settings {
     lifeEvents: string;
     fasts: string;
     sleepTimes: string;
+    suppList: string;
+    suppLog: string;
     glucose: string;
     foodDaily: string;
     foodEntries: string;
@@ -166,6 +168,8 @@ export function parseSettings(rows: unknown[][]): Settings {
       lifeEvents: raw['tab.life_events'] || 'Life events',
       fasts: raw['tab.fasts'] || 'Fasts',
       sleepTimes: raw['tab.sleep_times'] || 'Sleep times',
+      suppList: raw['tab.supplement_list'] || 'Supplement list',
+      suppLog: raw['tab.supplement_log'] || 'Supplement log',
       glucose: raw['tab.glucose'] || 'Ottai Glucose',
       foodDaily: raw['tab.fatsecret_daily'] || 'FatSecret Daily',
       foodEntries: raw['tab.fatsecret_entries'] || 'FatSecret Entries',

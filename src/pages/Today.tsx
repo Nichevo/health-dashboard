@@ -18,6 +18,7 @@ import { IconPlus } from '../ui/icons';
 import { eventBands } from '../ui/bands';
 import { WeekCard } from './WeekCard';
 import { FastTodayCard } from './Fast';
+import { SuppTodayCard } from './Supplements';
 
 export function TodayPage() {
   const { model } = useApp();
@@ -89,6 +90,8 @@ export function TodayPage() {
           </a>
 
           <FastTodayCard model={model} />
+
+          <SuppTodayCard model={model} />
 
           <a class="card" href="#/trends/weight" style={{ color: 'inherit' }}>
             <div class="small muted" style={{ fontWeight: 500 }}>Weight, 7-day average</div>

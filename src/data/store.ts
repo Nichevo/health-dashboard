@@ -14,6 +14,9 @@ import { SLEEP_COLUMNS, openBed, parseSleepTimes, sleepToRow, type SleepTap } fr
 import { biteToBed, buildNights, type Night } from '../calc/day';
 import { nowSerial } from './fasts';
 import { todayIso } from './dates';
+import { BLANK_LOG_ROW, SUPP_LIST_COLUMNS, SUPP_LOG_COLUMNS, parseSuppList, parseSuppLog, settingToRow, takeToRow, type SuppSetting, type SuppTake } from './supplements';
+import { buildSuppItems, keyOf, type SuppItem } from '../calc/supplements';
+import { columnLetter } from './headers';
 import { parseDrinks, parseFoodDaily, parseFoodEntries, parsePlan, parsePortionFeed, parseScoreFeed, type Drink, type FoodDay, type FoodEntry, type PlanItem, type PortionDay, type PortionPattern, type ScoreGroupDay } from './food';
 import { CREAM_COFFEE, FULL_DAY_KCAL, containerByDay, drinksByDay, eveningMin, fastHours, toMin, usualPortions } from '../calc/food';
 import { groupOf } from './food';
@@ -55,6 +58,9 @@ export interface Snapshot {
   sleepRows?: unknown[][];
   /** The optional Findings tab: groups and archive state for automatic findings. */
   findingRows?: unknown[][];
+  /** The app's Supplement list and Supplement log tabs. */
+  suppListRows?: unknown[][];
+  suppLogRows?: unknown[][];
   tabs: string[];
 }
 
@@ -91,6 +97,21 @@ export interface Model {
   sleepTaps: SleepTap[];
   /** One per morning: Oura's bed and wake times, or your taps when Oura has none. */
   nights: Night[];
+  supps: SuppModel;
+}
+
+export interface SuppModel {
+  /** Rows of the Supplement list tab (empty until the app first writes it). */
+  list: SuppSetting[];
+  /** Rows of the Supplement log tab plus any queued on this device. */
+  log: SuppTake[];
+  /** Plan items, Tracking supplement columns and list-only rows, with status and due rules. */
+  items: SuppItem[];
+}
+
+/** Supplements from the loaded rows; `log` replaces the sheet's log (to show queued ticks). */
+export function buildSupps(m: Pick<Model, 'food' | 'cols' | 'days'>, list: SuppSetting[], log: SuppTake[]): SuppModel {
+  return { list, log, items: buildSuppItems({ plan: m.food.plan, columns: m.cols.supplements, list, log, days: m.days, today: todayIso() }) };
 }
 
 export interface FoodModel {
@@ -127,8 +148,12 @@ export function buildModel(snapshot: Snapshot): Model {
   mergeBiteToBed(days, fasts, nights);
   const lifeEvents = parseLifeEvents(snapshot.lifeEventRows ?? []);
   const leftOut = leftOutDays(lifeEvents, todayIso());
+  const suppLog = parseSuppLog(snapshot.suppLogRows ?? []);
+  mergeSuppLog(days, suppLog);
+  const supps = buildSupps({ food, cols, days }, parseSuppList(snapshot.suppListRows ?? []), suppLog);
   const byDate = new Map(days.map((d) => [d.date, d]));
   return {
+    supps,
     snapshot,
     map,
     settings,
@@ -150,6 +175,19 @@ export function buildModel(snapshot: Snapshot): Model {
     sleepTaps,
     nights,
   };
+}
+
+/** Log rows for supplements with no Tracking column count as taken that day too. */
+export function mergeSuppLog(days: DayRow[], log: SuppTake[]): void {
+  if (!log.length) return;
+  const by = new Map(days.map((d) => [d.date, d]));
+  for (const t of log) {
+    const d = by.get(t.date);
+    if (!d) continue;
+    const k = keyOf(t.name);
+    const col = Object.keys(d.supps).find((c) => keyOf(c) === k);
+    d.supps[col ?? t.name] = true;
+  }
 }
 
 /** Last bite to bed (hours) on the evening's Tracking row, as day.biteToBed. */
@@ -331,10 +369,10 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
   ]);
   // Second round: the Oura, History and Roadmap tabs, by the names in Settings.
   const names = parseSettings(settings.values ?? []).tabs;
-  const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan];
+  const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan];
   const present = [...new Set(extra.filter((t) => tabs.includes(t)))];
   // Narrow ranges for the food tabs keep the download small.
-  const width: Record<string, string> = { [names.fasts]: 'A1:I', [names.sleepTimes]: 'A1:E', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
+  const width: Record<string, string> = { [names.suppList]: 'A1:I', [names.suppLog]: 'A1:J', [names.fasts]: 'A1:I', [names.sleepTimes]: 'A1:E', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
   const got = await batchGet(sheetId, present.map((t) => `${tab(t)}!${width[t] ?? 'A1:AZ'}`));
   const rowsOf = (t: string) => got[present.indexOf(t)]?.values ?? [];
   const snapshot: Snapshot = {
@@ -358,6 +396,8 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
     findingRows: present.includes(FINDINGS_TAB) ? rowsOf(FINDINGS_TAB) : [],
     fastRows: present.includes(names.fasts) ? rowsOf(names.fasts) : [],
     sleepRows: present.includes(names.sleepTimes) ? rowsOf(names.sleepTimes) : [],
+    suppListRows: present.includes(names.suppList) ? rowsOf(names.suppList) : [],
+    suppLogRows: present.includes(names.suppLog) ? rowsOf(names.suppLog) : [],
     tabs,
   };
   await set(CACHE_KEY, snapshot).catch(() => {});
@@ -812,4 +852,124 @@ export async function saveSleepTap(sheetId: string, model: Model, t: Omit<SleepT
   const last = String.fromCharCode(64 + SLEEP_COLUMNS.length);
   if (old && old.row > 0) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [sleepToRow(t)] }]);
   else await append(sheetId, `${tab(name)}!A:${last}`, [sleepToRow(t)]);
+}
+
+// ---- supplements ----
+
+/** A supplement tick or untick made on this device, queued until it reaches the Supplement log. */
+export type SuppOp =
+  | { kind: 'take'; take: Omit<SuppTake, 'row'> }
+  /** Removes the log row for this date, supplement and slot ('' = every slot). */
+  | { kind: 'untake'; date: IsoDate; name: string; slot: string };
+
+const SUPP_OUTBOX_KEY = 'hd.suppOutbox';
+
+export async function pendingSuppOps(): Promise<SuppOp[]> {
+  return (await get<SuppOp[]>(SUPP_OUTBOX_KEY).catch(() => undefined)) ?? [];
+}
+
+const sameTake = (t: Pick<SuppTake, 'date' | 'name' | 'slot'>, date: IsoDate, name: string, slot: string) =>
+  t.date === date && keyOf(t.name) === keyOf(name) && (slot === '' || t.slot === slot);
+
+/** The log with this device's queued ticks applied, so they show offline too. */
+export function withPendingSupps(log: SuppTake[], ops: SuppOp[]): SuppTake[] {
+  let out = [...log];
+  for (const op of ops) {
+    if (op.kind === 'take') {
+      out = out.filter((t) => !sameTake(t, op.take.date, op.take.name, op.take.slot));
+      out.push({ ...op.take, row: 0 });
+    } else out = out.filter((t) => !sameTake(t, op.date, op.name, op.slot));
+  }
+  return out;
+}
+
+async function ensureTab(sheetId: string, model: Model, name: string, header: readonly string[]): Promise<boolean> {
+  if (model.snapshot.tabs.includes(name)) return false;
+  const tabs = await sheetTitles(sheetId);
+  if (tabs.includes(name)) return false;
+  await addTab(sheetId, name);
+  await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A1`, values: [[...header]] }]);
+  return true;
+}
+
+async function sendSuppOp(sheetId: string, model: Model, op: SuppOp): Promise<void> {
+  const name = model.settings.tabs.suppLog;
+  await ensureTab(sheetId, model, name, SUPP_LOG_COLUMNS);
+  const last = columnLetter(SUPP_LOG_COLUMNS.length - 1);
+  const log = parseSuppLog(model.snapshot.suppLogRows ?? []);
+  if (op.kind === 'take') {
+    const t = op.take;
+    const old = log.find((x) => sameTake(x, t.date, t.name, t.slot));
+    if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [takeToRow(t)] }]);
+    else await append(sheetId, `${tab(name)}!A:${last}`, [takeToRow(t)]);
+    return;
+  }
+  const rows = log.filter((x) => sameTake(x, op.date, op.name, op.slot));
+  if (rows.length) await batchUpdateValues(sheetId, rows.map((x) => ({ range: `${tab(name)}!A${x.row}:${last}${x.row}`, values: [BLANK_LOG_ROW] })));
+}
+
+/** Saves a tick or untick to the Supplement log; queues it on this device when offline. Returns true when queued. */
+export async function saveSuppOp(sheetId: string, model: Model, op: SuppOp, queueOnly = false): Promise<boolean> {
+  const box = await pendingSuppOps();
+  if (queueOnly || !navigator.onLine || box.length) {
+    await set(SUPP_OUTBOX_KEY, [...box, op]);
+    return true;
+  }
+  try {
+    await sendSuppOp(sheetId, model, op);
+    return false;
+  } catch (e) {
+    if (e instanceof TypeError) {
+      await set(SUPP_OUTBOX_KEY, [...box, op]);
+      return true;
+    }
+    throw e;
+  }
+}
+
+/** Sends queued ticks in order; returns how many were sent. */
+export async function flushSuppOps(sheetId: string, fetchModel: () => Promise<Model>): Promise<number> {
+  const box = await pendingSuppOps();
+  let sent = 0;
+  for (const op of box) {
+    await sendSuppOp(sheetId, await fetchModel(), op);
+    sent++;
+    await set(SUPP_OUTBOX_KEY, box.slice(sent));
+  }
+  return sent;
+}
+
+export type SuppChange = Partial<Omit<SuppSetting, 'name' | 'row'>> & { name: string };
+
+/**
+ * Saves status, usual amount or pill size changes to the Supplement list tab.
+ * The first save writes every supplement (with its starting status), so the tab
+ * shows the whole list; later saves update rows in place or add new ones.
+ */
+export async function saveSuppSettings(sheetId: string, model: Model, changes: SuppChange[]): Promise<void> {
+  const name = model.settings.tabs.suppList;
+  const created = await ensureTab(sheetId, model, name, SUPP_LIST_COLUMNS);
+  const last = columnLetter(SUPP_LIST_COLUMNS.length - 1);
+  const today = todayIso();
+  const by = new Map(changes.map((c) => [keyOf(c.name), c]));
+  const list = created ? [] : model.supps.list;
+  const listBy = new Map(list.map((s) => [keyOf(s.name), s]));
+  const writes: { range: string; values: unknown[][] }[] = [];
+  const appends: unknown[][] = [];
+  const rowFor = (it: SuppItem, s: SuppSetting | undefined, c: SuppChange | undefined): Omit<SuppSetting, 'row'> => {
+    const base: Omit<SuppSetting, 'row'> = s ?? { name: it.name, status: it.status, usual: it.usual, unit: it.unit, pill: it.pill, howOften: '', timing: '', changedOn: today, note: it.plan ? '' : 'Not on the plan' };
+    return c ? { ...base, ...c, name: base.name, changedOn: today } : base;
+  };
+  for (const it of model.supps.items) {
+    const s = listBy.get(it.key);
+    const c = by.get(it.key);
+    if (s) {
+      if (c) writes.push({ range: `${tab(name)}!A${s.row}:${last}${s.row}`, values: [settingToRow(rowFor(it, s, c))] });
+    } else if (c || !list.length) appends.push(settingToRow(rowFor(it, undefined, c)));
+  }
+  if (writes.length) await batchUpdateValues(sheetId, writes);
+  if (appends.length) {
+    if (!list.length) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A2:${last}${appends.length + 1}`, values: appends }]);
+    else await append(sheetId, `${tab(name)}!A:${last}`, appends);
+  }
 }

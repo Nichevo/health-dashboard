@@ -577,7 +577,12 @@ export function coffeeNights(days: Map<IsoDate, DrinkDay>, oura: Map<IsoDate, Ou
 // ---------- supplements ----------
 
 const PLAN_PER_DAY: Record<string, number> = { daily: 1, 'every 3': 1 / 3, monthly: 2 / 30.4 };
-export const planPerDay = (frequency: string): number | null => PLAN_PER_DAY[frequency.trim().toLowerCase()] ?? null;
+/** Planned doses a day; a "5 days ON / 2 days OFF" cycle takes two days a week off. */
+export const planPerDay = (frequency: string, cycle = ''): number | null => {
+  const n = PLAN_PER_DAY[frequency.trim().toLowerCase()] ?? null;
+  const on = cycle.match(/(\d+)\s*days?\s*on\s*\/\s*(\d+)\s*days?\s*off/i);
+  return n != null && on ? n * (Number(on[1]) / (Number(on[1]) + Number(on[2]))) : n;
+};
 
 export interface SuppRow {
   name: string;
@@ -604,7 +609,7 @@ export function supplements(days: DayRow[], columns: string[], plan: PlanItem[],
   const planBy = new Map(plan.map((p) => [key(p.name), p]));
   const rows: SuppRow[] = columns.map((name) => {
     const p = planBy.get(key(name)) ?? null;
-    const perDay = p ? planPerDay(p.frequency) : null;
+    const perDay = p ? planPerDay(p.frequency, p.cycle) : null;
     const taken90 = d90.filter((d) => d.supps[name]).length;
     const planned90 = perDay != null ? Math.round(perDay * 90) : null;
     const last = [...days].reverse().find((d) => d.supps[name])?.date ?? null;
