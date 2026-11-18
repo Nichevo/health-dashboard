@@ -210,7 +210,8 @@ export function FindingsTab() {
 
   return (
     <>
-      {!filtered && <Glance result={result} live={liveAll} model={model} onKind={(k) => setFlt({ ...flt, kind: k })} />}
+      <Glance result={result} live={liveAll} model={model} kind={flt.kind} onKind={(k) => setFlt({ ...flt, kind: flt.kind === k ? '' : k })} />
+      {filtered && <div class="banner small between" style={{ gap: '8px' }}><span>Filters on: showing {live.length} of {liveAll.length} findings.</span><button class="link-btn" onClick={() => setFlt({ measure: '', habit: '', kind: '', way: 'all' })}>Show all</button></div>}
       <MovedNote records={model.findings} />
       <div class="small muted">Natural tests, checked by the app every day over all your years, in three kinds: <b>Day to day</b> (a habit on a day vs days without it), <b>Your body</b> (starting from last night's sleep, HRV or a stressful day) and <b>Build-up</b> (weeks of doing something regularly, read around each time you started or stopped). Each card leads with <b>how big</b> the change is, then two chances: that there's <b>any effect</b>, and that it's at least the <b>smallest change you'd notice</b> (set per measure in Settings). <b>Worth acting on</b> needs 80%+ on the second, holding in two separate periods.</div>
       <FilterBar flt={flt} setFlt={setFlt} findings={liveAll} pairs={pairsAll} shown={live.length} />
@@ -279,7 +280,7 @@ export function FindingsTab() {
 }
 
 /** At a glance, by kind: how many pairs are checked, how many show some effect, how many are big enough to matter. */
-function Glance({ result, live, model, onKind }: { result: FindingsResult; live: Finding[]; model: Model; onKind: (k: FindingKind) => void }) {
+function Glance({ result, live, model, kind, onKind }: { result: FindingsResult; live: Finding[]; model: Model; kind: FindingKind | ''; onKind: (k: FindingKind) => void }) {
   const today = todayIso();
   const shows = (f: Finding) => f.group === 'confirmed' || f.group === 'building' || f.group === 'small';
   const effect = live.filter(shows);
@@ -314,13 +315,13 @@ function Glance({ result, live, model, onKind }: { result: FindingsResult; live:
           {kinds.map((k) => {
             const e = effect.filter((f) => f.kind === k);
             const m = matters.filter((f) => f.kind === k);
-            return <tr key={k}><td><button class="link-btn" onClick={() => onKind(k)}>{KIND_LABEL[k]}</button></td><td class="num">{result.checkedBy[k]}</td><td class="num">{e.length}</td><td class="num"><b>{m.length}</b>{arrows(m)}</td></tr>;
+            return <tr key={k}><td><button class="link-btn" aria-pressed={kind === k ? 'true' : 'false'} style={kind === k ? { textDecoration: 'none', background: 'var(--accent)', color: '#fff', borderRadius: '6px', padding: '2px 6px' } : undefined} onClick={() => onKind(k)}>{KIND_LABEL[k]}</button></td><td class="num">{result.checkedBy[k]}</td><td class="num">{e.length}</td><td class="num"><b>{m.length}</b>{arrows(m)}</td></tr>;
           })}
           {focused.length > 0 && <tr><td><a href="#/tests?focused">Focused tests</a></td><td class="num">{focused.length} running</td><td class="num">{fEffect.length}</td><td class="num"><b>{fMatter.length}</b></td></tr>}
           {history.length > 0 && <tr><td>From history</td><td class="num">{history.length} questions</td><td class="num" colSpan={2}>{answered} answered</td></tr>}
         </tbody>
       </table></div>
-      <div class="small muted">↑ helps · ↓ worse · tap a kind to see just those</div>
+      <div class="small muted">↑ helps · ↓ worse · tap a kind to see just those, tap again for all</div>
       {outcomes.length > 0 && (
         <div class="stack" style={{ gap: '8px' }}>
           <b>What helps…</b>
