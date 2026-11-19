@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseLabel, labelLines, countsAsFor } from '../src/calc/label';
-import { parseBottles, bottleToRows, splitTake, BOTTLE_COLUMNS, bottlesFor } from '../src/data/bottles';
+import { parseLabel, labelLines, countsAsFor, readExpiry } from '../src/calc/label';
+import { parseBottles, bottleToRows, splitTake, BOTTLE_COLUMNS, bottlesFor, expiryState, bottleCost } from '../src/data/bottles';
 import { buildSuppItems, todayView } from '../src/calc/supplements';
 import { withPendingSupps, fillBottleDays, suppHabitNames } from '../src/data/store';
 import type { SuppTake } from '../src/data/supplements';
@@ -57,7 +57,7 @@ describe('label reading', () => {
 
 describe('bottles tab', () => {
   const header = [...BOTTLE_COLUMNS];
-  const b = { name: 'Sleep blend', per: 'capsule', usual: 1, size: 30, opened: '2026-01-05', finished: null, forName: 'Zinc', ings: [
+  const b = { name: 'Sleep blend', per: 'capsule', usual: 1, size: 30, opened: '2026-01-05', finished: null, expires: '2027-02-28', cost: 30, link: '', forName: 'Zinc', ings: [
     { ingredient: 'Elemental zinc', amount: 20, unit: 'mg', countsAs: 'Zinc' },
     { ingredient: 'Glycine', amount: 200, unit: 'mg', countsAs: 'Glycine' },
   ] };
@@ -117,5 +117,59 @@ describe('mixed bottles in the supplement model', () => {
     fillBottleDays(days, supps, '2030-01-06');
     expect(days.map((d) => d.supps.Glycine)).toEqual([undefined, false, true]);
     expect(suppHabitNames({ cols: { supplements: [col] } as never, supps })).toEqual(['Zinc', 'Glycine']);
+  });
+});
+
+describe('expiry and cost', () => {
+  it('reads use-by dates in the usual label styles', () => {
+    expect(readExpiry('EXP: 2029/02/17')).toBe('2029-02-17');
+    expect(readExpiry('Best before 17/02/2029')).toBe('2029-02-17');
+    expect(readExpiry('EXP 02/2029')).toBe('2029-02-28');
+    expect(readExpiry('Expiry: FEB 2028')).toBe('2028-02-29');
+    expect(readExpiry('No date here')).toBeNull();
+  });
+  it('flags expired and soon', () => {
+    expect(expiryState('2030-01-01', '2030-01-02')).toBe('expired');
+    expect(expiryState('2030-02-15', '2030-01-02')).toBe('soon');
+    expect(expiryState('2031-01-01', '2030-01-02')).toBe('');
+    expect(expiryState(null, '2030-01-02')).toBe('');
+  });
+  it('works out cost per capsule and per month', () => {
+    const c = bottleCost({ cost: 30, size: 60, usual: 1 })!;
+    expect(c.perUnit).toBe(0.5);
+    expect(Math.round(c.perMonth * 100) / 100).toBe(15.2);
+    expect(bottleCost({ cost: null, size: 60, usual: 1 })).toBeNull();
+  });
+  it('keeps expiry, cost and link through the tab', () => {
+    const rows = [[...BOTTLE_COLUMNS], ['Blend', 'Zinc', 10, 'mg', 'Zinc', 'capsule', 1, 60, '2030-01-01', '', 'Zinc', '2031-03-31', 24.5, 'https://example.com/p']];
+    expect(parseBottles(rows)[0]).toMatchObject({ expires: '2031-03-31', cost: 24.5, link: 'https://example.com/p' });
+  });
+});
+
+describe('AI reading answers', () => {
+  it('maps the answer onto the form, preferring your own names', async () => {
+    const { aiToFill } = await import('../src/data/bottleAi');
+    const f = aiToFill({
+      name: 'Brand Zinc Complex', per: 'tablet', size: 90, expires: '2030-03-31', price: '$24.50',
+      ingredients: [
+        { ingredient: 'Total elemental zinc', amount: 20, unit: 'mg', counts_as: 'Zinc', part_of_total: false },
+        { ingredient: 'Zinc gluconate', amount: 10, unit: 'mg', counts_as: 'Zinc', part_of_total: true },
+        { ingredient: 'Ginger root', amount: 0, unit: 'mg', counts_as: 'Ginger', part_of_total: false },
+        { ingredient: 'Vitamin C', amount: 100, unit: 'milligrams', counts_as: 'Vitamin C', part_of_total: false },
+      ],
+      unsure: ['Price is per pack', ' '],
+    }, ['Zinc', 'Vit C']);
+    expect(f.name).toBe('Brand Zinc Complex');
+    expect(f.size).toBe(90);
+    expect(f.cost).toBe(24.5);
+    expect(f.expires).toBe('2030-03-31');
+    expect(f.ings.map((g) => [g.countsAs, g.amount, g.unit, !!g.part])).toEqual([['Zinc', 20, 'mg', false], ['Zinc', 10, 'mg', true], ['Vitamin C', 100, 'mg', false]]);
+    expect(f.unsure).toEqual(['Price is per pack']);
+  });
+
+  it('leaves unknown values empty', async () => {
+    const { aiToFill } = await import('../src/data/bottleAi');
+    const f = aiToFill({ name: '', per: 'capsule', size: 0, expires: 'Feb 2029', price: '', ingredients: [], unsure: [] });
+    expect([f.size, f.cost, f.expires, f.ings.length]).toEqual([null, null, '', 0]);
   });
 });

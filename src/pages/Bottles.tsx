@@ -3,9 +3,10 @@ import { useApp } from '../state';
 import type { Model } from '../data/store';
 import { addDays, daysBetween, formatShort, todayIso, type IsoDate } from '../data/dates';
 import { fmtAmount, normUnit } from '../data/supplements';
-import { bottleId, unitWord, type Bottle, type BottleIngredient } from '../data/bottles';
+import { bottleCost, bottleId, expiryState, money, unitWord, type Bottle, type BottleIngredient } from '../data/bottles';
 import { canReadPhotos, photoStore, readPhotoText, shrinkPhoto, type PhotoSide } from '../data/bottlePhotos';
 import { parseLabel } from '../calc/label';
+import { aiRead, aiReadingOn, aiToFill, type AiFill } from '../data/bottleAi';
 import { keyOf } from '../calc/supplements';
 
 // My bottles: the bottles you've opened, mixed ones included, with what one
@@ -63,6 +64,8 @@ function BottleCard({ model, b }: { model: Model; b: Bottle }) {
     return () => { live = false; };
   }, [b.id]);
   const left = !b.finished ? leftIn(model, b) : null;
+  const exp = !b.finished ? expiryState(b.expires, todayIso()) : '';
+  const cost = bottleCost(b);
   const low = left && left.left <= b.usual * 7;
   const addPhoto = async (side: PhotoSide, file: File | undefined) => {
     if (!file) return;
@@ -84,7 +87,7 @@ function BottleCard({ model, b }: { model: Model; b: Bottle }) {
           ? <button class="bottle-thumb" aria-label={`Show the ${b.name} label photo`} onClick={() => setView(photo.label ?? photo.front)}><img src={photo.front ?? photo.label ?? ''} alt="" /></button>
           : <label class="bottle-thumb empty"><span class="small">Add photo</span><input type="file" accept="image/*" capture="environment" class="sr-only" onChange={(e) => void addPhoto('label', (e.target as HTMLInputElement).files?.[0])} /></label>}
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontWeight: 700 }}>{b.name}{low && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Running low</span>}</div>
+          <div style={{ fontWeight: 700 }}>{b.name}{low && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Running low</span>}{exp === 'expired' && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Expired</span>}{exp === 'soon' && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Expires soon</span>}{!b.ings.length && <span class="status-pill" style={{ marginLeft: '6px' }}>Needs details</span>}</div>
           <div class="small muted">
             For {b.forName} · {unitWord(b.usual, b.per)} usually
             {b.opened ? ` · opened ${formatShort(b.opened)}` : ''}
@@ -104,14 +107,19 @@ function BottleCard({ model, b }: { model: Model; b: Bottle }) {
       <div class="chips">
         {b.ings.map((g) => <span key={g.ingredient} class="status-pill">{g.countsAs} {fmtAmount(g.amount, g.unit)}</span>)}
       </div>
-      <div class="small muted">Per {b.per}.{photo.front || photo.label ? ` ${photoStore.where}.` : ''}</div>
+      <div class="small muted">Per {b.per}.{b.expires ? ` Expires ${formatShort(b.expires)}.` : ''}{photo.front || photo.label ? ` ${photoStore.where}.` : ''}</div>
+      {cost && <div class="small">{money(b.cost!)} a bottle · {money(cost.perUnit)} a {b.per} · about {money(cost.perMonth)} a month at {unitWord(b.usual, b.per)} a day</div>}
+      {b.link && /^https:\/\//.test(b.link) && <a class="small" href={b.link} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 600 }}>Product page ›</a>}
       {(photo.front || photo.label) && (
         <div class="row" style={{ gap: '8px' }}>
           {photo.front && <button class="btn small-btn" onClick={() => setView(photo.front)}>Front photo</button>}
           {photo.label && <button class="btn small-btn" onClick={() => setView(photo.label)}>Label photo</button>}
         </div>
       )}
-      <button class="btn" disabled={busy} onClick={() => finish(b.finished ? null : todayIso())}>{b.finished ? 'Open again' : 'Finished this bottle'}</button>
+      <div class="row" style={{ gap: '8px' }}>
+        <a class={`btn${b.ings.length ? '' : ' primary'}`} href={`#/supplements/bottles/edit/${encodeURIComponent(b.id)}`} style={{ flex: 1, textAlign: 'center' }}>{b.ings.length ? 'Edit' : 'Add the details'}</a>
+        <button class="btn" disabled={busy} onClick={() => finish(b.finished ? null : todayIso())} style={{ flex: 1 }}>{b.finished ? 'Open again' : 'Finished'}</button>
+      </div>
       {view && (
         <div class="supp-sheet" role="dialog" aria-modal="true" aria-label={`${b.name} photo`} onClick={() => setView(null)}>
           <div class="supp-sheet-body stack">
@@ -130,22 +138,66 @@ type Row = BottleIngredient & { part?: boolean; amountText: string };
 const PER = ['capsule', 'tablet', 'softgel', 'scoop', 'serve', 'gummy', 'sachet'];
 const UNITS = ['mg', 'g', 'mcg', 'IU', 'billion CFU'];
 
-export function NewBottlePage({ model, forName }: { model: Model; forName?: string }) {
+export function NewBottlePage({ model, forName, edit }: { model: Model; forName?: string; edit?: Bottle }) {
   const { saveBottle, toast } = useApp();
   const known = model.supps.items.map((i) => i.name);
   const [front, setFront] = useState<string | null>(null);
   const [label, setLabel] = useState<string | null>(null);
+  useEffect(() => {
+    if (!edit) return;
+    let live = true;
+    void Promise.all([photoStore.get(edit.id, 'front'), photoStore.get(edit.id, 'label')]).then(([f, l]) => { if (live) { setFront(f); setLabel(l); } });
+    return () => { live = false; };
+  }, [edit?.id]);
   const [text, setText] = useState('');
   const [showText, setShowText] = useState(false);
   const [reading, setReading] = useState(false);
-  const [name, setName] = useState('');
-  const [per, setPer] = useState('capsule');
-  const [size, setSize] = useState('');
-  const [usual, setUsual] = useState(1);
-  const [forSel, setForSel] = useState(forName ?? '');
-  const [opened, setOpened] = useState<IsoDate>(todayIso());
-  const [rows, setRows] = useState<Row[]>([]);
+  const [name, setName] = useState(edit?.name ?? '');
+  const [per, setPer] = useState(edit?.per ?? 'capsule');
+  const [size, setSize] = useState(edit?.size != null ? String(edit.size) : '');
+  const [usual, setUsual] = useState(edit?.usual ?? 1);
+  const [forSel, setForSel] = useState(edit?.ings.length ? edit.forName : forName ?? '');
+  const [opened, setOpened] = useState<IsoDate>(edit?.opened ?? todayIso());
+  const [expires, setExpires] = useState<string>(edit?.expires ?? '');
+  const [costText, setCostText] = useState(edit?.cost != null ? String(edit.cost) : '');
+  const [link, setLink] = useState(edit?.link ?? '');
+  const [rows, setRows] = useState<Row[]>(() => (edit?.ings ?? []).map((g) => ({ ...g, amountText: String(g.amount) })));
   const [busy, setBusy] = useState(false);
+  const [aiOn, setAiOn] = useState(false);
+  const [aiBusy, setAiBusy] = useState<'photo' | 'page' | null>(null);
+  const [aiDone, setAiDone] = useState<{ from: string; unsure: string[] } | null>(null);
+  useEffect(() => { let live = true; void aiReadingOn().then((on) => { if (live) setAiOn(on); }); return () => { live = false; }; }, []);
+
+  /** Puts an AI reading into the form. Ingredients are replaced; other fields are only filled when empty. */
+  const applyAi = (f: AiFill, from: string) => {
+    if (f.name && !name.trim()) setName(f.name);
+    if (f.ings.length) {
+      setRows(f.ings.map((g) => ({ ...g, amountText: String(g.amount) })));
+      setPer(f.per);
+      if (!forSel) setForSel(f.ings.find((g) => !g.part)?.countsAs ?? '');
+    }
+    if (f.size && !size) setSize(String(f.size));
+    if (f.expires && !expires) setExpires(f.expires);
+    if (f.cost && !costText) setCostText(String(f.cost));
+    setAiDone({ from, unsure: f.unsure });
+  };
+
+  const aiPhoto = async () => {
+    if (!label && !front) return;
+    setAiBusy('photo');
+    try { applyAi(aiToFill(await aiRead({ image: label ?? undefined, front: front ?? undefined }), known), 'your photos'); }
+    catch (e) { toast(errText(e)); }
+    setAiBusy(null);
+  };
+
+  const aiPage = async () => {
+    const u = link.trim();
+    if (!/^https:\/\//.test(u)) { toast('Paste the full product page link, starting https://'); return; }
+    setAiBusy('page');
+    try { applyAi(aiToFill(await aiRead({ url: u }), known), 'the product page'); }
+    catch (e) { toast(errText(e)); }
+    setAiBusy(null);
+  };
 
   const snap = async (side: PhotoSide, file: File | undefined) => {
     if (!file) return;
@@ -160,6 +212,7 @@ export function NewBottlePage({ model, forName }: { model: Model; forName?: stri
     if (!r.ings.length) { toast('No amounts found in that text. Check it, or add the ingredients below.'); return; }
     setRows(r.ings.map((g) => ({ ...g, amountText: String(g.amount) })));
     if (r.size && !size) setSize(String(r.size));
+    if (r.expires && !expires) setExpires(r.expires);
     if (r.per) setPer(r.per);
     if (!forSel) setForSel(r.ings.find((g) => !g.part)?.countsAs ?? '');
   };
@@ -177,21 +230,24 @@ export function NewBottlePage({ model, forName }: { model: Model; forName?: stri
   const setRow = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const counted = rows.filter((r) => !r.part && r.ingredient.trim() && Number(r.amountText) > 0);
   const forOptions = [...new Set([...counted.map((r) => r.countsAs.trim()).filter(Boolean), ...(forSel ? [forSel] : [])])];
-  const canSave = !!name.trim() && counted.length > 0 && !!forSel.trim();
+  const complete = !!name.trim() && counted.length > 0 && !!forSel.trim();
+  const canSave = !!name.trim();
 
   const save = async () => {
     if (!canSave) return;
     setBusy(true);
     try {
       const b = {
-        name: name.trim(), per, usual, size: Number(size) || null, opened, finished: null, forName: forSel.trim(),
+        name: name.trim(), per, usual, size: Number(size) || null, opened, finished: edit?.finished ?? null, forName: forSel.trim() || counted[0]?.countsAs.trim() || name.trim(),
+        expires: (expires || null) as IsoDate | null, cost: Number(costText.replace(/[$,\s]/g, '')) || null, link: /^https:\/\//.test(link.trim()) ? link.trim() : '',
         ings: counted.map((r) => ({ ingredient: r.ingredient.trim(), amount: Number(r.amountText), unit: normUnit(r.unit) || 'mg', countsAs: r.countsAs.trim() || r.ingredient.trim() })),
       };
       const id = bottleId(b.name, b.opened);
       if (front) await photoStore.put(id, 'front', front);
       if (label) await photoStore.put(id, 'label', label);
-      await saveBottle(b);
-      toast(`${b.name} saved`);
+      if (edit && edit.id !== id) await photoStore.remove(edit.id);
+      await saveBottle(b, edit);
+      toast(complete ? `${b.name} saved` : `${b.name} saved. Add the details any time from My bottles.`);
       location.hash = '#/supplements/bottles';
     } catch (e) { toast(errText(e)); }
     setBusy(false);
@@ -201,7 +257,7 @@ export function NewBottlePage({ model, forName }: { model: Model; forName?: stri
     <div class="page">
       <div>
         <a class="small" href="#/supplements/bottles">‹ My bottles</a>
-        <h1>New bottle</h1>
+        <h1>{edit ? `Edit ${edit.name}` : "New bottle"}</h1>
       </div>
 
       <div class="card stack">
@@ -211,8 +267,23 @@ export function NewBottlePage({ model, forName }: { model: Model; forName?: stri
           <PhotoSlot title="Front" url={front} onPick={(f) => snap('front', f)} />
           <PhotoSlot title="Ingredients" url={label} onPick={(f) => snap('label', f)} />
         </div>
-        <button class="btn primary" disabled={reading} onClick={read}>{reading ? 'Reading…' : label && canReadPhotos() ? 'Read the label' : 'Enter the label'}</button>
+        {aiOn && <>
+          <button class="btn primary" disabled={(!label && !front) || !!aiBusy} onClick={aiPhoto}>{aiBusy === 'photo' ? 'Reading…' : 'Fill in with AI'}</button>
+          <div class="small muted">{label || front ? 'Sends only these photos to the AI, through your own Cloudflare helper. Nothing about you, and they aren’t kept there.' : 'Add a photo of the ingredients panel first.'}</div>
+          <label class="small field">Or paste the shop's page for this product
+            <input type="url" value={link} onInput={(e) => setLink((e.target as HTMLInputElement).value)} placeholder="https://" />
+          </label>
+          <button class="btn" disabled={!/^https:\/\//.test(link.trim()) || !!aiBusy} onClick={aiPage}>{aiBusy === 'page' ? 'Reading the page…' : 'Fill in from the page'}</button>
+        </>}
+        <button class={`btn${aiOn ? '' : ' primary'}`} disabled={reading} onClick={read}>{reading ? 'Reading…' : aiOn ? 'Type or paste the label instead' : label && canReadPhotos() ? 'Read the label' : 'Enter the label'}</button>
       </div>
+
+      {aiDone && (
+        <div class="card stack" style={{ gap: '8px' }}>
+          <div class="small" style={{ background: 'var(--good-soft)', borderRadius: '10px', padding: '8px 10px' }}>Filled in from {aiDone.from}. Check it below, then save.</div>
+          {aiDone.unsure.map((u, i) => <div key={i} class="small" style={{ background: 'var(--warn-bg)', borderRadius: '10px', padding: '8px 10px' }}>{u}</div>)}
+        </div>
+      )}
 
       {showText && (
         <div class="card stack">
@@ -239,7 +310,17 @@ export function NewBottlePage({ model, forName }: { model: Model; forName?: stri
           <label class="small field">Opened
             <input type="date" value={opened} onInput={(e) => setOpened((e.target as HTMLInputElement).value as IsoDate)} />
           </label>
+          <label class="small field">Expires
+            <input type="date" value={expires} onInput={(e) => setExpires((e.target as HTMLInputElement).value)} />
+          </label>
+          <label class="small field">Cost
+            <input inputMode="decimal" value={costText} onInput={(e) => setCostText((e.target as HTMLInputElement).value)} placeholder="$" style={{ width: '90px' }} />
+          </label>
         </div>
+        {!aiOn && <label class="small field">Product page (optional)
+          <input type="url" value={link} onInput={(e) => setLink((e.target as HTMLInputElement).value)} placeholder="https://" />
+        </label>}
+        {(() => { const c = bottleCost({ cost: Number(costText.replace(/[$,\s]/g, '')) || null, size: Number(size) || null, usual }); return c ? <div class="small muted">{money(c.perUnit)} a {per}, about {money(c.perMonth)} a month at {unitWord(usual, per)} a day.</div> : null; })()}
 
         <div class="supp-slot-label">Per {per}, and what each counts as</div>
         {!rows.length && <div class="small muted">Read or enter the label above, or add the ingredients yourself.</div>}
@@ -277,8 +358,9 @@ export function NewBottlePage({ model, forName }: { model: Model; forName?: stri
             {unitWord(usual, per)} counts as {counted.map((r) => `${r.countsAs || r.ingredient} ${fmtAmount(Math.round(Number(r.amountText) * usual * 1000) / 1000, normUnit(r.unit) || 'mg')}`).join(', ')}.
           </div>
         )}
-        <button class="btn primary" disabled={!canSave || busy} onClick={save}>{busy ? 'Saving…' : 'Save bottle'}</button>
-        {!canSave && <div class="small muted">Needs a product name, at least one ingredient with an amount, and what you tick it as.</div>}
+        <button class="btn primary" disabled={!canSave || busy} onClick={save}>{busy ? 'Saving…' : complete ? 'Save bottle' : 'Save, finish later'}</button>
+        {!canSave && <div class="small muted">Give it a name to save it. Everything else can be added later from My bottles.</div>}
+        {canSave && !complete && <div class="small muted">It won't be used on Today until it has at least one ingredient and what you tick it as.</div>}
       </div>
     </div>
   );

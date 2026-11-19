@@ -5,7 +5,7 @@ import { addDays, formatShort, todayIso, type IsoDate } from '../data/dates';
 import { Tile } from '../ui/Tile';
 import { STATUS_LABEL, fmtAmount, vsPlan, type SuppStatus, type SuppTake } from '../data/supplements';
 import { suppNow } from '../calc/today';
-import { bottleNames, bottlesFor, splitTake, unitWord, type Bottle } from '../data/bottles';
+import { bottleNames, bottlesFor, expiryState, splitTake, unitWord, type Bottle } from '../data/bottles';
 import { BottlesPage, NewBottlePage, leftIn } from './Bottles';
 import { SLOT_LABEL, amountStep, dueOn, keyOf, ruleLabel, suppStats, todayView, type Slot, type SuppItem, type TodayRow } from '../calc/supplements';
 
@@ -262,7 +262,7 @@ function AmountSheet({ model, row, onClose }: { model: Model; row: TodayRow; onC
                 <span class="dot" />
                 <span style={{ minWidth: 0 }}>
                   <span style={{ display: 'block', fontWeight: 600 }}>{x.name}</span>
-                  <span class="small muted" style={{ display: 'block' }}>{x.ings.length > 1 ? `Mixed: ${x.ings.map((g) => g.countsAs).join(', ')}` : `${fmtAmount(x.ings[0]?.amount ?? null, x.ings[0]?.unit ?? '')} per ${x.per}`}{(() => { const l = leftIn(model, x); return l ? ` · about ${Math.round(l.left)} left` : ''; })()}</span>
+                  <span class="small muted" style={{ display: 'block' }}>{x.ings.length > 1 ? `Mixed: ${x.ings.map((g) => g.countsAs).join(', ')}` : `${fmtAmount(x.ings[0]?.amount ?? null, x.ings[0]?.unit ?? '')} per ${x.per}`}{(() => { const l = leftIn(model, x); return l ? ` · about ${Math.round(l.left)} left` : ''; })()}{(() => { const e = expiryState(x.expires, todayIso()); return e === 'expired' ? ' · expired' : e === 'soon' ? ' · expires soon' : ''; })()}</span>
                 </span>
               </button>
             ))}
@@ -322,6 +322,10 @@ export function SupplementsPage({ sub, rest = [] }: { sub?: string; rest?: strin
   if (!model) return <div class="page"><h1>Supplements</h1><div class="card muted">Your sheet hasn't loaded yet.</div></div>;
   if (sub === 'bottles') {
     if (rest[0] === 'new') return <NewBottlePage key={rest[1] ?? ''} model={model} forName={rest[1] ? decodeURIComponent(rest[1]) : undefined} />;
+    if (rest[0] === 'edit') {
+      const b = model.supps.bottles.find((x) => x.id === decodeURIComponent(rest[1] ?? ''));
+      if (b) return <NewBottlePage key={b.id} model={model} edit={b} />;
+    }
     return <BottlesPage model={model} />;
   }
   if (sub) {
