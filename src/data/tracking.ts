@@ -13,7 +13,7 @@ export interface DayRow {
   row: number;
   f: Record<string, Value>;
   /** Exercise key -> { target, actual }. */
-  ex: Record<string, { target: number | null; actual: number | null }>;
+  ex: Record<string, { target: number | null; actual: number | null; kg?: number | null }>;
   /** Supplement column name -> taken. */
   supps: Record<string, boolean>;
 }
@@ -21,7 +21,7 @@ export interface DayRow {
 export interface ResolvedColumns {
   fields: Record<string, Column | undefined>;
   problems: { key: string; label: string; wanted: string; issue: 'missing' | 'ambiguous' }[];
-  exercises: { def: ExerciseDef; target?: Column; actual?: Column }[];
+  exercises: { def: ExerciseDef; target?: Column; actual?: Column; weight?: Column }[];
   supplements: Column[];
   dateColumn: Column;
 }
@@ -46,6 +46,7 @@ export function resolveColumns(map: HeaderMap, settings: Pick<Settings, 'columns
     def,
     target: findColumn(map, { group: def.group, header: 'Target' }).column,
     actual: findColumn(map, { group: def.group, header: 'Actual' }).column,
+    weight: findColumn(map, { group: def.group, header: 'Weight' }).column,
   }));
   const g = settings.supplementGroup.trim().toLowerCase();
   const supplements = map.columns.filter((c) => c.group.trim().toLowerCase() === g && c.name);
@@ -105,6 +106,7 @@ export function parseTracking(values: unknown[][], firstRow: number, cols: Resol
       ex[e.def.key] = {
         target: e.target ? toNumber(r[e.target.index]) : null,
         actual: e.actual ? toNumber(r[e.actual.index]) : null,
+        kg: e.weight ? toNumber(r[e.weight.index]) : null,
       };
     }
     const supps: Record<string, boolean> = {};

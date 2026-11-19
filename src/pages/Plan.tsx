@@ -4,7 +4,7 @@ import type { Model } from '../data/store';
 import { buildPlan, type DayType } from '../calc/plan';
 import { median } from '../calc/stats';
 import { walkMinutesByDay } from '../calc/oura';
-import { strengthFor } from '../calc/summary';
+import { activityTargets, strengthLevels } from '../calc/exerciseModel';
 import { endOf, progress } from '../calc/experiments';
 import { currentFocus } from './Goals';
 
@@ -32,9 +32,8 @@ export function PlanTodayCard({ model }: { model: Model }) {
     workouts: model.oura.workouts,
     walkByDay: walkMinutesByDay(model.oura.workouts),
     byDate: model.byDate,
-    strength: strengthFor(model.days, today, model.cols.exercises.map((e) => e.def)),
-    walkTargetMin: model.settings.walkTargetMin,
-    stepsTarget: model.settings.stepsTarget,
+    strength: strengthLevels(model.exercise, today),
+    ...activityTargets(model.exercise, model.settings),
     fastGoalHours: run?.target ?? model.settings.fastGoalHours,
     fastStart: run?.start ?? null,
     fastHours: run ? (nowSerial() - run.start) * 24 : null,

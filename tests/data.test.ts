@@ -55,7 +55,7 @@ describe('tracking', () => {
     expect(days[1].f.weight).toBe(100.2);
     expect(days[1].f.protein).toBe(120); // the Food (Cal) protein, not Measures
     expect(days[1].f.fastStart).toBe('18:00');
-    expect(days[1].ex.pushups).toEqual({ target: 40, actual: 30 });
+    expect(days[1].ex.pushups).toEqual({ target: 40, actual: 30, kg: null });
     expect(days[1].supps).toEqual({ Alpha: true, Beta: false, Gamma: false });
   });
   it('reports columns it could not find', () => {

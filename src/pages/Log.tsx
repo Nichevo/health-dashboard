@@ -6,6 +6,7 @@ import { TRACKING_FIELDS } from '../data/fields';
 import type { LogEntry } from '../data/write';
 import { StatusBar } from '../ui/StatusBar';
 import { LifeEventsCard } from './LifeEvents';
+import { FastTodayCard } from './Fast';
 
 const str = (v: unknown) => (v == null ? '' : String(v));
 
@@ -47,6 +48,7 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
   const dueCols = new Set((model.supps?.items ?? []).filter((i) => i.column && dueOn(i, date).state === 'due').map((i) => i.column!.name));
   const daily = supplements.filter((c) => dueCols.has(c.name));
   const lastTarget = (key: string) => {
+    if (date === todayIso()) return model.exercise.levels.get(key)?.level ?? null;
     for (let i = model.days.length - 1; i >= 0; i--) {
       const t = model.days[i].ex[key]?.target;
       if (t != null && model.days[i].date <= date) return t;
@@ -57,7 +59,8 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
   const save = async () => {
     setSaving(true);
     try {
-      const entry: LogEntry = { date, ...form };
+      const targets = date === todayIso() ? Object.fromEntries(Object.entries(form.exercises).filter(([, v]) => v.trim() !== '').map(([k]) => [k, model.exercise.levels.get(k)?.level]).filter(([, v]) => v != null)) as Record<string, number> : undefined;
+      const entry: LogEntry = { date, ...form, targets };
       const { plan, queued } = await saveLog(entry);
       const skipped = plan.skipped.length ? ` Skipped: ${plan.skipped.map((s) => `${s.label} (${s.reason})`).join(', ')}.` : '';
       toast(queued ? `Saved on this device; will sync when online.${skipped}` : plan.cells.length ? `Saved ${plan.cells.length} ${plan.cells.length === 1 ? 'value' : 'values'} to your sheet.${skipped}` : `Nothing new to save.${skipped}`);
@@ -110,10 +113,10 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
           <div class="form-grid three">
             {model.cols.exercises.filter((e) => e.actual).map((e) => {
               const t = lastTarget(e.def.key);
-              return <Field key={e.def.key} label={`${e.def.label}${e.def.unit === 'min' ? ' (min)' : ''}`} value={form.exercises[e.def.key]} onInput={setE(e.def.key)} placeholder={t != null ? `target ${t}` : ''} />;
+              return <Field key={e.def.key} label={`${e.def.label}${e.def.unit === 'min' ? ' (min)' : ''}`} value={form.exercises[e.def.key]} onInput={setE(e.def.key)} placeholder={t != null ? `level ${t}` : ''} />;
             })}
           </div>
-          <div class="small muted">Walking comes from Oura automatically (Activity page, next phase).</div>
+          <div class="small muted">Easier with + and − and a timer on the <a href="#/exercise">Exercise</a> tab. Walking comes from Oura.</div>
         </div>
       )}
 
@@ -153,11 +156,23 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
 export function LogPage({ date: param }: { date?: string }) {
   const today = todayIso();
   const date = param && isIsoDate(param) && param <= today ? param : today;
-  const go = (d: IsoDate) => (location.hash = `#/log/${d}`);
+  const go = (d: IsoDate) => (location.hash = `#/track/${d}`);
+  const { model } = useApp();
   return (
     <div class="page" style={{ maxWidth: '720px' }}>
+      <h1>Track</h1>
+      {date === today && model && (
+        <>
+          <FastTodayCard model={model} />
+          <div class="row" style={{ flexWrap: 'wrap' }}>
+            <a class="btn small-btn" href="#/fast">Day clock</a>
+            <a class="btn small-btn" href="#/fast/history">Fast history</a>
+            <a class="btn small-btn" href="#/fast/days">Your days</a>
+          </div>
+        </>
+      )}
       <div class="between">
-        <h1>Log</h1>
+        <h2 style={{ margin: 0 }}>Day log</h2>
         <div class="row">
           <button class="btn" aria-label="Previous day" onClick={() => go(addDays(date, -1))}>‹</button>
           <span style={{ fontWeight: 600, minWidth: '92px', textAlign: 'center' }}>{formatWithDay(date)}</span>

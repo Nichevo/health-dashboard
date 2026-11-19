@@ -12,6 +12,7 @@ import { fmt, monthYear, signed, tone } from '../ui/format';
 import { eventBands } from '../ui/bands';
 import { WeekCard } from './WeekCard';
 import { FastTodayCard } from './Fast';
+import { IconSettings } from '../ui/icons';
 import { GoalsCard } from './Goals';
 import { PlanTodayCard } from './Plan';
 import { HeadsUpCard, LearnCard, TodoCard } from './TodayParts';
@@ -62,9 +63,12 @@ export function TodayPage() {
 
   return (
     <div class="page">
-      <div>
-        <div class="muted small" style={{ fontWeight: 500 }}>{formatWithDay(today)}</div>
-        <h1>Today</h1>
+      <div class="between" style={{ alignItems: 'flex-start' }}>
+        <div>
+          <div class="muted small" style={{ fontWeight: 500 }}>{formatWithDay(today)}</div>
+          <h1>Today</h1>
+        </div>
+        <a class="btn quiet phone-only" href="#/setup" aria-label="Settings"><IconSettings /></a>
       </div>
       <StatusBar />
       <div class="today">

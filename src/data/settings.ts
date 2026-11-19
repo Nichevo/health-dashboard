@@ -35,6 +35,8 @@ export interface Settings {
   goals?: string;
   sleepGoalHours: number;
   strengthDaysGoal: number;
+  /** Days a week at a strength level for a good week. */
+  strengthGoodDays: number;
   /** Tab names, in case they're renamed in the sheet. */
   tabs: {
     ouraDaily: string;
@@ -58,6 +60,8 @@ export interface Settings {
     labs: string;
     checkins: string;
     experiments: string;
+    exerciseLevels: string;
+    exerciseLog: string;
   };
   /** Morning check-in items and day tags, comma separated (see data/checkins). */
   checkinItems?: string;
@@ -97,6 +101,7 @@ export const SETTING_SPECS: SettingSpec[] = [
   { section: 'Daily targets', key: 'walk_target_min', label: 'Walking target (min/day)', note: 'Activity targets', kind: 'number', default: '45' },
   { section: 'Goals', key: 'goals', label: 'Your goals (up to 3)', note: 'Comma separated, from: weight, walking, steps, sleep, fast, strength, carbs. Shown on Today and in the Sunday review', kind: 'text', default: 'weight, walking, sleep' },
   { section: 'Goals', key: 'sleep_goal_hours', label: 'Sleep goal (hours asleep)', note: 'Sleep goal', kind: 'number', default: '7' },
+  { section: 'Exercise levels', key: 'strength_good_days', label: 'Strength: days a week for a good week', note: '3 good weeks in a row steps a level up. Step, max and weights per exercise are set on the Exercise tab', kind: 'number', default: '3' },
   { section: 'Goals', key: 'strength_days_goal', label: 'Strength days a week', note: 'Strength goal', kind: 'number', default: '4' },
   { section: 'Morning check-in', key: 'checkin_items', label: 'Check-in items', note: `Comma separated. Known: ${CHECK_ITEMS.map((x) => x.label.replace(' (Bristol)', '')).join(', ')}. Others are asked 1-5`, kind: 'text', default: DEFAULT_CHECK_ITEMS },
   { section: 'Morning check-in', key: 'checkin_tags', label: 'Day tags', note: 'Comma separated, tapped in the check-in and read as habits in Findings', kind: 'text', default: DEFAULT_TAGS },
@@ -184,6 +189,7 @@ export function parseSettings(rows: unknown[][]): Settings {
     goals: raw.goals || undefined,
     sleepGoalHours: pos(raw.sleep_goal_hours) ?? 7,
     strengthDaysGoal: pos(raw.strength_days_goal) ?? 4,
+    strengthGoodDays: Math.min(7, Math.max(1, Math.round(pos(raw.strength_good_days) ?? 3))),
     tabs: {
       ouraDaily: raw['tab.oura_daily'] || 'Oura Daily',
       ouraWorkouts: raw['tab.oura_workouts'] || 'Oura Workouts',
@@ -206,6 +212,8 @@ export function parseSettings(rows: unknown[][]): Settings {
       labs: raw['tab.labs'] || 'Labs',
       checkins: raw['tab.checkins'] || 'Check-ins',
       experiments: raw['tab.experiments'] || 'Experiments',
+      exerciseLevels: raw['tab.exercise_levels'] || 'Exercise levels',
+      exerciseLog: raw['tab.exercise_log'] || 'Exercise log',
     },
     checkinItems: raw.checkin_items || undefined,
     checkinTags: raw.checkin_tags || undefined,
