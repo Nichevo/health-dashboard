@@ -1,0 +1,295 @@
+import { useEffect, useState } from 'preact/hooks';
+import { useApp } from '../state';
+import type { Model } from '../data/store';
+import { addDays, daysBetween, formatShort, todayIso, type IsoDate } from '../data/dates';
+import { fmtAmount, normUnit } from '../data/supplements';
+import { bottleId, unitWord, type Bottle, type BottleIngredient } from '../data/bottles';
+import { canReadPhotos, photoStore, readPhotoText, shrinkPhoto, type PhotoSide } from '../data/bottlePhotos';
+import { parseLabel } from '../calc/label';
+import { keyOf } from '../calc/supplements';
+
+// My bottles: the bottles you've opened, mixed ones included, with what one
+// capsule holds and roughly how many are left. New bottle: two photos (kept on
+// this device), the label read into ingredients, then checked before saving.
+
+const dayShort = (d: IsoDate) => new Date(`${d}T12:00:00`).toLocaleDateString('en-NZ', { weekday: 'short', day: 'numeric', month: 'short' });
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Units taken from a bottle since it was opened (from the log's Bottle column). */
+export function usedFrom(model: Model, b: Bottle): number {
+  return model.supps.log
+    .filter((t) => t.bottle && keyOf(t.bottle) === keyOf(b.name) && keyOf(t.name) === keyOf(b.forName) && (!b.opened || t.date >= b.opened) && (!b.finished || t.date <= b.finished))
+    .reduce((s, t) => s + (t.pills ?? b.usual), 0);
+}
+
+export function leftIn(model: Model, b: Bottle): { left: number; runsOut: IsoDate | null } | null {
+  if (b.size == null) return null;
+  const left = Math.max(0, b.size - usedFrom(model, b));
+  return { left, runsOut: b.usual > 0 ? addDays(todayIso(), Math.floor(left / b.usual)) : null };
+}
+
+export function BottlesPage({ model }: { model: Model }) {
+  const open = model.supps.bottles.filter((b) => !b.finished).sort((a, b) => (b.opened ?? '').localeCompare(a.opened ?? ''));
+  const done = model.supps.bottles.filter((b) => b.finished).sort((a, b) => (b.finished ?? '').localeCompare(a.finished ?? ''));
+  return (
+    <div class="page">
+      <div>
+        <a class="small" href="#/supplements">‹ My supplements</a>
+        <h1>My bottles</h1>
+      </div>
+      <a class="btn primary" href="#/supplements/bottles/new" style={{ textAlign: 'center' }}>New bottle</a>
+      {!model.supps.bottles.length && (
+        <div class="card small muted">
+          No bottles yet. Add one when you open a new bottle, mixed ones especially: each capsule's ingredients are then counted as their own supplements when you tick it on Today. Bottles are optional, a supplement with no bottle keeps your usual amount.
+        </div>
+      )}
+      {open.length > 0 && <div class="supp-slot-label">Open</div>}
+      {open.map((b) => <BottleCard key={b.id} model={model} b={b} />)}
+      {done.length > 0 && <div class="supp-slot-label">Finished</div>}
+      {done.map((b) => <BottleCard key={b.id} model={model} b={b} />)}
+      <div class="small muted">Bottles are kept in the {model.settings.tabs.suppBottles} tab of your sheet. Label photos stay on this device only.</div>
+    </div>
+  );
+}
+
+function BottleCard({ model, b }: { model: Model; b: Bottle }) {
+  const { finishBottle, toast } = useApp();
+  const [photo, setPhoto] = useState<{ front: string | null; label: string | null }>({ front: null, label: null });
+  const [view, setView] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void Promise.all([photoStore.get(b.id, 'front'), photoStore.get(b.id, 'label')]).then(([front, label]) => { if (live) setPhoto({ front, label }); });
+    return () => { live = false; };
+  }, [b.id]);
+  const left = !b.finished ? leftIn(model, b) : null;
+  const low = left && left.left <= b.usual * 7;
+  const addPhoto = async (side: PhotoSide, file: File | undefined) => {
+    if (!file) return;
+    try {
+      const url = await shrinkPhoto(file);
+      await photoStore.put(b.id, side, url);
+      setPhoto((p) => ({ ...p, [side]: url }));
+    } catch (e) { toast(errText(e)); }
+  };
+  const finish = async (date: IsoDate | null) => {
+    setBusy(true);
+    try { await finishBottle(b, date); toast(date ? `${b.name}: finished` : `${b.name}: open again`); } catch (e) { toast(errText(e)); }
+    setBusy(false);
+  };
+  return (
+    <div class="card stack">
+      <div class="bottle-head">
+        {photo.front || photo.label
+          ? <button class="bottle-thumb" aria-label={`Show the ${b.name} label photo`} onClick={() => setView(photo.label ?? photo.front)}><img src={photo.front ?? photo.label ?? ''} alt="" /></button>
+          : <label class="bottle-thumb empty"><span class="small">Add photo</span><input type="file" accept="image/*" capture="environment" class="sr-only" onChange={(e) => void addPhoto('label', (e.target as HTMLInputElement).files?.[0])} /></label>}
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontWeight: 700 }}>{b.name}{low && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Running low</span>}</div>
+          <div class="small muted">
+            For {b.forName} · {unitWord(b.usual, b.per)} usually
+            {b.opened ? ` · opened ${formatShort(b.opened)}` : ''}
+            {b.finished ? ` · finished ${formatShort(b.finished)}${b.opened ? `, ${daysBetween(b.opened, b.finished) + 1} days` : ''}` : ''}
+          </div>
+        </div>
+      </div>
+      {left && (
+        <div>
+          <div class="between small" style={{ marginBottom: '4px' }}>
+            <span><b>About {Math.round(left.left)} of {b.size}</b> left</span>
+            {left.runsOut && <span class="muted">Runs out about {dayShort(left.runsOut)}</span>}
+          </div>
+          <div class="supp-bar" role="img" aria-label={`About ${Math.round(left.left)} of ${b.size} left`}><div style={{ width: `${(left.left / (b.size || 1)) * 100}%` }} /></div>
+        </div>
+      )}
+      <div class="chips">
+        {b.ings.map((g) => <span key={g.ingredient} class="status-pill">{g.countsAs} {fmtAmount(g.amount, g.unit)}</span>)}
+      </div>
+      <div class="small muted">Per {b.per}.{photo.front || photo.label ? ` ${photoStore.where}.` : ''}</div>
+      {(photo.front || photo.label) && (
+        <div class="row" style={{ gap: '8px' }}>
+          {photo.front && <button class="btn small-btn" onClick={() => setView(photo.front)}>Front photo</button>}
+          {photo.label && <button class="btn small-btn" onClick={() => setView(photo.label)}>Label photo</button>}
+        </div>
+      )}
+      <button class="btn" disabled={busy} onClick={() => finish(b.finished ? null : todayIso())}>{b.finished ? 'Open again' : 'Finished this bottle'}</button>
+      {view && (
+        <div class="supp-sheet" role="dialog" aria-modal="true" aria-label={`${b.name} photo`} onClick={() => setView(null)}>
+          <div class="supp-sheet-body stack">
+            <img src={view} alt={`${b.name} label`} style={{ width: '100%', borderRadius: '12px' }} />
+            <button class="btn" onClick={() => setView(null)}>Close</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- new bottle ----------
+
+type Row = BottleIngredient & { part?: boolean; amountText: string };
+const PER = ['capsule', 'tablet', 'softgel', 'scoop', 'serve', 'gummy', 'sachet'];
+const UNITS = ['mg', 'g', 'mcg', 'IU', 'billion CFU'];
+
+export function NewBottlePage({ model, forName }: { model: Model; forName?: string }) {
+  const { saveBottle, toast } = useApp();
+  const known = model.supps.items.map((i) => i.name);
+  const [front, setFront] = useState<string | null>(null);
+  const [label, setLabel] = useState<string | null>(null);
+  const [text, setText] = useState('');
+  const [showText, setShowText] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [name, setName] = useState('');
+  const [per, setPer] = useState('capsule');
+  const [size, setSize] = useState('');
+  const [usual, setUsual] = useState(1);
+  const [forSel, setForSel] = useState(forName ?? '');
+  const [opened, setOpened] = useState<IsoDate>(todayIso());
+  const [rows, setRows] = useState<Row[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const snap = async (side: PhotoSide, file: File | undefined) => {
+    if (!file) return;
+    try {
+      const url = await shrinkPhoto(file);
+      if (side === 'front') setFront(url); else setLabel(url);
+    } catch (e) { toast(errText(e)); }
+  };
+
+  const fill = (t: string) => {
+    const r = parseLabel(t, known);
+    if (!r.ings.length) { toast('No amounts found in that text. Check it, or add the ingredients below.'); return; }
+    setRows(r.ings.map((g) => ({ ...g, amountText: String(g.amount) })));
+    if (r.size && !size) setSize(String(r.size));
+    if (r.per) setPer(r.per);
+    if (!forSel) setForSel(r.ings.find((g) => !g.part)?.countsAs ?? '');
+  };
+
+  const read = async () => {
+    if (!label) { setShowText(true); return; }
+    setReading(true);
+    try {
+      const t = await readPhotoText(label);
+      if (t) { setText(t); fill(t); setShowText(true); } else setShowText(true);
+    } catch (e) { toast(`Couldn't read the photo here (${errText(e)}). Paste or type the label instead.`); setShowText(true); }
+    setReading(false);
+  };
+
+  const setRow = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const counted = rows.filter((r) => !r.part && r.ingredient.trim() && Number(r.amountText) > 0);
+  const forOptions = [...new Set([...counted.map((r) => r.countsAs.trim()).filter(Boolean), ...(forSel ? [forSel] : [])])];
+  const canSave = !!name.trim() && counted.length > 0 && !!forSel.trim();
+
+  const save = async () => {
+    if (!canSave) return;
+    setBusy(true);
+    try {
+      const b = {
+        name: name.trim(), per, usual, size: Number(size) || null, opened, finished: null, forName: forSel.trim(),
+        ings: counted.map((r) => ({ ingredient: r.ingredient.trim(), amount: Number(r.amountText), unit: normUnit(r.unit) || 'mg', countsAs: r.countsAs.trim() || r.ingredient.trim() })),
+      };
+      const id = bottleId(b.name, b.opened);
+      if (front) await photoStore.put(id, 'front', front);
+      if (label) await photoStore.put(id, 'label', label);
+      await saveBottle(b);
+      toast(`${b.name} saved`);
+      location.hash = '#/supplements/bottles';
+    } catch (e) { toast(errText(e)); }
+    setBusy(false);
+  };
+
+  return (
+    <div class="page">
+      <div>
+        <a class="small" href="#/supplements/bottles">‹ My bottles</a>
+        <h1>New bottle</h1>
+      </div>
+
+      <div class="card stack">
+        <h2 style={{ margin: 0, fontSize: '16px' }}>1. Photos</h2>
+        <div class="small muted">The front, and the ingredients panel. {photoStore.where}: they're not put in your sheet.</div>
+        <div class="bottle-shots">
+          <PhotoSlot title="Front" url={front} onPick={(f) => snap('front', f)} />
+          <PhotoSlot title="Ingredients" url={label} onPick={(f) => snap('label', f)} />
+        </div>
+        <button class="btn primary" disabled={reading} onClick={read}>{reading ? 'Reading…' : label && canReadPhotos() ? 'Read the label' : 'Enter the label'}</button>
+      </div>
+
+      {showText && (
+        <div class="card stack">
+          <h2 style={{ margin: 0, fontSize: '16px' }}>2. Label text</h2>
+          {!canReadPhotos() && <div class="small muted">This browser can't read photos by itself yet. Quickest way: open the photo in Google Photos, tap Lens, Copy text, and paste it here. Or type the ingredients.</div>}
+          <textarea rows={7} value={text} onInput={(e) => setText((e.target as HTMLTextAreaElement).value)} placeholder={'Total elemental zinc: 20 mg\nGlycine 200 mg\n…'} style={{ width: '100%', boxSizing: 'border-box', fontFamily: 'inherit', fontSize: '14px' }} aria-label="Label text" />
+          <button class="btn" disabled={!text.trim()} onClick={() => fill(text)}>Fill in the ingredients</button>
+          {label && <img src={label} alt="Ingredients photo" style={{ width: '100%', borderRadius: '12px' }} />}
+        </div>
+      )}
+
+      <div class="card stack">
+        <h2 style={{ margin: 0, fontSize: '16px' }}>{showText ? '3' : '2'}. Check and save</h2>
+        <label class="small field">Product
+          <input value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} placeholder="Brand and product name" />
+        </label>
+        <div class="row" style={{ flexWrap: 'wrap', gap: '10px' }}>
+          <label class="small field">Amounts are per
+            <select value={per} onChange={(e) => setPer((e.target as HTMLSelectElement).value)}>{PER.map((p) => <option key={p} value={p}>{p}</option>)}</select>
+          </label>
+          <label class="small field">Bottle size
+            <input inputMode="numeric" value={size} onInput={(e) => setSize((e.target as HTMLInputElement).value)} placeholder="60" style={{ width: '80px' }} />
+          </label>
+          <label class="small field">Opened
+            <input type="date" value={opened} onInput={(e) => setOpened((e.target as HTMLInputElement).value as IsoDate)} />
+          </label>
+        </div>
+
+        <div class="supp-slot-label">Per {per}, and what each counts as</div>
+        {!rows.length && <div class="small muted">Read or enter the label above, or add the ingredients yourself.</div>}
+        {rows.map((r, i) => (
+          <div key={i} class={`bottle-ing${r.part ? ' part' : ''}`}>
+            <input aria-label="Ingredient" value={r.ingredient} onInput={(e) => setRow(i, { ingredient: (e.target as HTMLInputElement).value })} />
+            <input aria-label="Amount" inputMode="decimal" value={r.amountText} onInput={(e) => setRow(i, { amountText: (e.target as HTMLInputElement).value })} style={{ width: '70px' }} />
+            <select aria-label="Unit" value={r.unit} onChange={(e) => setRow(i, { unit: (e.target as HTMLSelectElement).value })}>{[...new Set([...UNITS, r.unit])].map((u) => <option key={u} value={u}>{u}</option>)}</select>
+            <label class="small" style={{ gridColumn: '1 / -1' }}>{r.part ? 'Part of a total above, not counted twice. ' : 'Counts as '}
+              {!r.part && <input list="supp-names" aria-label="Counts as" value={r.countsAs} onInput={(e) => setRow(i, { countsAs: (e.target as HTMLInputElement).value })} style={{ width: '150px' }} />}
+              <button class="btn small-btn" style={{ marginLeft: '6px' }} onClick={() => setRow(i, { part: !r.part })}>{r.part ? 'Count it' : 'Don’t count'}</button>
+              <button class="btn small-btn" style={{ marginLeft: '6px' }} aria-label={`Remove ${r.ingredient}`} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>Remove</button>
+            </label>
+          </div>
+        ))}
+        <datalist id="supp-names">{known.map((n) => <option key={n} value={n} />)}</datalist>
+        <button class="btn small-btn" onClick={() => setRows((rs) => [...rs, { ingredient: '', amount: 0, amountText: '', unit: 'mg', countsAs: '' }])}>+ Add an ingredient</button>
+
+        <label class="small field">Tick it on Today as
+          <select value={forSel} onChange={(e) => setForSel((e.target as HTMLSelectElement).value)}>
+            <option value="">Choose…</option>
+            {[...new Set([...forOptions, ...known])].map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>
+        <div class="between">
+          <span class="small"><b>Usual take</b><br /><span class="muted">How many {per}s at once</span></span>
+          <div class="row" style={{ gap: '6px' }}>
+            <button class="btn" aria-label={`Fewer ${per}s`} onClick={() => setUsual(Math.max(1, usual - 1))}>−</button>
+            <b style={{ minWidth: '90px', textAlign: 'center' }}>{unitWord(usual, per)}</b>
+            <button class="btn" aria-label={`More ${per}s`} onClick={() => setUsual(usual + 1)}>+</button>
+          </div>
+        </div>
+        {counted.length > 0 && (
+          <div class="banner small">
+            {unitWord(usual, per)} counts as {counted.map((r) => `${r.countsAs || r.ingredient} ${fmtAmount(Math.round(Number(r.amountText) * usual * 1000) / 1000, normUnit(r.unit) || 'mg')}`).join(', ')}.
+          </div>
+        )}
+        <button class="btn primary" disabled={!canSave || busy} onClick={save}>{busy ? 'Saving…' : 'Save bottle'}</button>
+        {!canSave && <div class="small muted">Needs a product name, at least one ingredient with an amount, and what you tick it as.</div>}
+      </div>
+    </div>
+  );
+}
+
+function PhotoSlot({ title, url, onPick }: { title: string; url: string | null; onPick: (f: File | undefined) => void }) {
+  return (
+    <label class={`bottle-shot${url ? ' has' : ''}`}>
+      {url ? <img src={url} alt={`${title} photo`} /> : <span>{title}</span>}
+      <span class="small">{url ? 'Retake' : 'Take photo'}</span>
+      <input type="file" accept="image/*" capture="environment" class="sr-only" onChange={(e) => onPick((e.target as HTMLInputElement).files?.[0])} />
+    </label>
+  );
+}

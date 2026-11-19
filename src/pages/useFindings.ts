@@ -7,6 +7,7 @@ export { findingName } from '../calc/findings';
 import { ideaSources } from '../calc/ideas';
 import { isArchived } from '../data/tests';
 import type { Model } from '../data/store';
+import { suppHabitNames } from '../data/store';
 
 // Findings take a moment over years of data, so they're worked out once a day
 // (or when the sheet reloads), after the page has drawn, and kept on the device.
@@ -18,7 +19,7 @@ const SYNCED = 'hd.findings.synced';
 export function habitsFor(model: Model): Habit[] {
   const today = todayIso();
   const exercises = model.cols.exercises.map((e) => ({ key: e.def.key, label: e.def.label }));
-  return [...ideaSources(model.cols.supplements.map((c) => c.name), model.settings), ...moreHabits(model.testByDate, today, exercises), ...bodyHabits(model.testByDate, today)];
+  return [...ideaSources(suppHabitNames(model), model.settings), ...moreHabits(model.testByDate, today, exercises), ...bodyHabits(model.testByDate, today)];
 }
 
 /** Bumped when findings change shape, so an older cached copy isn't used. */

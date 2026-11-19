@@ -12,7 +12,7 @@ import { safeText } from './write';
 export const SUPP_LIST_TAB = 'Supplement list';
 export const SUPP_LOG_TAB = 'Supplement log';
 export const SUPP_LIST_COLUMNS = ['Supplement', 'Status', 'Usual amount', 'Unit', 'Pill size', 'How often', 'Timing', 'Changed on', 'Note'] as const;
-export const SUPP_LOG_COLUMNS = ['Date', 'Time', 'Supplement', 'Amount', 'Unit', 'Pills', 'Slot', 'vs plan', 'Source', 'Note'] as const;
+export const SUPP_LOG_COLUMNS = ['Date', 'Time', 'Supplement', 'Amount', 'Unit', 'Pills', 'Slot', 'vs plan', 'Source', 'Note', 'Bottle'] as const;
 
 export type SuppStatus = 'taking' | 'paused' | 'needed';
 export const STATUS_LABEL: Record<SuppStatus, string> = { taking: 'Taking', paused: 'Paused', needed: 'As needed' };
@@ -50,6 +50,8 @@ export interface SuppTake {
   vsPlan: string;
   source: string;
   note: string;
+  /** The bottle this came from (Supplement bottles tab), or ''. */
+  bottle?: string;
   /** Sheet row (1-based); 0 when only queued on this device. */
   row: number;
 }
@@ -95,6 +97,7 @@ export function parseSuppLog(rows: unknown[][]): SuppTake[] {
       vsPlan: str(get('vs plan')),
       source: str(get('Source')),
       note: str(get('Note')),
+      bottle: str(get('Bottle')),
       row: i + 2,
     });
   });
@@ -106,7 +109,7 @@ export function settingToRow(s: Omit<SuppSetting, 'row'>): (string | number)[] {
 }
 
 export function takeToRow(t: Omit<SuppTake, 'row'>): (string | number)[] {
-  return [t.date, t.time, safeText(t.name), t.amount ?? '', t.unit, t.pills ?? '', t.slot, t.vsPlan, t.source, safeText(t.note)];
+  return [t.date, t.time, safeText(t.name), t.amount ?? '', t.unit, t.pills ?? '', t.slot, t.vsPlan, t.source, safeText(t.note), safeText(t.bottle ?? '')];
 }
 
 export const BLANK_LOG_ROW = SUPP_LOG_COLUMNS.map(() => '');

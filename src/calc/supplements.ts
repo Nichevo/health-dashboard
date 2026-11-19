@@ -2,6 +2,7 @@ import { addDays, daysBetween, isoToSerial, type IsoDate } from '../data/dates';
 import type { Column } from '../data/headers';
 import type { PlanItem } from '../data/food';
 import type { DayRow } from '../data/tracking';
+import type { Bottle } from '../data/bottles';
 import { convert, parseDose, parsePill, vsPlan, type DoseRange, type SuppSetting, type SuppStatus, type SuppTake } from '../data/supplements';
 
 // Works out, from the Plan tab, the Supplement list tab, the Supplement log and
@@ -83,6 +84,8 @@ export interface SuppItem {
   pill: number | null;
   /** Days with an x or a log row, oldest first. */
   takenDays: IsoDate[];
+  /** Set when this supplement only comes from a mixed bottle (not on the plan, list or Tracking): that bottle's name. */
+  viaBottle: string | null;
 }
 
 export const keyOf = (s: string) => s.trim().toLowerCase();
@@ -94,9 +97,10 @@ export interface SuppInputs {
   log: SuppTake[];
   days: DayRow[];
   today: IsoDate;
+  bottles?: Bottle[];
 }
 
-export function buildSuppItems({ plan, columns, list, log, days, today }: SuppInputs): SuppItem[] {
+export function buildSuppItems({ plan, columns, list, log, days, today, bottles = [] }: SuppInputs): SuppItem[] {
   const colBy = new Map(columns.map((c) => [keyOf(c.name), c]));
   const setBy = new Map(list.map((s) => [keyOf(s.name), s]));
   const logDays = new Map<string, Set<IsoDate>>();
@@ -116,6 +120,12 @@ export function buildSuppItems({ plan, columns, list, log, days, today }: SuppIn
   plan.forEach((p) => add(p.name, p));
   columns.forEach((c) => add(c.name, null));
   list.forEach((s) => add(s.name, null));
+  const fromBottle = new Map<string, string>();
+  for (const b of bottles) for (const g of b.ings) {
+    const k = keyOf(g.countsAs);
+    if (!seen.has(k)) fromBottle.set(k, b.name);
+    add(g.countsAs, null);
+  }
 
   const listExists = list.length > 0;
   return names.map(({ name, plan: p }) => {
@@ -131,8 +141,10 @@ export function buildSuppItems({ plan, columns, list, log, days, today }: SuppIn
     const set = new Set<IsoDate>(logDays.get(key) ?? []);
     if (column) for (const d of days) if (d.supps[column.name]) set.add(d.date);
     const takenDays = [...set].filter((d) => d <= today).sort();
-    const status = setting?.status ?? defaultStatus(rule, !!p, takenDays, today, listExists);
-    return { name, key, plan: p, column, setting, status, rule, slots, withFood, range, unit, usual: setting?.usual ?? defaultUsual(range, unit, pill), pill, takenDays };
+    const viaBottle = fromBottle.get(key) ?? null;
+    const status = setting?.status ?? (viaBottle ? 'needed' : defaultStatus(rule, !!p, takenDays, today, listExists));
+    const unit2 = unit || (viaBottle ? bottles.flatMap((b) => b.ings).find((g) => keyOf(g.countsAs) === key)?.unit ?? '' : '');
+    return { name, key, plan: p, column, setting, status, rule, slots, withFood, range, unit: unit2, usual: setting?.usual ?? defaultUsual(range, unit2, pill), pill, takenDays, viaBottle };
   });
 }
 
@@ -252,6 +264,8 @@ export function todayView(items: SuppItem[], log: SuppTake[], day: DayRow | unde
     const x = !!(item.column && day?.supps[item.column.name]);
     const takenToday = x || mine.length > 0;
     if (takenToday) takenNames.push(item.name);
+    // Ingredients that only come with a mixed bottle are ticked through that bottle.
+    if (item.viaBottle && item.status !== 'taking') continue;
     const d = dueOn(item, date);
     if (d.state === 'paused' && !takenToday) continue;
     if (d.state === 'asNeeded' || (d.state === 'paused' && takenToday)) {

@@ -7,11 +7,13 @@ import {
   pendingEntries, saveEntry, saveSettings as storeSaveSettings, type Model,
   flushFastOps, pendingFastOps, saveFast as storeSaveFast, saveFastOp, withPendingFasts, type FastOp,
   flushSleepOps, pendingSleepOps, saveSleepOp, withPendingSleep, saveSleepTap as storeSaveSleepTap, type SleepOp,
+  saveBottle as storeSaveBottle, finishBottle as storeFinishBottle,
   buildSupps, flushSuppOps, pendingSuppOps, saveSuppOp, saveSuppSettings as storeSaveSuppSettings, withPendingSupps, withSuppChanges, withXMarks, type SuppChange, type SuppOp,
 } from './data/store';
 import { buildNights } from './calc/day';
 import { dailyFastHours } from './calc/fasts';
 import type { Fast } from './data/fasts';
+import type { Bottle } from './data/bottles';
 import type { SleepTap } from './data/sleepTimes';
 import type { LogEntry, WritePlan } from './data/write';
 import type { FindingRecord } from './data/findings';
@@ -66,6 +68,10 @@ interface AppCtx {
   supp: (op: SuppOp, x?: { column: string; on: boolean }) => Promise<void>;
   /** Status, usual amount or pill size changes for the Supplement list tab. */
   saveSuppSettings: (changes: SuppChange[]) => Promise<void>;
+  /** A new bottle for the Supplement bottles tab. */
+  saveBottle: (b: Omit<Bottle, 'id' | 'rows'>) => Promise<void>;
+  /** Marks a bottle finished (or open again with null). */
+  finishBottle: (b: Bottle, date: IsoDate | null) => Promise<void>;
   toast: (msg: string) => void;
   toastMsg?: string;
 }
@@ -220,7 +226,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     }
     if (live.x.length) m = withXMarks(m, live.x);
     const ops = [...suppOps, ...live.ops];
-    if (ops.length || live.x.length) m = { ...m, supps: buildSupps(m, m.supps.list, withPendingSupps(m.supps.log, ops)) };
+    if (ops.length || live.x.length) m = { ...m, supps: buildSupps(m, m.supps.list, withPendingSupps(m.supps.log, ops), m.supps.bottles) };
     if (live.changes.length) m = { ...m, supps: { ...m.supps, items: withSuppChanges(m.supps.items, live.changes) } };
     return m;
   }, [model, fastOps, sleepOps, suppOps, live]);
@@ -399,6 +405,18 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       } finally {
         setLive((l) => ({ ...l, changes: l.changes.filter((c) => !changes.includes(c)) }));
       }
+    },
+    saveBottle: async (b) => {
+      if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      await tapSignIn();
+      await storeSaveBottle(config.healthSheetId, model, b);
+      await load(config.healthSheetId);
+    },
+    finishBottle: async (b, date) => {
+      if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      await tapSignIn();
+      await storeFinishBottle(config.healthSheetId, model, b, date);
+      await load(config.healthSheetId);
     },
     saveFast: async (f, old) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');

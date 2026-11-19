@@ -5,6 +5,8 @@ import { addDays, formatShort, todayIso, type IsoDate } from '../data/dates';
 import { Tile } from '../ui/Tile';
 import { STATUS_LABEL, fmtAmount, vsPlan, type SuppStatus, type SuppTake } from '../data/supplements';
 import { suppNow } from '../calc/today';
+import { bottleNames, bottlesFor, splitTake, unitWord, type Bottle } from '../data/bottles';
+import { BottlesPage, NewBottlePage, leftIn } from './Bottles';
 import { SLOT_LABEL, amountStep, dueOn, keyOf, ruleLabel, suppStats, todayView, type Slot, type SuppItem, type TodayRow } from '../calc/supplements';
 
 // Supplements: the Today card (due vs taken, tap to take your usual amount,
@@ -16,6 +18,14 @@ const nowHm = () => { const d = new Date(); return `${String(d.getHours()).padSt
 const dayShort = (d: IsoDate) => new Date(`${d}T12:00:00`).toLocaleDateString('en-NZ', { weekday: 'short', day: 'numeric', month: 'short' });
 const pills = (n: number) => { const v = Math.round(n * 100) / 100; return `${v} ${v === 1 ? 'pill' : 'pills'}`; };
 const href = (it: SuppItem) => `#/supplements/${encodeURIComponent(it.name)}`;
+
+/** The bottle a tick uses: the open one you used last for this supplement, else the newest open one. */
+export function currentBottle(model: Model, it: SuppItem): Bottle | null {
+  const open = bottlesFor(model.supps.bottles, it.name).filter((b) => !b.finished);
+  if (!open.length) return null;
+  const lastUsed = [...model.supps.log].reverse().find((t) => t.bottle && keyOf(t.name) === it.key)?.bottle;
+  return open.find((b) => lastUsed && keyOf(b.name) === keyOf(lastUsed)) ?? open[0];
+}
 
 function useTicks() {
   const { model, supp, toast } = useApp();
@@ -33,19 +43,47 @@ function useTicks() {
     };
     await supp({ kind: 'take', take: t }, it.column && !xOn(it) ? { column: it.column.name, on: true } : undefined);
   });
+  /** `n` capsules (or tablets…) of a bottle: one log row per supplement it holds. */
+  const takeBottle = (it: SuppItem, slot: Slot, b: Bottle, n: number) => run(async () => {
+    const items = model?.supps.items ?? [];
+    const find = (name: string) => items.find((i) => i.key === keyOf(name));
+    const label = SLOT_LABEL[slot];
+    const takes: Omit<SuppTake, 'row'>[] = splitTake(b, n, (name) => find(name)?.unit ?? '').map((p) => {
+      const item = find(p.name);
+      return {
+        date: today, time: nowHm(), name: keyOf(p.name) === it.key ? it.name : item?.name ?? p.name, amount: p.amount, unit: p.unit,
+        pills: n, slot: label, vsPlan: item ? vsPlan(p.amount, p.unit, item.range) : '', source: 'App', note: '', bottle: b.name,
+      };
+    });
+    const clear = [...new Set([it.name, ...bottlesFor(model?.supps.bottles ?? [], it.name).flatMap(bottleNames)])];
+    await supp({ kind: 'takes', date: today, slot: label, clear, takes }, it.column && !xOn(it) ? { column: it.column.name, on: true } : undefined);
+  });
+  /** Your usual: from the current bottle when there is one, else the usual amount. */
+  const takeUsual = (it: SuppItem, slot: Slot) => {
+    const b = model ? currentBottle(model, it) : null;
+    return b ? takeBottle(it, slot, b, b.usual) : take(it, slot, it.usual, it.unit);
+  };
   const untake = (it: SuppItem, slot: Slot | null) => run(async () => {
     const label = slot ? SLOT_LABEL[slot] : '';
     const others = takesFor(it).filter((t) => label && t.slot !== label);
+    const fromBottle = takesFor(it).filter((t) => t.bottle && (!label || t.slot === label));
+    if (fromBottle.length) {
+      const clear = [...new Set([it.name, ...bottlesFor(model?.supps.bottles ?? [], it.name).flatMap(bottleNames)])];
+      const slots = [...new Set(fromBottle.map((t) => t.slot))];
+      const xOff = it.column && xOn(it) && !others.length ? { column: it.column.name, on: false } : undefined;
+      for (let i = 0; i < slots.length; i++) await supp({ kind: 'takes', date: today, slot: slots[i], clear, takes: [] }, i === slots.length - 1 ? xOff : undefined);
+      return;
+    }
     await supp({ kind: 'untake', date: today, name: it.name, slot: others.length ? label : '' }, it.column && xOn(it) && !others.length ? { column: it.column.name, on: false } : undefined);
   });
-  return { take, untake };
+  return { take, takeBottle, takeUsual, untake };
 }
 
 // ---------- Today ----------
 
 export function SuppTodayCard({ model }: { model: Model }) {
   const today = todayIso();
-  const { take, untake } = useTicks();
+  const { takeUsual, untake } = useTicks();
   const [edit, setEdit] = useState<TodayRow | null>(null);
   const items = model.supps.items;
   if (!items.length) return null;
@@ -79,9 +117,9 @@ export function SuppTodayCard({ model }: { model: Model }) {
           <div key={slot} class="supp-slot">
             <div class="between">
               <span class="supp-slot-label">{SLOT_LABEL[slot]}</span>
-              {open.length > 1 && <button class="btn small-btn" onClick={() => open.forEach((r) => take(r.item, slot, r.item.usual, r.item.unit))}>Take all</button>}
+              {open.length > 1 && <button class="btn small-btn" onClick={() => open.forEach((r) => takeUsual(r.item, slot))}>Take all</button>}
             </div>
-            {rows.map((r) => <SuppRow key={r.item.key + slot} r={r} onToggle={() => (r.taken ? untake(r.item, r.xOnly ? null : slot) : take(r.item, slot, r.item.usual, r.item.unit))} onEdit={() => setEdit(r)} />)}
+            {rows.map((r) => <SuppRow key={r.item.key + slot} model={model} r={r} onToggle={() => (r.taken ? untake(r.item, r.xOnly ? null : slot) : takeUsual(r.item, slot))} onEdit={() => setEdit(r)} />)}
           </div>
         );
       })}
@@ -102,15 +140,15 @@ export function SuppTodayCard({ model }: { model: Model }) {
           <span class="supp-slot-label">As needed</span>
           <div class="chips">
             {v.needed.map(({ item, taken }) => (
-              <button key={item.key} class="chip" aria-pressed={taken ? 'true' : 'false'} onClick={() => (taken ? untake(item, null) : take(item, 'any', item.usual, item.unit))}>
+              <button key={item.key} class="chip" aria-pressed={taken ? 'true' : 'false'} onClick={() => (taken ? untake(item, null) : takeUsual(item, 'any'))}>
                 {item.name}{taken ? ' ✓' : ''}
               </button>
             ))}
           </div>
         </div>
       )}
-      <div class="small muted">Tap the circle to take your usual amount. Tap the amount to change it for today.</div>
-      {edit && <AmountSheet row={edit} onClose={() => setEdit(null)} />}
+      <div class="small muted">Tap the circle to take your usual amount. Tap the amount to change it or pick another bottle.</div>
+      {edit && <AmountSheet model={model} row={edit} onClose={() => setEdit(null)} />}
     </div>
   );
 }
@@ -118,7 +156,7 @@ export function SuppTodayCard({ model }: { model: Model }) {
 /** Inside Today's "To do" list: just the supplements for this time of day. */
 export function SuppNowList({ model }: { model: Model }) {
   const today = todayIso();
-  const { take, untake } = useTicks();
+  const { takeUsual, untake } = useTicks();
   const [edit, setEdit] = useState<TodayRow | null>(null);
   const sn = suppNow(model, today, new Date().getHours());
   if (!sn) return null;
@@ -130,21 +168,35 @@ export function SuppNowList({ model }: { model: Model }) {
       {slot && (
         <div class="between">
           <span class="supp-slot-label">{SLOT_LABEL[slot]}</span>
-          {open.length > 1 && <button class="btn small-btn" onClick={() => open.forEach((r) => take(r.item, slot, r.item.usual, r.item.unit))}>Take all</button>}
+          {open.length > 1 && <button class="btn small-btn" onClick={() => open.forEach((r) => takeUsual(r.item, slot))}>Take all</button>}
         </div>
       )}
-      {slot && rows.map((r) => <SuppRow key={r.item.key + slot} r={r} onToggle={() => (r.taken ? untake(r.item, r.xOnly ? null : slot) : take(r.item, slot, r.item.usual, r.item.unit))} onEdit={() => setEdit(r)} />)}
+      {slot && rows.map((r) => <SuppRow key={r.item.key + slot} model={model} r={r} onToggle={() => (r.taken ? untake(r.item, r.xOnly ? null : slot) : takeUsual(r.item, slot))} onEdit={() => setEdit(r)} />)}
       {sn.view.warnings.map((w) => <div key={w} class="banner warn small">{w}</div>)}
       <a class="small" href="#/supplements" style={{ fontWeight: 600, display: 'block', paddingTop: '8px' }}>All supplements, later and as needed ›</a>
-      {edit && <AmountSheet row={edit} onClose={() => setEdit(null)} />}
+      {edit && <AmountSheet model={model} row={edit} onClose={() => setEdit(null)} />}
     </div>
   );
 }
 
-function SuppRow({ r, onToggle, onEdit }: { r: TodayRow; onToggle: () => void; onEdit: () => void }) {
+function SuppRow({ model, r, onToggle, onEdit }: { model: Model; r: TodayRow; onToggle: () => void; onEdit: () => void }) {
   const it = r.item;
-  const differs = r.taken && r.take && r.amount != null && it.usual != null && Math.abs(r.amount - it.usual) > 1e-9;
-  const sub = [ruleLabel(it.rule), it.withFood ? 'with food' : '', it.plan?.dose ? `plan ${it.plan.dose}` : ''].filter(Boolean).join(' · ');
+  const cur = currentBottle(model, it);
+  const usedBottle = r.take?.bottle ? model.supps.bottles.find((b) => keyOf(b.name) === keyOf(r.take!.bottle!)) ?? null : null;
+  const b = r.taken ? usedBottle : cur;
+  const n = r.taken ? r.take?.pills ?? b?.usual ?? 1 : b?.usual ?? 1;
+  const differs = r.taken && r.take && !usedBottle && r.amount != null && it.usual != null && Math.abs(r.amount - it.usual) > 1e-9;
+  const sub = b
+    ? `${b.name} · ${unitWord(n, b.per)}`
+    : [ruleLabel(it.rule), it.withFood ? 'with food' : '', it.plan?.dose ? `plan ${it.plan.dose}` : ''].filter(Boolean).join(' · ');
+  const also = usedBottle && r.take ? model.supps.log.filter((t) => t.date === r.take!.date && t.slot === r.take!.slot && t.bottle && keyOf(t.bottle) === keyOf(usedBottle.name) && keyOf(t.name) !== it.key) : [];
+  return (
+    <>
+    {rowView()}
+    {also.length > 0 && <div class="small muted" style={{ padding: '0 0 6px 52px' }}>Also from this bottle: {also.map((t) => `${t.name} ${fmtAmount(t.amount, t.unit)}`).join(', ')}</div>}
+    </>
+  );
+  function rowView() {
   return (
     <div class="supp-row">
       <button class={`supp-check${r.taken ? ' on' : ''}`} aria-pressed={r.taken ? 'true' : 'false'} aria-label={`${r.taken ? 'Untick' : 'Take'} ${it.name}`} onClick={onToggle}>
@@ -155,16 +207,28 @@ function SuppRow({ r, onToggle, onEdit }: { r: TodayRow; onToggle: () => void; o
         <div class="small muted">{sub}</div>
       </a>
       <button class={`supp-amt${differs ? ' differs' : r.taken ? ' on' : ''}`} onClick={onEdit}>
-        {r.taken ? fmtAmount(r.amount, r.unit) : `Due · ${fmtAmount(it.usual, it.unit)}`}
+        {r.taken ? fmtAmount(r.amount, r.unit) : b ? `Due · ${unitWord(b.usual, b.per)}` : `Due · ${fmtAmount(it.usual, it.unit)}`}
       </button>
     </div>
   );
+  }
 }
 
-function AmountSheet({ row, onClose }: { row: TodayRow; onClose: () => void }) {
+function AmountSheet({ model, row, onClose }: { model: Model; row: TodayRow; onClose: () => void }) {
   const { saveSuppSettings, toast } = useApp();
-  const { take, untake } = useTicks();
+  const { take, takeBottle, untake } = useTicks();
   const it = row.item;
+  const all = bottlesFor(model.supps.bottles, it.name);
+  const usedName = row.take?.bottle ?? '';
+  const choices = all.filter((b) => !b.finished || keyOf(b.name) === keyOf(usedName));
+  const start = row.taken ? choices.find((b) => usedName && keyOf(b.name) === keyOf(usedName)) ?? null : currentBottle(model, it);
+  const [pick, setPick] = useState<string>(start?.id ?? '');
+  const b = choices.find((x) => x.id === pick) ?? null;
+  const [count, setCount] = useState<number>(row.taken && start ? row.take?.pills ?? start.usual : start?.usual ?? 1);
+  const choose = (x: Bottle | null) => { setPick(x?.id ?? ''); if (x) setCount(x.usual); };
+  const splits = b ? splitTake(b, count, (name) => model.supps.items.find((i) => i.key === keyOf(name))?.unit ?? '') : [];
+  const mine = splits.find((p) => keyOf(p.name) === it.key);
+  const bCheck = mine ? vsPlan(mine.amount, mine.unit, it.range) : '';
   const [amount, setAmount] = useState<number>(row.amount ?? it.usual ?? 1);
   const [makeUsual, setMakeUsual] = useState(false);
   const step = amountStep(it);
@@ -178,6 +242,7 @@ function AmountSheet({ row, onClose }: { row: TodayRow; onClose: () => void }) {
   const planLine = check === 'Above' ? `Above the plan (${it.plan?.dose}). It's saved as you took it.` : check === 'Below' ? `Below the plan (${it.plan?.dose}).` : check === 'Within' ? `${planText} Within the plan.` : planText;
   const save = async () => {
     onClose();
+    if (b) { await takeBottle(it, row.slot, b, count); return; }
     await take(it, row.slot, amount, unit);
     if (makeUsual) {
       try { await saveSuppSettings([{ name: it.name, usual: amount, unit }]); toast(`${it.name}: usual amount now ${fmtAmount(amount, unit)}`); } catch (e) { toast(e instanceof Error ? e.message : String(e)); }
@@ -188,8 +253,44 @@ function AmountSheet({ row, onClose }: { row: TodayRow; onClose: () => void }) {
       <div class="supp-sheet-body stack">
         <div>
           <div style={{ fontSize: '18px', fontWeight: 700 }}>{it.name}</div>
-          <div class="small muted">How much did you take today?</div>
+          <div class="small muted">{choices.length ? 'Which bottle, and how many?' : 'How much did you take today?'}</div>
         </div>
+        {choices.length > 0 && (
+          <div class="stack" style={{ gap: '8px' }}>
+            {choices.map((x) => (
+              <button key={x.id} class="bottle-pick" aria-pressed={pick === x.id ? 'true' : 'false'} onClick={() => choose(x)}>
+                <span class="dot" />
+                <span style={{ minWidth: 0 }}>
+                  <span style={{ display: 'block', fontWeight: 600 }}>{x.name}</span>
+                  <span class="small muted" style={{ display: 'block' }}>{x.ings.length > 1 ? `Mixed: ${x.ings.map((g) => g.countsAs).join(', ')}` : `${fmtAmount(x.ings[0]?.amount ?? null, x.ings[0]?.unit ?? '')} per ${x.per}`}{(() => { const l = leftIn(model, x); return l ? ` · about ${Math.round(l.left)} left` : ''; })()}</span>
+                </span>
+              </button>
+            ))}
+            <button class="bottle-pick" aria-pressed={pick === '' ? 'true' : 'false'} onClick={() => choose(null)}>
+              <span class="dot" />
+              <span><span style={{ display: 'block', fontWeight: 600 }}>No bottle, just an amount</span></span>
+            </button>
+          </div>
+        )}
+        <a class="small" href={`#/supplements/bottles/new/${encodeURIComponent(it.name)}`} onClick={onClose} style={{ fontWeight: 600 }}>+ New bottle (photo of the label)</a>
+        {b && (
+          <>
+            <div class="supp-stepper">
+              <button class="btn" aria-label={`Fewer ${b.per}s`} onClick={() => setCount(Math.max(1, count - 1))}>−</button>
+              <div style={{ textAlign: 'center' }}>
+                <div class="supp-amount-big">{unitWord(count, b.per)}</div>
+                <div class="small muted">Usual from this bottle: {unitWord(b.usual, b.per)}</div>
+              </div>
+              <button class="btn" aria-label={`More ${b.per}s`} onClick={() => setCount(count + 1)}>+</button>
+            </div>
+            <div class="card" style={{ padding: '4px 12px', background: 'var(--bg)' }}>
+              <div class="supp-slot-label" style={{ padding: '8px 0 2px' }}>This counts as</div>
+              {splits.map((p) => <div key={p.name} class="bottle-split"><span style={{ fontWeight: keyOf(p.name) === it.key ? 700 : 500 }}>{p.name}</span><b>{fmtAmount(p.amount, p.unit)}</b></div>)}
+            </div>
+            {mine && <div class={`banner small${bCheck === 'Above' || bCheck === 'Below' ? ' warn' : ''}`}>{it.plan?.dose ? `${it.name} ${fmtAmount(mine.amount, mine.unit)}: ${bCheck ? `${bCheck.toLowerCase()} your plan (${it.plan.dose})` : `plan ${it.plan.dose}`}.` : `${it.name} ${fmtAmount(mine.amount, mine.unit)}.`}</div>}
+          </>
+        )}
+        {!b && <>
         <div class="supp-stepper">
           <button class="btn" aria-label="Less" onClick={() => setAmount(Math.max(step, Math.round((amount - step) * 1000) / 1000))}>−</button>
           <div style={{ textAlign: 'center' }}>
@@ -204,6 +305,7 @@ function AmountSheet({ row, onClose }: { row: TodayRow; onClose: () => void }) {
           <input type="checkbox" checked={makeUsual} onChange={(e) => setMakeUsual((e.target as HTMLInputElement).checked)} style={{ width: '20px', height: '20px' }} />
           Make this my usual amount from now on
         </label>
+        </>}
         <div class="supp-sheet-actions">
           <button class="btn" onClick={() => { onClose(); if (row.taken) void untake(it, row.xOnly ? null : row.slot); }}>{row.taken ? 'Not taken' : 'Cancel'}</button>
           <button class="btn primary" onClick={save}>Taken</button>
@@ -215,9 +317,13 @@ function AmountSheet({ row, onClose }: { row: TodayRow; onClose: () => void }) {
 
 // ---------- My supplements ----------
 
-export function SupplementsPage({ sub }: { sub?: string }) {
+export function SupplementsPage({ sub, rest = [] }: { sub?: string; rest?: string[] }) {
   const { model } = useApp();
   if (!model) return <div class="page"><h1>Supplements</h1><div class="card muted">Your sheet hasn't loaded yet.</div></div>;
+  if (sub === 'bottles') {
+    if (rest[0] === 'new') return <NewBottlePage key={rest[1] ?? ''} model={model} forName={rest[1] ? decodeURIComponent(rest[1]) : undefined} />;
+    return <BottlesPage model={model} />;
+  }
   if (sub) {
     const it = model.supps.items.find((x) => x.key === keyOf(decodeURIComponent(sub)));
     if (it) return <SuppDetail model={model} item={it} />;
@@ -259,6 +365,10 @@ function SuppList({ model }: { model: Model }) {
         <h1>Supplements</h1>
       </div>
       <SuppTodayCard model={model} />
+      <a class="card between" href="#/supplements/bottles" style={{ color: 'inherit' }}>
+        <span><b>My bottles</b><br /><span class="small muted">{model.supps.bottles.filter((b) => !b.finished).length ? `${model.supps.bottles.filter((b) => !b.finished).length} open. Mixed bottles count each ingredient.` : 'Add a bottle from a photo of its label, mixed ones especially.'}</span></span>
+        <span aria-hidden="true">›</span>
+      </a>
       <h2 style={{ margin: '8px 0 0', fontSize: '18px' }}>My list</h2>
       <div class="seg wide" role="group" aria-label="Show">
         {(['taking', 'needed', 'paused'] as SuppStatus[]).map((s) => <button key={s} aria-pressed={tab === s ? 'true' : 'false'} onClick={() => setTab(s)}>{STATUS_LABEL[s]} {count(s)}</button>)}
@@ -274,7 +384,7 @@ function SuppList({ model }: { model: Model }) {
           return (
             <div key={it.key} class="supp-list-row">
               <a href={href(it)} style={{ color: 'inherit', minWidth: 0 }}>
-                <div style={{ fontWeight: 600 }}>{it.name}{!it.plan && <span class="status-pill" style={{ marginLeft: '6px' }}>Not on plan</span>}</div>
+                <div style={{ fontWeight: 600 }}>{it.name}{!it.plan && <span class="status-pill" style={{ marginLeft: '6px' }}>{it.viaBottle ? `From ${it.viaBottle}` : 'Not on plan'}</span>}</div>
                 <div class="small muted">{subParts.filter(Boolean).join(' · ')}</div>
                 {flag && <div class="small" style={{ color: 'var(--warn-ink)' }}>{flag}</div>}
               </a>
@@ -356,6 +466,21 @@ function SuppDetail({ model, item: it }: { model: Model; item: SuppItem }) {
         <button class="btn primary" disabled={!dirty || busy} onClick={() => save({ name: it.name, usual, unit, pill: Number(pill) || null })}>Save usual amount</button>
         <div class="small muted">Days already logged keep their amount. Days with only an x in Tracking count as your usual amount.</div>
       </div>
+
+      {(() => {
+        const mine = model.supps.bottles.filter((b) => keyOf(b.forName) === it.key || b.ings.some((g) => keyOf(g.countsAs) === it.key));
+        return (
+          <div class="card stack">
+            <h2 style={{ margin: 0, fontSize: '16px' }}>Bottles</h2>
+            {!mine.length && <div class="small muted">None yet. Add one when you open a new bottle; a mixed one logs each of its ingredients too.</div>}
+            {mine.map((b) => {
+              const g = b.ings.find((x) => keyOf(x.countsAs) === it.key);
+              return <div key={b.id} class="small"><b>{b.name}</b>{b.finished ? ' (finished)' : ''} · {g ? `${fmtAmount(g.amount, g.unit)} per ${b.per}` : ''}{keyOf(b.forName) !== it.key ? ` · ticked as ${b.forName}` : ''}</div>;
+            })}
+            <a class="btn small-btn" href={`#/supplements/bottles/new/${encodeURIComponent(it.name)}`}>New bottle</a>
+          </div>
+        );
+      })()}
 
       <div class="card stack">
         <h2 style={{ margin: 0, fontSize: '16px' }}>How often</h2>

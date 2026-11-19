@@ -1,3 +1,4 @@
+import { suppHabitNames } from '../data/store';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { addDays, todayIso } from '../data/dates';
@@ -320,7 +321,7 @@ function NewTest() {
   const againId = q.get('again');
   const base = model?.tests.find((x) => x.id === againId);
   const today = todayIso();
-  const sources = useMemo(() => sourceOptions(model?.cols.supplements.map((c) => c.name) ?? []), [model]);
+  const sources = useMemo(() => sourceOptions(model ? suppHabitNames(model) : []), [model]);
   const [f, setF] = useState({
     name: base?.name ?? q.get('name') ?? '',
     category: base?.category ?? CATEGORIES[0],

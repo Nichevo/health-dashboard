@@ -20,6 +20,7 @@ import { nowSerial } from './fasts';
 import { todayIso } from './dates';
 import { BLANK_LOG_ROW, SUPP_LIST_COLUMNS, SUPP_LOG_COLUMNS, parseSuppList, parseSuppLog, settingToRow, takeToRow, type SuppSetting, type SuppTake } from './supplements';
 import { buildSuppItems, keyOf, type SuppItem } from '../calc/supplements';
+import { BOTTLE_COLUMNS, bottleToRows, parseBottles, type Bottle } from './bottles';
 import { columnLetter } from './headers';
 import { parseDrinks, parseFoodDaily, parseFoodEntries, parsePlan, parsePortionFeed, parseScoreFeed, type Drink, type FoodDay, type FoodEntry, type PlanItem, type PortionDay, type PortionPattern, type ScoreGroupDay } from './food';
 import { CREAM_COFFEE, FULL_DAY_KCAL, containerByDay, drinksByDay, eveningMin, fastHours, toMin, usualPortions } from '../calc/food';
@@ -65,6 +66,8 @@ export interface Snapshot {
   /** The app's Supplement list and Supplement log tabs. */
   suppListRows?: unknown[][];
   suppLogRows?: unknown[][];
+  /** The app's Supplement bottles tab (one row per ingredient). */
+  bottleRows?: unknown[][];
   /** The app's Reviews (Sunday review) and Labs (blood tests) tabs. */
   reviewRows?: unknown[][];
   labRows?: unknown[][];
@@ -125,11 +128,13 @@ export interface SuppModel {
   log: SuppTake[];
   /** Plan items, Tracking supplement columns and list-only rows, with status and due rules. */
   items: SuppItem[];
+  /** Bottles from the Supplement bottles tab, mixed ones included. */
+  bottles: Bottle[];
 }
 
 /** Supplements from the loaded rows; `log` replaces the sheet's log (to show queued ticks). */
-export function buildSupps(m: Pick<Model, 'food' | 'cols' | 'days'>, list: SuppSetting[], log: SuppTake[]): SuppModel {
-  return { list, log, items: buildSuppItems({ plan: m.food.plan, columns: m.cols.supplements, list, log, days: m.days, today: todayIso() }) };
+export function buildSupps(m: Pick<Model, 'food' | 'cols' | 'days'>, list: SuppSetting[], log: SuppTake[], bottles: Bottle[] = []): SuppModel {
+  return { list, log, bottles, items: buildSuppItems({ plan: m.food.plan, columns: m.cols.supplements, list, log, days: m.days, today: todayIso(), bottles }) };
 }
 
 export interface FoodModel {
@@ -168,7 +173,8 @@ export function buildModel(snapshot: Snapshot): Model {
   const leftOut = leftOutDays(lifeEvents, todayIso());
   const suppLog = parseSuppLog(snapshot.suppLogRows ?? []);
   mergeSuppLog(days, suppLog);
-  const supps = buildSupps({ food, cols, days }, parseSuppList(snapshot.suppListRows ?? []), suppLog);
+  const supps = buildSupps({ food, cols, days }, parseSuppList(snapshot.suppListRows ?? []), suppLog, parseBottles(snapshot.bottleRows ?? []));
+  fillBottleDays(days, supps);
   const checkins = parseCheckIns(snapshot.checkinRows ?? []);
   mergeCheckIns(days, checkins);
   const byDate = new Map(days.map((d) => [d.date, d]));
@@ -240,6 +246,24 @@ export function mergeSuppLog(days: DayRow[], log: SuppTake[]): void {
     const k = keyOf(t.name);
     const col = Object.keys(d.supps).find((c) => keyOf(c) === k);
     d.supps[col ?? t.name] = true;
+  }
+}
+
+/**
+ * Supplements that only come from a mixed bottle have no Tracking column, so
+ * days without them are blank. From the day the first such bottle was opened,
+ * a blank day counts as not taken, so Findings can compare the two.
+ */
+export function fillBottleDays(days: DayRow[], supps: SuppModel, today: IsoDate = todayIso()): void {
+  for (const it of supps.items) {
+    if (!it.viaBottle) continue;
+    const opened = supps.bottles.filter((b) => b.ings.some((g) => keyOf(g.countsAs) === it.key)).map((b) => b.opened).filter((d): d is IsoDate => !!d).sort()[0];
+    if (!opened) continue;
+    for (const d of days) {
+      if (d.date < opened || d.date > today) continue;
+      const col = Object.keys(d.supps).find((c) => keyOf(c) === it.key);
+      if (!col) d.supps[it.name] = false;
+    }
   }
 }
 
@@ -422,10 +446,10 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
   ]);
   // Second round: the Oura, History and Roadmap tabs, by the names in Settings.
   const names = parseSettings(settings.values ?? []).tabs;
-  const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments];
+  const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments];
   const present = [...new Set(extra.filter((t) => tabs.includes(t)))];
   // Narrow ranges for the food tabs keep the download small.
-  const width: Record<string, string> = { [names.suppList]: 'A1:I', [names.suppLog]: 'A1:J', [names.fasts]: 'A1:I', [names.sleepTimes]: 'A1:E', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
+  const width: Record<string, string> = { [names.suppList]: 'A1:I', [names.suppLog]: 'A1:K', [names.suppBottles]: 'A1:K', [names.fasts]: 'A1:I', [names.sleepTimes]: 'A1:E', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
   const got = await batchGet(sheetId, present.map((t) => `${tab(t)}!${width[t] ?? 'A1:AZ'}`));
   const rowsOf = (t: string) => got[present.indexOf(t)]?.values ?? [];
   const snapshot: Snapshot = {
@@ -451,6 +475,7 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
     sleepRows: present.includes(names.sleepTimes) ? rowsOf(names.sleepTimes) : [],
     suppListRows: present.includes(names.suppList) ? rowsOf(names.suppList) : [],
     suppLogRows: present.includes(names.suppLog) ? rowsOf(names.suppLog) : [],
+    bottleRows: present.includes(names.suppBottles) ? rowsOf(names.suppBottles) : [],
     reviewRows: present.includes(names.reviews) ? rowsOf(names.reviews) : [],
     labRows: present.includes(names.labs) ? rowsOf(names.labs) : [],
     checkinRows: present.includes(names.checkins) ? rowsOf(names.checkins) : [],
@@ -986,7 +1011,13 @@ export async function saveSleepTap(sheetId: string, model: Model, t: Omit<SleepT
 export type SuppOp =
   | { kind: 'take'; take: Omit<SuppTake, 'row'> }
   /** Removes the log row for this date, supplement and slot ('' = every slot). */
-  | { kind: 'untake'; date: IsoDate; name: string; slot: string };
+  | { kind: 'untake'; date: IsoDate; name: string; slot: string }
+  /**
+   * A bottle tick: removes this date and slot's rows for every name in `clear`,
+   * then writes `takes` (one row per supplement the bottle holds). An empty
+   * `takes` unticks the bottle.
+   */
+  | { kind: 'takes'; date: IsoDate; slot: string; clear: string[]; takes: Omit<SuppTake, 'row'>[] };
 
 const SUPP_OUTBOX_KEY = 'hd.suppOutbox';
 
@@ -1004,6 +1035,10 @@ export function withPendingSupps(log: SuppTake[], ops: SuppOp[]): SuppTake[] {
     if (op.kind === 'take') {
       out = out.filter((t) => !sameTake(t, op.take.date, op.take.name, op.take.slot));
       out.push({ ...op.take, row: 0 });
+    } else if (op.kind === 'takes') {
+      const gone = new Set([...op.clear, ...op.takes.map((t) => t.name)].map(keyOf));
+      out = out.filter((t) => !(t.date === op.date && t.slot === op.slot && gone.has(keyOf(t.name))));
+      out.push(...op.takes.map((t) => ({ ...t, row: 0 })));
     } else out = out.filter((t) => !sameTake(t, op.date, op.name, op.slot));
   }
   return out;
@@ -1020,9 +1055,31 @@ async function ensureTab(sheetId: string, model: Model, name: string, header: re
 
 async function sendSuppOp(sheetId: string, model: Model, op: SuppOp): Promise<void> {
   const name = model.settings.tabs.suppLog;
-  await ensureTab(sheetId, model, name, SUPP_LOG_COLUMNS);
+  const created = await ensureTab(sheetId, model, name, SUPP_LOG_COLUMNS);
   const last = columnLetter(SUPP_LOG_COLUMNS.length - 1);
+  // Logs made before bottles existed have no Bottle header yet: add it.
+  const head = (model.snapshot.suppLogRows?.[0] ?? []).map((h) => String(h ?? '').trim().toLowerCase());
+  if (!created && head.length && !head.includes('bottle')) {
+    await batchUpdateValues(sheetId, [{ range: `${tab(name)}!${last}1`, values: [['Bottle']] }]);
+  }
   const log = parseSuppLog(model.snapshot.suppLogRows ?? []);
+  if (op.kind === 'takes') {
+    const gone = new Set([...op.clear, ...op.takes.map((t) => t.name)].map(keyOf));
+    const old = log.filter((x) => x.date === op.date && x.slot === op.slot && gone.has(keyOf(x.name)));
+    const writes: { range: string; values: unknown[][] }[] = [];
+    const appends: unknown[][] = [];
+    const free = [...old];
+    for (const t of op.takes) {
+      const at = free.findIndex((x) => keyOf(x.name) === keyOf(t.name));
+      const row = at >= 0 ? free.splice(at, 1)[0] : undefined;
+      if (row) writes.push({ range: `${tab(name)}!A${row.row}:${last}${row.row}`, values: [takeToRow(t)] });
+      else appends.push(takeToRow(t));
+    }
+    for (const x of free) writes.push({ range: `${tab(name)}!A${x.row}:${last}${x.row}`, values: [BLANK_LOG_ROW] });
+    if (writes.length) await batchUpdateValues(sheetId, writes);
+    if (appends.length) await append(sheetId, `${tab(name)}!A:${last}`, appends);
+    return;
+  }
   if (op.kind === 'take') {
     const t = op.take;
     const old = log.find((x) => sameTake(x, t.date, t.name, t.slot));
@@ -1127,4 +1184,30 @@ export async function saveSuppSettings(sheetId: string, model: Model, changes: S
     if (!list.length) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A2:${last}${appends.length + 1}`, values: appends }]);
     else await append(sheetId, `${tab(name)}!A:${last}`, appends);
   }
+}
+
+// ---- bottles ----
+
+/** Adds a bottle (one row per ingredient) to the Supplement bottles tab, creating the tab the first time. */
+export async function saveBottle(sheetId: string, model: Model, b: Omit<Bottle, 'id' | 'rows'>): Promise<void> {
+  const name = model.settings.tabs.suppBottles;
+  await ensureTab(sheetId, model, name, BOTTLE_COLUMNS);
+  const last = columnLetter(BOTTLE_COLUMNS.length - 1);
+  await append(sheetId, `${tab(name)}!A:${last}`, bottleToRows(b));
+}
+
+/** Marks a bottle finished (or open again with `date` null) on each of its rows. */
+export async function finishBottle(sheetId: string, model: Model, b: Bottle, date: IsoDate | null): Promise<void> {
+  const name = model.settings.tabs.suppBottles;
+  const col = columnLetter(BOTTLE_COLUMNS.indexOf('Finished'));
+  if (!b.rows.length) return;
+  await batchUpdateValues(sheetId, b.rows.map((r) => ({ range: `${tab(name)}!${col}${r}`, values: [[date ?? '']] })));
+}
+
+/** Supplements you can test as habits: Tracking columns plus those that only come from a mixed bottle. */
+export function suppHabitNames(model: Pick<Model, 'cols' | 'supps'>): string[] {
+  const names = model.cols.supplements.map((c) => c.name);
+  const have = new Set(names.map(keyOf));
+  for (const it of model.supps.items) if (it.viaBottle && !have.has(it.key)) names.push(it.name);
+  return names;
 }
