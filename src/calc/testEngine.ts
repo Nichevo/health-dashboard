@@ -216,6 +216,8 @@ export interface Result {
   small?: boolean;
   /** How many of the other days come from before the test started. */
   before?: number;
+  /** How many of the other days come from after the test ended. */
+  after?: number;
   /** How much wider similar days made the uncertainty (1 = not at all), and the separate days the data is worth. */
   inflation: number;
   worth: number;
@@ -231,7 +233,7 @@ function stats(test: number[], comp: number[]) {
   return { tm, cm, gap, se, z: gap != null && se ? gap / se : null };
 }
 
-export function evaluate(t: Pick<TestDef, 'testSource' | 'testRule' | 'testValue' | 'outcome' | 'start' | 'end' | 'daysEachSide' | 'better'> & { compare?: string }, byDate: Map<IsoDate, DayRow>, today = todayIso()): Result {
+export function evaluate(t: Pick<TestDef, 'testSource' | 'testRule' | 'testValue' | 'outcome' | 'start' | 'end' | 'daysEachSide' | 'better'> & { compare?: string }, byDate: Map<IsoDate, DayRow>, today = todayIso(), opts: { after?: boolean; running?: boolean } = {}): Result {
   const outcome = OUTCOMES.find((o) => o.id === t.outcome);
   const empty: Result = { test: [], comparison: [], testMean: null, compMean: null, gap: null, se: null, z: null, verdict: 'not_started', better: null, running: [], inflation: 1, worth: 0 };
   if (!outcome || !t.start || t.start > today) return empty;
@@ -254,14 +256,15 @@ export function evaluate(t: Pick<TestDef, 'testSource' | 'testRule' | 'testValue
     ordV.push(v);
     if (v == null) continue;
     (m ? test : comp).push(v);
-    if (test.length >= 3 && comp.length >= 3) {
+    if (opts.running !== false && test.length >= 3 && comp.length >= 3) {
       const s = stats(test, comp);
       if (s.gap != null && s.se != null) running.push({ date: d, gap: s.gap, lo: s.gap - 2 * s.se, hi: s.gap + 2 * s.se });
     }
   }
   // A block test (say, electrolytes every day for a week) leaves almost no
   // "other days" inside its own dates, so borrow non-test days from just
-  // before it started, up to 28 days back, until there are enough.
+  // before it started, up to 28 days back, then just after it ended, until
+  // there are enough.
   const need0 = t.daysEachSide || 7;
   let before = 0;
   if (!range && !limit && comp.length < need0) {
@@ -273,6 +276,20 @@ export function evaluate(t: Pick<TestDef, 'testSource' | 'testRule' | 'testValue
       if (v == null) continue;
       comp.push(v);
       before++;
+    }
+  }
+  // Still short and the test has ended: the days just after it count too.
+  let after = 0;
+  if (opts.after !== false && !range && !limit && comp.length < need0 && t.end && t.end < today) {
+    for (let k = 1; k <= 28 && comp.length < need0; k++) {
+      const d = addDays(t.end, k);
+      if (d >= today) break;
+      const m = matches(byDate.get(d), t.testSource, t.testRule, t.testValue);
+      if (m !== false) continue;
+      const v = outcome.value(byDate, d);
+      if (v == null) continue;
+      comp.push(v);
+      after++;
     }
   }
   // Similar days count less: a block of test days next to a block of other days says less than days mixed at random.
@@ -294,14 +311,14 @@ export function evaluate(t: Pick<TestDef, 'testSource' | 'testRule' | 'testValue
     const testLower = hi(test) < lo(comp);
     verdict = testHigher || testLower ? 'leaning' : 'none';
     if (verdict === 'leaning') better = testHigher === (want === 'higher') ? 'test' : 'comparison';
-    return { test, comparison: comp, testMean: s.tm, compMean: s.cm, gap: s.gap, se: s.se, z: s.z, verdict, better, running, small: true, before, inflation: infl, worth };
+    return { test, comparison: comp, testMean: s.tm, compMean: s.cm, gap: s.gap, se: s.se, z: s.z, verdict, better, running, small: true, before, after, inflation: infl, worth };
   }
   if (test.length >= need && comp.length >= need && s.z != null) {
     const az = Math.abs(s.z);
     verdict = az >= 2 ? 'clear' : az >= 1 ? 'leaning' : 'none';
     if (verdict !== 'none' && s.gap != null) better = (s.gap > 0) === (want === 'higher') ? 'test' : 'comparison';
   }
-  return { test, comparison: comp, testMean: s.tm, compMean: s.cm, gap: s.gap, se: s.se, z: s.z, verdict, better, running, before, inflation: infl, worth };
+  return { test, comparison: comp, testMean: s.tm, compMean: s.cm, gap: s.gap, se: s.se, z: s.z, verdict, better, running, before, after, inflation: infl, worth };
 }
 
 export const VERDICT_LABEL: Record<Verdict, string> = {

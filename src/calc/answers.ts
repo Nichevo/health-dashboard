@@ -2,9 +2,9 @@ import { addDays, formatShort, todayIso, type IsoDate } from '../data/dates';
 import type { DayRow } from '../data/tracking';
 import type { TestDef } from '../data/tests';
 import { noticeFor, sizeOf } from './effect';
-import { GLUCOSE_OUTCOMES, OUTCOMES, compareDates, compareFilter, evaluate, matches } from './testEngine';
+import { GLUCOSE_OUTCOMES, OUTCOMES, evaluate } from './testEngine';
 import { RECOVERY, evaluateAlert, evaluateEvent } from './testKinds';
-import { difference, type Read } from './food';
+import type { Read } from './food';
 
 // Plain-words answers for every test, and what else moved on test days.
 
@@ -36,66 +36,75 @@ const dpFor = (xs: (number | null)[]) => (xs.some((x) => x != null && Math.abs(x
 const lc = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-/** The test and comparison days a compare test uses, by the same rules as evaluate(). */
-export function splitDays(t: Pick<TestDef, 'testSource' | 'testRule' | 'testValue' | 'start' | 'end'> & { compare?: string }, byDate: Map<IsoDate, DayRow>, today = todayIso()) {
-  const test: IsoDate[] = [];
-  const comp: IsoDate[] = [];
-  if (!t.start || t.start > today) return { test, comp };
-  const end = t.end && t.end < today ? t.end : today;
-  const limit = compareFilter(t.compare ?? '');
-  const range = compareDates(t.compare ?? '');
-  for (let d = t.start; d <= end; d = addDays(d, 1)) {
-    const m = matches(byDate.get(d), t.testSource, t.testRule, t.testValue);
-    if (m == null) continue;
-    if (limit && matches(byDate.get(d), t.testSource, limit.rule, limit.value) !== true) continue;
-    if (!m && range && (d < range.from || d > range.to)) continue;
-    (m ? test : comp).push(d);
-  }
-  return { test, comp };
-}
-
 export interface Effect {
   id: string;
   label: string;
   unit: string;
+  /** This test: averages on test days and on the other days (with days borrowed from just before and after). */
   test: number | null;
   other: number | null;
   gap: number | null;
   read: Read;
+  /** Other days borrowed from just before the test started and just after it ended. */
+  near: number;
+  /** All your history pooled with this test, worked out like the main answer's confidence. */
+  hist: { gap: number; sure: number; days: number } | null;
   /** better / worse for you, by the outcome's direction; null when there's no real difference. */
   verdict: 'better' | 'worse' | null;
+  /** Clear rather than leaning. */
+  strong: boolean;
   main: boolean;
   n: [number, number];
 }
 
-/** Every outcome the app knows, test days vs the other days. Main outcome first, then the clearest. */
-export function otherEffects(t: TestDef, byDate: Map<IsoDate, DayRow>, today = todayIso()): Effect[] {
-  const { test, comp } = splitDays(t, byDate, today);
+const READ_OF: Record<string, Read> = { clear: 'clear', leaning: 'leaning', none: 'none' };
+
+/**
+ * Every outcome the app knows, test days vs days without. Each measure is read
+ * the same way as the main answer: this test's days (borrowing days without it
+ * from just before and after when the test had too few), pooled with every
+ * earlier period of your history. Main outcome first, then the surest.
+ */
+export function otherEffects(t: TestDef, byDate: Map<IsoDate, DayRow>, today = todayIso(), settings?: Record<string, string>): Effect[] {
   const out: Effect[] = [];
   const glucoseTest = GLUCOSE_OUTCOMES.has(t.outcome);
   for (const o of OUTCOMES) {
     if (GLUCOSE_OUTCOMES.has(o.id) && !glucoseTest && o.id !== t.outcome) continue;
-    const a = test.map((d) => o.value(byDate, d)).filter((v): v is number => v != null);
-    const b = comp.map((d) => o.value(byDate, d)).filter((v): v is number => v != null);
-    if (a.length < 3 || b.length < 3) continue;
-    const r = difference(a, b, 5);
-    const want = o.id === t.outcome && t.better ? t.better : o.better;
-    const sure = r.read === 'clear' || r.read === 'leaning';
+    const main = o.id === t.outcome;
+    const want = (main && t.better ? t.better : o.better) as 'higher' | 'lower';
+    const to: TestDef = { ...t, outcome: o.id, better: main ? t.better : '' };
+    const r = evaluate(to, byDate, today, { running: false });
+    const tn = thenAndNow(to, byDate, today, settings);
+    const conf = tn?.confidence ?? null;
+    const enoughHere = r.test.length >= 3 && r.comparison.length >= 3;
+    if (!enoughHere && !conf) continue;
+    let verdict: Effect['verdict'] = null;
+    let strong = false;
+    if (conf) {
+      if (conf.sure >= 0.8) verdict = conf.better === 'test' ? 'better' : 'worse';
+      strong = conf.sure >= 0.95;
+    } else if ((r.verdict === 'clear' || r.verdict === 'leaning') && r.gap) {
+      verdict = (r.gap > 0) === (want === 'higher') ? 'better' : 'worse';
+      strong = r.verdict === 'clear';
+    }
     out.push({
       id: o.id,
       label: o.label,
       unit: o.unit ?? '',
-      test: r.a,
-      other: r.b,
-      gap: r.diff,
-      read: r.read,
-      verdict: sure && r.diff ? ((r.diff > 0) === (want === 'higher') ? 'better' : 'worse') : null,
-      main: o.id === t.outcome,
-      n: r.n,
+      test: enoughHere ? r.testMean : null,
+      other: enoughHere ? r.compMean : null,
+      gap: enoughHere ? r.gap : null,
+      read: enoughHere ? READ_OF[r.verdict] ?? 'few' : 'few',
+      near: (r.before ?? 0) + (r.after ?? 0),
+      hist: conf ? { gap: conf.gap, sure: conf.sure, days: conf.days } : null,
+      verdict,
+      strong,
+      main,
+      n: [r.test.length, r.comparison.length],
     });
   }
-  const rank = (e: Effect) => (e.main ? 0 : e.read === 'clear' ? 1 : e.read === 'leaning' ? 2 : e.read === 'none' ? 3 : 4);
-  return out.sort((x, y) => rank(x) - rank(y));
+  const rank = (e: Effect) => (e.main ? 2 : e.hist ? e.hist.sure : e.read === 'clear' ? 0.95 : e.read === 'leaning' ? 0.8 : 0.5);
+  return out.sort((x, y) => rank(y) - rank(x));
 }
 
 function compareAnswer(t: TestDef, byDate: Map<IsoDate, DayRow>, today: IsoDate): Answer {
@@ -113,7 +122,8 @@ function compareAnswer(t: TestDef, byDate: Map<IsoDate, DayRow>, today: IsoDate)
     return { tone: 'info', tag: starts ? 'Planned' : 'Waiting', title: starts ? `Starts ${formatShort(t.start!)}` : 'No days to read yet', line: starts ? 'Nothing to read until it starts.' : 'No days in the period have both the test value and the outcome yet.', short: starts ? 'Not started' : 'No days yet' };
   }
   const ended = !!t.end && t.end < today;
-  const pre = r.before ? ` ${r.before} of the other days ${r.before === 1 ? 'is' : 'are'} from just before it started.` : '';
+  const near = [r.before ? `${r.before} from just before it started` : '', r.after ? `${r.after} from just after it ended` : ''].filter(Boolean).join(' and ');
+  const pre = near ? ` Of the other days, ${near}.` : '';
   if (ended && (r.verdict === 'collecting' || r.verdict === 'early')) {
     const need = t.daysEachSide || 7;
     return {
@@ -282,7 +292,7 @@ export function thenAndNow(t: TestDef, byDate: Map<IsoDate, DayRow>, today = tod
   const earlierEnd = addDays(recentStart, -1);
   const era = (label: string, from: IsoDate, to: IsoDate, need: number): EraRow | null => {
     if (to < from) return null;
-    const r = evaluate({ ...t, start: from, end: to, daysEachSide: need }, byDate, today);
+    const r = evaluate({ ...t, start: from, end: to, daysEachSide: need }, byDate, today, { after: label === 'This test', running: false });
     if (!r.test.length && !r.comparison.length) return null;
     const enough = r.test.length >= need && r.comparison.length >= need;
     const read: EraRow['read'] = !enough ? 'few' : r.verdict === 'clear' ? 'clear' : r.verdict === 'leaning' ? 'leaning' : 'none';

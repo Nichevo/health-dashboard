@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { addDays, todayIso } from '../data/dates';
 import { CATEGORIES, READ_WHEN_LABELS, RULE_LABELS, isArchived, newTestId, type ReadWhen, type Rule, type TestDef } from '../data/tests';
@@ -7,8 +7,8 @@ import { StatusBar } from '../ui/StatusBar';
 import { LineChart } from '../ui/LineChart';
 import { shortDate, signed } from '../ui/format';
 import { IconPlus } from '../ui/icons';
-import { AlertView, AnswerBanner, AnswerText, EffectsTable, EventLines, EventView, HistoryView, cardInfo, historyAnswer, ruleText, sourceLabel } from './testViews';
-import { answerFor, otherEffects, pooledConfidence, thenAndNow, type ThenNow } from '../calc/answers';
+import { AlertView, AnswerBanner, AnswerText, EffectsTable, alsoEffects, alsoText, EventLines, EventView, HistoryView, cardInfo, historyAnswer, ruleText, sourceLabel } from './testViews';
+import { answerFor, otherEffects, pooledConfidence, thenAndNow, type Effect, type ThenNow } from '../calc/answers';
 import { FindingDetail, FindingsTab, PairView } from './Findings';
 import { SizeHead, TwoChances } from './sizeViews';
 import { amountText, sizeText } from '../calc/effect';
@@ -86,9 +86,43 @@ function TestList() {
   );
 }
 
+// Side effects read every measure over all your history, so they're worked
+// out after the list shows, one card at a time, and kept until the data changes.
+const alsoCache = new WeakMap<object, Map<string, Effect[]>>();
+let alsoQueue: Promise<void> = Promise.resolve();
+
+function useAlso(t: TestDef | null): Effect[] {
+  const { model } = useApp();
+  const today = todayIso();
+  const key = t ? JSON.stringify([t, today]) : '';
+  const cached = model && t ? alsoCache.get(model.testByDate)?.get(key) : undefined;
+  const [list, setList] = useState<Effect[]>(cached ?? []);
+  useEffect(() => {
+    if (!model || !t) { setList([]); return; }
+    let cache = alsoCache.get(model.testByDate);
+    if (!cache) { cache = new Map(); alsoCache.set(model.testByDate, cache); }
+    const have = cache.get(key);
+    if (have) { setList(have); return; }
+    let live = true;
+    const store = cache;
+    alsoQueue = alsoQueue.then(() => new Promise<void>((done) => setTimeout(() => {
+      if (live) {
+        const got = alsoEffects(otherEffects(t, model.testByDate, today, model.settings.raw));
+        store.set(key, got);
+        setList(got);
+      }
+      done();
+    }, 0)));
+    return () => { live = false; };
+  }, [model, key]);
+  return list;
+}
+
 function FocusedCard({ t }: { t: TestDef }) {
   const { model } = useApp();
   const today = todayIso();
+  const started = t.kind === 'compare' && !!t.start && t.start <= today;
+  const alsoList = useAlso(started ? t : null);
   if (!model) return null;
   const a = answerFor(t, model.tests, model.testByDate, sourceLabel, today);
   const tn = t.kind === 'compare' ? thenAndNow(t, model.testByDate, today, model.settings.raw) : null;
@@ -98,7 +132,6 @@ function FocusedCard({ t }: { t: TestDef }) {
   const r = t.kind === 'compare' ? evaluate(t, model.testByDate, today) : null;
   const need = t.daysEachSide || 7;
   const outcome = OUTCOMES.find((o) => o.id === t.outcome)?.label ?? t.outcome;
-  const also = r && (r.verdict === 'clear' || r.verdict === 'leaning' || r.verdict === 'none') ? otherEffects(t, model.testByDate, today).find((e) => !e.main && e.verdict) : undefined;
   const progress = c?.progress ?? (r && r.verdict !== 'not_started' && r.verdict !== 'clear' && r.verdict !== 'leaning' && r.verdict !== 'none' ? { pct: Math.min(1, Math.min(r.test.length, r.comparison.length) / need), label: `${r.test.length} vs ${r.comparison.length} days` } : undefined);
   const pill = c ? { text: c.pill, cls: c.pillClass } : r ? { text: bucket(t, today) === 'Planned' && t.start ? `Starts ${shortDate(t.start)}` : VERDICT_LABEL[r.verdict], cls: pillClass(r) } : null;
   const history = tn?.rows.filter((x) => x.label !== 'This test') ?? [];
@@ -112,7 +145,10 @@ function FocusedCard({ t }: { t: TestDef }) {
           {conf && <SizeHead gap={conf.gap} lo={conf.lo} hi={conf.hi} unit={unit} helps={conf.better === 'test'} small={conf.pNotice < 0.2} />}
           {conf && <TwoChances sure={conf.sure} pNotice={conf.pNotice} notice={conf.notice} unit={unit} gap={conf.gap} helps={conf.better === 'test'} />}
           {histConf && tn?.rows.some((x) => x.label === 'This test') && <div class="small muted">Was {Math.min(99, Math.round(histConf.sure * 100))}% from your history alone</div>}
-          <div class="small muted">{also ? `Also: ${also.label.toLowerCase()} ${also.verdict === 'better' ? 'better' : 'worse'} (${signed(also.gap, 1)})` : c ? c.sub : outcome}</div>
+          <div class="small muted">{c ? c.sub : outcome}</div>
+          {alsoList.length > 0 && (
+            <div class="also-chips"><span class="small muted">Also:</span>{alsoList.map((e) => <span key={e.id} class={`also-chip ${e.verdict}`}>{alsoText(e)}</span>)}</div>
+          )}
           {progress && <div class="row"><div class="progress" style={{ flex: 1 }}><div style={{ width: `${progress.pct * 100}%` }} /></div><span class="small muted">{progress.label}</span></div>}
         </div>
       </div>

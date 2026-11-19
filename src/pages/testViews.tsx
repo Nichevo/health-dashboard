@@ -1,3 +1,4 @@
+import { useMemo } from 'preact/hooks';
 import type { IsoDate } from '../data/dates';
 import { helpsHref } from './sizeViews';
 import { addDays, todayIso } from '../data/dates';
@@ -260,27 +261,59 @@ export function AnswerBanner({ a }: { a: Answer }) {
   );
 }
 
-const READ_WORD = (e: Effect) => (e.verdict === 'better' ? (e.read === 'clear' ? 'Better' : 'Leaning better') : e.verdict === 'worse' ? (e.read === 'clear' ? 'Worse' : 'Leaning worse') : e.read === 'few' ? 'Too few' : '–');
+const READ_WORD = (e: Effect) => (e.verdict === 'better' ? (e.strong ? 'Better' : 'Leaning better') : e.verdict === 'worse' ? (e.strong ? 'Worse' : 'Leaning worse') : !e.hist && e.read === 'few' ? 'Too few' : '–');
+
+/** "Leaning better: HRV +2.1" chips for the list card: up to 3 side effects, surest first. */
+export function alsoEffects(rows: Effect[], max = 3): Effect[] {
+  return rows.filter((e) => !e.main && e.verdict).slice(0, max);
+}
+
+const effDp = (e: Effect) => {
+  const big = [e.test, e.other].some((x) => x != null && Math.abs(x) >= 100);
+  return big ? 0 : e.unit === 'kg' ? 2 : 1;
+};
+
+export function alsoText(e: Effect): string {
+  const g = e.hist?.gap ?? e.gap;
+  return `${e.label.replace(/ (that day|that night|next morning|next day)$/, '')} ${signed(g, effDp(e))}`;
+}
 
 export function EffectsTable({ t, model }: { t: TestDef; model: Model }) {
-  const rows = otherEffects(t, model.testByDate, todayIso());
+  const today = todayIso();
+  const rows = useMemo(() => otherEffects(t, model.testByDate, today, model.settings.raw), [t, model, today]);
   if (!rows.length) return null;
-  const dp = (e: Effect) => (Math.abs(e.test ?? 0) >= 100 || Math.abs(e.other ?? 0) >= 100 ? 0 : e.unit === 'kg' ? 2 : 1);
+  const near = rows.find((e) => e.main)?.near ?? rows[0].near;
+  const next = rows.find((e) => !e.main && e.verdict && e.hist);
+  const nextHref = next && t.testRule !== 'on_dates' && !t.testSource.startsWith('days:')
+    ? `#/tests/new?${new URLSearchParams({ name: t.name, source: t.testSource, rule: t.testRule, value: t.testValue, outcome: next.id }).toString()}`
+    : null;
   return (
-    <div class="card">
-      <h2>What else changed on those days</h2>
-      <div class="table-wrap"><table class="data effects">
-        <thead><tr><th>Measure</th><th>Test</th><th>Other</th><th class="opt">Gap</th><th>Read</th></tr></thead>
-        <tbody>{rows.map((e) => (
-          <tr key={e.id} class={e.main ? 'main' : ''}>
-            <td><a href={helpsHref(e.id)}>{e.label} ›</a>{e.main && <span class="main-tag">main</span>}</td>
-            <td>{fmt(e.test, dp(e))}</td><td class="muted">{fmt(e.other, dp(e))}</td><td class="opt">{signed(e.gap, dp(e))}</td>
-            <td class={`read ${e.verdict ?? ''}`}>{READ_WORD(e)}</td>
-          </tr>
-        ))}</tbody>
-      </table></div>
-      <div class="small muted">Test days vs the other days in the same period, on every measure the app has. Better or Worse needs the gap to be twice its uncertainty; Leaning, once; at least 5 days a side. One test can turn up chance findings, so treat a side effect as a lead for a new test. Tap a measure to see everything that changes it.</div>
-    </div>
+    <>
+      <div class="card">
+        <h2>What else changes on those days</h2>
+        <div class="table-wrap"><table class="data effects">
+          <thead><tr><th>Measure</th><th class="num">This test</th><th class="num">All your history</th><th>Read</th></tr></thead>
+          <tbody>{rows.map((e) => (
+            <tr key={e.id} class={e.main ? 'main' : ''}>
+              <td><a href={helpsHref(e.id)}>{e.label} ›</a>{e.main && <span class="main-tag">main</span>}</td>
+              <td class="num">{e.gap != null ? signed(e.gap, effDp(e)) : '–'}</td>
+              <td class="num">{e.hist ? <>{signed(e.hist.gap, effDp(e))}<div class="small muted">{Math.min(99, Math.round(e.hist.sure * 100))}% sure</div></> : '–'}</td>
+              <td class={`read ${e.verdict ?? ''}`}>{READ_WORD(e)}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+        <div class="small muted">
+          Gaps are days with it minus days without, on every measure the app has. <b>This test</b>: the test's own dates{near ? ', plus days without it from just before it started and just after it ended, because the test had too few' : ''} (the same days as the main answer). <b>All your history</b>: every earlier period with and without it, pooled with this test the same way as the main answer, with how sure the app is of the direction. Read goes by the history column when there is one: Leaning from 80% sure, Better or Worse from 95%. With this many measures one or two leanings will be chance, so treat them as leads. Tap a measure to see everything that changes it.
+        </div>
+      </div>
+      {nextHref && next && (
+        <div class="card stack" style={{ gap: '8px' }}>
+          <h2 style={{ margin: 0 }}>Make one the main question</h2>
+          <div class="small">{next.label} looks worth a proper look. Start a round with it as the main outcome, using the same days.</div>
+          <a class="btn" style={{ alignSelf: 'flex-start' }} href={nextHref}>Test it on {lcFirstV(next.label)}</a>
+        </div>
+      )}
+    </>
   );
 }
 
