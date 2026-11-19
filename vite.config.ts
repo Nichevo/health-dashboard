@@ -8,6 +8,10 @@ export default defineConfig({
     preact(),
     VitePWA({
       registerType: 'prompt',
+      // The site sits behind Cloudflare Access. Browsers fetch the manifest
+      // without cookies unless told otherwise, so Access would answer with its
+      // login page and Chrome would refuse to install the app.
+      useCredentials: true,
       includeAssets: ['icons/icon.svg'],
       manifest: {
         name: 'Health Dashboard',
