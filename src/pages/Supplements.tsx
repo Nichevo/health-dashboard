@@ -1,11 +1,11 @@
 import { useState } from 'preact/hooks';
 import { useApp } from '../state';
-import type { Model } from '../data/store';
+import { takesReplaced, type Model, type SuppOp } from '../data/store';
 import { addDays, formatShort, todayIso, type IsoDate } from '../data/dates';
 import { Tile } from '../ui/Tile';
 import { STATUS_LABEL, fmtAmount, vsPlan, type SuppStatus, type SuppTake } from '../data/supplements';
 import { suppNow } from '../calc/today';
-import { bottleNames, bottlesFor, expiryState, splitTake, unitWord, type Bottle } from '../data/bottles';
+import { bottlesFor, countsForSeveral, expiryState, forNames, splitTake, unitWord, type Bottle } from '../data/bottles';
 import { BottlesPage, NewBottlePage, leftIn } from './Bottles';
 import { SLOT_LABEL, amountStep, dueOn, keyOf, ruleLabel, suppStats, todayView, type Slot, type SuppItem, type TodayRow } from '../calc/supplements';
 
@@ -19,12 +19,21 @@ const dayShort = (d: IsoDate) => new Date(`${d}T12:00:00`).toLocaleDateString('e
 const pills = (n: number) => { const v = Math.round(n * 100) / 100; return `${v} ${v === 1 ? 'pill' : 'pills'}`; };
 const href = (it: SuppItem) => `#/supplements/${encodeURIComponent(it.name)}`;
 
-/** The bottle a tick uses: the open one you used last for this supplement, else the newest open one. */
+/**
+ * The bottle a tick uses. Bottles where this is the main supplement come first
+ * (the one you used last, else the newest), so a mixed tablet that also holds
+ * some of it doesn't take over; otherwise any open bottle that counts for it.
+ */
 export function currentBottle(model: Model, it: SuppItem): Bottle | null {
   const open = bottlesFor(model.supps.bottles, it.name).filter((b) => !b.finished);
   if (!open.length) return null;
-  const lastUsed = [...model.supps.log].reverse().find((t) => t.bottle && keyOf(t.name) === it.key)?.bottle;
-  return open.find((b) => lastUsed && keyOf(b.name) === keyOf(lastUsed)) ?? open[0];
+  const lastOf = (set: Bottle[]) => {
+    const names = new Set(set.map((b) => keyOf(b.name)));
+    const last = [...model.supps.log].reverse().find((t) => t.bottle && keyOf(t.name) === it.key && names.has(keyOf(t.bottle)))?.bottle;
+    return last ? set.find((b) => keyOf(b.name) === keyOf(last)) : undefined;
+  };
+  const main = open.filter((b) => keyOf(forNames(b)[0] ?? '') === it.key);
+  return lastOf(main) ?? main[0] ?? lastOf(open) ?? open[0];
 }
 
 function useTicks() {
@@ -43,10 +52,15 @@ function useTicks() {
     };
     await supp({ kind: 'take', take: t }, it.column && !xOn(it) ? { column: it.column.name, on: true } : undefined);
   });
-  /** `n` capsules (or tablets…) of a bottle: one log row per supplement it holds. */
+  const items = model?.supps.items ?? [];
+  const find = (name: string) => items.find((i) => i.key === keyOf(name));
+  /**
+   * `n` capsules (or tablets…) of a bottle: one log row per supplement it holds,
+   * and the Tracking x for every supplement the bottle counts for. It replaces
+   * this slot's earlier take of the same bottle, or of another bottle that is
+   * only for this supplement; takes from mixed bottles stay and add up.
+   */
   const takeBottle = (it: SuppItem, slot: Slot, b: Bottle, n: number) => run(async () => {
-    const items = model?.supps.items ?? [];
-    const find = (name: string) => items.find((i) => i.key === keyOf(name));
     const label = SLOT_LABEL[slot];
     const takes: Omit<SuppTake, 'row'>[] = splitTake(b, n, (name) => find(name)?.unit ?? '').map((p) => {
       const item = find(p.name);
@@ -55,8 +69,10 @@ function useTicks() {
         pills: n, slot: label, vsPlan: item ? vsPlan(p.amount, p.unit, item.range) : '', source: 'App', note: '', bottle: b.name,
       };
     });
-    const clear = [...new Set([it.name, ...bottlesFor(model?.supps.bottles ?? [], it.name).flatMap(bottleNames)])];
-    await supp({ kind: 'takes', date: today, slot: label, clear, takes }, it.column && !xOn(it) ? { column: it.column.name, on: true } : undefined);
+    const swap = bottlesFor(model?.supps.bottles ?? [], it.name).filter((x) => !countsForSeveral(x)).map((x) => x.name);
+    const covers = [it, ...forNames(b).map(find)].filter((x, i, a): x is SuppItem => !!x && a.findIndex((y) => y?.key === x.key) === i);
+    const xs = covers.filter((x) => x.column && !xOn(x)).map((x) => ({ column: x.column!.name, on: true }));
+    await supp({ kind: 'takes', date: today, slot: label, clear: [it.name], bottles: [...new Set([b.name, ...swap])], takes }, xs);
   });
   /** Your usual: from the current bottle when there is one, else the usual amount. */
   const takeUsual = (it: SuppItem, slot: Slot) => {
@@ -68,22 +84,40 @@ function useTicks() {
     const others = takesFor(it).filter((t) => label && t.slot !== label);
     const fromBottle = takesFor(it).filter((t) => t.bottle && (!label || t.slot === label));
     if (fromBottle.length) {
-      const clear = [...new Set([it.name, ...bottlesFor(model?.supps.bottles ?? [], it.name).flatMap(bottleNames)])];
-      const slots = [...new Set(fromBottle.map((t) => t.slot))];
-      const xOff = it.column && xOn(it) && !others.length ? { column: it.column.name, on: false } : undefined;
-      for (let i = 0; i < slots.length; i++) await supp({ kind: 'takes', date: today, slot: slots[i], clear, takes: [] }, i === slots.length - 1 ? xOff : undefined);
+      // Unticking a bottle take removes the whole tablet (every supplement it
+      // logged), and the x of each supplement it counted for that has nothing else today.
+      const used = [...new Set(fromBottle.map((t) => t.bottle!))];
+      const slots = [...new Set(takesFor(it).filter((t) => !label || t.slot === label).map((t) => t.slot))];
+      const ops: Extract<SuppOp, { kind: 'takes' }>[] = slots.map((s) => ({ kind: 'takes', date: today, slot: s, clear: [it.name], bottles: used, takes: [] }));
+      const gone = ops.map(takesReplaced);
+      const left = (model?.supps.log ?? []).filter((t) => t.date === today && !gone.some((g) => g(t)));
+      const bottles = model?.supps.bottles ?? [];
+      const covers = [it, ...used.flatMap((n) => bottles.filter((b) => keyOf(b.name) === keyOf(n)).flatMap(forNames)).map(find)]
+        .filter((x, i, a): x is SuppItem => !!x && a.findIndex((y) => y?.key === x.key) === i);
+      const xOff = covers.filter((x) => x.column && xOn(x) && !left.some((t) => keyOf(t.name) === x.key)).map((x) => ({ column: x.column!.name, on: false }));
+      for (let i = 0; i < ops.length; i++) await supp(ops[i], i === ops.length - 1 ? xOff : undefined);
       return;
     }
     await supp({ kind: 'untake', date: today, name: it.name, slot: others.length ? label : '' }, it.column && xOn(it) && !others.length ? { column: it.column.name, on: false } : undefined);
   });
-  return { take, takeBottle, takeUsual, untake };
+  /** Take all in a slot: a bottle that counts for several supplements ticks them together, so they aren't ticked twice. */
+  const takeAll = (rows: TodayRow[], slot: Slot) => {
+    const done = new Set<string>();
+    for (const r of rows) {
+      if (done.has(r.item.key)) continue;
+      const b = model ? currentBottle(model, r.item) : null;
+      for (const n of b ? forNames(b) : []) done.add(keyOf(n));
+      void takeUsual(r.item, slot);
+    }
+  };
+  return { take, takeBottle, takeUsual, takeAll, untake };
 }
 
 // ---------- Today ----------
 
 export function SuppTodayCard({ model }: { model: Model }) {
   const today = todayIso();
-  const { takeUsual, untake } = useTicks();
+  const { takeUsual, takeAll, untake } = useTicks();
   const [edit, setEdit] = useState<TodayRow | null>(null);
   const items = model.supps.items;
   if (!items.length) return null;
@@ -117,7 +151,7 @@ export function SuppTodayCard({ model }: { model: Model }) {
           <div key={slot} class="supp-slot">
             <div class="between">
               <span class="supp-slot-label">{SLOT_LABEL[slot]}</span>
-              {open.length > 1 && <button class="btn small-btn" onClick={() => open.forEach((r) => takeUsual(r.item, slot))}>Take all</button>}
+              {open.length > 1 && <button class="btn small-btn" onClick={() => takeAll(open, slot)}>Take all</button>}
             </div>
             {rows.map((r) => <SuppRow key={r.item.key + slot} model={model} r={r} onToggle={() => (r.taken ? untake(r.item, r.xOnly ? null : slot) : takeUsual(r.item, slot))} onEdit={() => setEdit(r)} />)}
           </div>
@@ -156,7 +190,7 @@ export function SuppTodayCard({ model }: { model: Model }) {
 /** Inside Today's "To do" list: just the supplements for this time of day. */
 export function SuppNowList({ model }: { model: Model }) {
   const today = todayIso();
-  const { takeUsual, untake } = useTicks();
+  const { takeUsual, takeAll, untake } = useTicks();
   const [edit, setEdit] = useState<TodayRow | null>(null);
   const sn = suppNow(model, today, new Date().getHours());
   if (!sn) return null;
@@ -168,7 +202,7 @@ export function SuppNowList({ model }: { model: Model }) {
       {slot && (
         <div class="between">
           <span class="supp-slot-label">{SLOT_LABEL[slot]}</span>
-          {open.length > 1 && <button class="btn small-btn" onClick={() => open.forEach((r) => takeUsual(r.item, slot))}>Take all</button>}
+          {open.length > 1 && <button class="btn small-btn" onClick={() => takeAll(open, slot)}>Take all</button>}
         </div>
       )}
       {slot && rows.map((r) => <SuppRow key={r.item.key + slot} model={model} r={r} onToggle={() => (r.taken ? untake(r.item, r.xOnly ? null : slot) : takeUsual(r.item, slot))} onEdit={() => setEdit(r)} />)}
@@ -186,7 +220,9 @@ function SuppRow({ model, r, onToggle, onEdit }: { model: Model; r: TodayRow; on
   const b = r.taken ? usedBottle : cur;
   const n = r.taken ? r.take?.pills ?? b?.usual ?? 1 : b?.usual ?? 1;
   const differs = r.taken && r.take && !usedBottle && r.amount != null && it.usual != null && Math.abs(r.amount - it.usual) > 1e-9;
-  const sub = b
+  const sub = r.from
+    ? `From ${r.from.join(' + ')}`
+    : b
     ? `${b.name} · ${unitWord(n, b.per)}`
     : [ruleLabel(it.rule), it.withFood ? 'with food' : '', it.plan?.dose ? `plan ${it.plan.dose}` : ''].filter(Boolean).join(' · ');
   const also = usedBottle && r.take ? model.supps.log.filter((t) => t.date === r.take!.date && t.slot === r.take!.slot && t.bottle && keyOf(t.bottle) === keyOf(usedBottle.name) && keyOf(t.name) !== it.key) : [];
@@ -472,14 +508,14 @@ function SuppDetail({ model, item: it }: { model: Model; item: SuppItem }) {
       </div>
 
       {(() => {
-        const mine = model.supps.bottles.filter((b) => keyOf(b.forName) === it.key || b.ings.some((g) => keyOf(g.countsAs) === it.key));
+        const mine = model.supps.bottles.filter((b) => forNames(b).some((n) => keyOf(n) === it.key) || b.ings.some((g) => keyOf(g.countsAs) === it.key));
         return (
           <div class="card stack">
             <h2 style={{ margin: 0, fontSize: '16px' }}>Bottles</h2>
             {!mine.length && <div class="small muted">None yet. Add one when you open a new bottle; a mixed one logs each of its ingredients too.</div>}
             {mine.map((b) => {
               const g = b.ings.find((x) => keyOf(x.countsAs) === it.key);
-              return <div key={b.id} class="small"><b>{b.name}</b>{b.finished ? ' (finished)' : ''} · {g ? `${fmtAmount(g.amount, g.unit)} per ${b.per}` : ''}{keyOf(b.forName) !== it.key ? ` · ticked as ${b.forName}` : ''}</div>;
+              return <div key={b.id} class="small"><b>{b.name}</b>{b.finished ? ' (finished)' : ''} · {g ? `${fmtAmount(g.amount, g.unit)} per ${b.per}` : ''}{!forNames(b).some((n) => keyOf(n) === it.key) ? ` · ticked as ${forNames(b).join(', ')}` : countsForSeveral(b) ? ` · also counts for ${forNames(b).filter((n) => keyOf(n) !== it.key).join(', ')}` : ''}</div>;
             })}
             <a class="btn small-btn" href={`#/supplements/bottles/new/${encodeURIComponent(it.name)}`}>New bottle</a>
           </div>

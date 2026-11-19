@@ -3,7 +3,7 @@ import { useApp } from '../state';
 import type { Model } from '../data/store';
 import { addDays, daysBetween, formatShort, todayIso, type IsoDate } from '../data/dates';
 import { fmtAmount, normUnit } from '../data/supplements';
-import { bottleCost, bottleId, expiryState, money, unitWord, type Bottle, type BottleIngredient } from '../data/bottles';
+import { bottleCost, bottleId, expiryState, forNames, money, unitWord, type Bottle, type BottleIngredient } from '../data/bottles';
 import { canReadPhotos, photoStore, readPhotoText, shrinkPhoto, type PhotoSide } from '../data/bottlePhotos';
 import { parseLabel } from '../calc/label';
 import { aiRead, aiReadingOn, aiToFill, type AiFill } from '../data/bottleAi';
@@ -19,7 +19,7 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** Units taken from a bottle since it was opened (from the log's Bottle column). */
 export function usedFrom(model: Model, b: Bottle): number {
   return model.supps.log
-    .filter((t) => t.bottle && keyOf(t.bottle) === keyOf(b.name) && keyOf(t.name) === keyOf(b.forName) && (!b.opened || t.date >= b.opened) && (!b.finished || t.date <= b.finished))
+    .filter((t) => t.bottle && keyOf(t.bottle) === keyOf(b.name) && keyOf(t.name) === keyOf(forNames(b)[0] ?? '') && (!b.opened || t.date >= b.opened) && (!b.finished || t.date <= b.finished))
     .reduce((s, t) => s + (t.pills ?? b.usual), 0);
 }
 
@@ -89,7 +89,7 @@ function BottleCard({ model, b }: { model: Model; b: Bottle }) {
         <div style={{ minWidth: 0 }}>
           <div style={{ fontWeight: 700 }}>{b.name}{low && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Running low</span>}{exp === 'expired' && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Expired</span>}{exp === 'soon' && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Expires soon</span>}{!b.ings.length && <span class="status-pill" style={{ marginLeft: '6px' }}>Needs details</span>}</div>
           <div class="small muted">
-            For {b.forName} · {unitWord(b.usual, b.per)} usually
+            For {forNames(b).join(', ')} · {unitWord(b.usual, b.per)} usually
             {b.opened ? ` · opened ${formatShort(b.opened)}` : ''}
             {b.finished ? ` · finished ${formatShort(b.finished)}${b.opened ? `, ${daysBetween(b.opened, b.finished) + 1} days` : ''}` : ''}
           </div>
@@ -156,7 +156,15 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
   const [per, setPer] = useState(edit?.per ?? 'capsule');
   const [size, setSize] = useState(edit?.size != null ? String(edit.size) : '');
   const [usual, setUsual] = useState(edit?.usual ?? 1);
-  const [forSel, setForSel] = useState(edit?.ings.length ? edit.forName : forName ?? '');
+  // Supplements on your plan (or that you take) are ticked to count on Today; the rest are just logged.
+  const onPlan = new Set(model.supps.items.filter((i) => i.plan || i.status === 'taking').map((i) => i.key));
+  const [forSel, setForSel] = useState<string[]>(edit?.ings.length ? forNames(edit) : forName ? [forName] : []);
+  const addFor = (names: string[]) => {
+    const mine = names.filter((n) => onPlan.has(keyOf(n)));
+    const add = mine.length ? mine : names.slice(0, 1);
+    setForSel((s) => [...s, ...add.filter((n) => !s.some((x) => keyOf(x) === keyOf(n)))]);
+  };
+  const toggleFor = (n: string) => setForSel((s) => (s.some((x) => keyOf(x) === keyOf(n)) ? s.filter((x) => keyOf(x) !== keyOf(n)) : [...s, n]));
   const [opened, setOpened] = useState<IsoDate>(edit?.opened ?? todayIso());
   const [expires, setExpires] = useState<string>(edit?.expires ?? '');
   const [costText, setCostText] = useState(edit?.cost != null ? String(edit.cost) : '');
@@ -174,7 +182,7 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
     if (f.ings.length) {
       setRows(f.ings.map((g) => ({ ...g, amountText: String(g.amount) })));
       setPer(f.per);
-      if (!forSel) setForSel(f.ings.find((g) => !g.part)?.countsAs ?? '');
+      addFor(f.ings.filter((g) => !g.part).map((g) => g.countsAs));
     }
     if (f.size && !size) setSize(String(f.size));
     if (f.expires && !expires) setExpires(f.expires);
@@ -214,7 +222,7 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
     if (r.size && !size) setSize(String(r.size));
     if (r.expires && !expires) setExpires(r.expires);
     if (r.per) setPer(r.per);
-    if (!forSel) setForSel(r.ings.find((g) => !g.part)?.countsAs ?? '');
+    addFor(r.ings.filter((g) => !g.part).map((g) => g.countsAs));
   };
 
   const read = async () => {
@@ -229,8 +237,9 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
 
   const setRow = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const counted = rows.filter((r) => !r.part && r.ingredient.trim() && Number(r.amountText) > 0);
-  const forOptions = [...new Set([...counted.map((r) => r.countsAs.trim()).filter(Boolean), ...(forSel ? [forSel] : [])])];
-  const complete = !!name.trim() && counted.length > 0 && !!forSel.trim();
+  const forOptions = [...counted.map((r) => r.countsAs.trim()).filter(Boolean), ...forSel].filter((n, i, a) => a.findIndex((x) => keyOf(x) === keyOf(n)) === i);
+  const forChosen = forOptions.filter((n) => forSel.some((x) => keyOf(x) === keyOf(n)));
+  const complete = !!name.trim() && counted.length > 0 && forChosen.length > 0;
   const canSave = !!name.trim();
 
   const save = async () => {
@@ -238,7 +247,7 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
     setBusy(true);
     try {
       const b = {
-        name: name.trim(), per, usual, size: Number(size) || null, opened, finished: edit?.finished ?? null, forName: forSel.trim() || counted[0]?.countsAs.trim() || name.trim(),
+        name: name.trim(), per, usual, size: Number(size) || null, opened, finished: edit?.finished ?? null, forName: forChosen.join('; ') || counted[0]?.countsAs.trim() || name.trim(),
         expires: (expires || null) as IsoDate | null, cost: Number(costText.replace(/[$,\s]/g, '')) || null, link: /^https:\/\//.test(link.trim()) ? link.trim() : '',
         ings: counted.map((r) => ({ ingredient: r.ingredient.trim(), amount: Number(r.amountText), unit: normUnit(r.unit) || 'mg', countsAs: r.countsAs.trim() || r.ingredient.trim() })),
       };
@@ -339,12 +348,18 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
         <datalist id="supp-names">{known.map((n) => <option key={n} value={n} />)}</datalist>
         <button class="btn small-btn" onClick={() => setRows((rs) => [...rs, { ingredient: '', amount: 0, amountText: '', unit: 'mg', countsAs: '' }])}>+ Add an ingredient</button>
 
-        <label class="small field">Tick it on Today as
-          <select value={forSel} onChange={(e) => setForSel((e.target as HTMLSelectElement).value)}>
-            <option value="">Choose…</option>
-            {[...new Set([...forOptions, ...known])].map((n) => <option key={n} value={n}>{n}</option>)}
-          </select>
-        </label>
+        <div class="small field">
+          <span>Counts on Today for</span>
+          {!forOptions.length && <span class="muted">Add the ingredients first.</span>}
+          {forOptions.map((n) => (
+            <label key={n} class="row" style={{ gap: '8px', padding: '4px 0' }}>
+              <input type="checkbox" checked={forChosen.includes(n)} onChange={() => toggleFor(n)} />
+              <span>{n}{!onPlan.has(keyOf(n)) && <span class="muted"> · not on your plan</span>}</span>
+            </label>
+          ))}
+          {forChosen.length > 1 && <span class="muted">One tap on Today ticks all {forChosen.length}, each with its own amount and its own x in Tracking.</span>}
+          {forOptions.length > forChosen.length && forChosen.length > 0 && <span class="muted">Unticked ones are still logged with their amounts, without their own x in Tracking.</span>}
+        </div>
         <div class="between">
           <span class="small"><b>Usual take</b><br /><span class="muted">How many {per}s at once</span></span>
           <div class="row" style={{ gap: '6px' }}>
@@ -360,7 +375,7 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
         )}
         <button class="btn primary" disabled={!canSave || busy} onClick={save}>{busy ? 'Saving…' : complete ? 'Save bottle' : 'Save, finish later'}</button>
         {!canSave && <div class="small muted">Give it a name to save it. Everything else can be added later from My bottles.</div>}
-        {canSave && !complete && <div class="small muted">It won't be used on Today until it has at least one ingredient and what you tick it as.</div>}
+        {canSave && !complete && <div class="small muted">It won't be used on Today until it has at least one ingredient and at least one supplement it counts for.</div>}
       </div>
     </div>
   );

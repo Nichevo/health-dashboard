@@ -238,6 +238,8 @@ export interface TodayRow {
   amount: number | null;
   unit: string;
   take?: SuppTake;
+  /** Bottles this slot's amount came from, when more than one. */
+  from?: string[];
   /** Ticked in Tracking but no log row: the usual amount is assumed. */
   xOnly: boolean;
 }
@@ -277,9 +279,15 @@ export function todayView(items: SuppItem[], log: SuppTake[], day: DayRow | unde
       continue;
     }
     for (const slot of item.slots) {
-      const own = mine.find((t) => slotOf(t.slot) === slot) ?? (item.slots.length === 1 ? mine[0] : undefined);
+      const inSlot = mine.filter((t) => slotOf(t.slot) === slot);
+      const owns = inSlot.length ? inSlot : item.slots.length === 1 ? mine : [];
+      // Several takes in one slot (say, two bottles that both hold it) add up when the units match.
+      const own = owns[0];
+      const sum = owns.length > 1 && owns.every((t) => t.amount != null && t.unit === own.unit) ? Math.round(owns.reduce((s, t) => s + (t.amount ?? 0), 0) * 1000) / 1000 : null;
       const taken = !!own || (x && !mine.length);
-      const row: TodayRow = { item, slot, taken, amount: own?.amount ?? item.usual, unit: own?.unit || item.unit, take: own, xOnly: taken && !own };
+      const row: TodayRow = { item, slot, taken, amount: sum ?? own?.amount ?? item.usual, unit: own?.unit || item.unit, take: own, xOnly: taken && !own };
+      const from = [...new Set(owns.map((t) => t.bottle ?? '').filter(Boolean))];
+      if (from.length > 1) row.from = from;
       if (!slots.has(slot)) slots.set(slot, []);
       slots.get(slot)!.push(row);
       due++;

@@ -1017,7 +1017,24 @@ export type SuppOp =
    * then writes `takes` (one row per supplement the bottle holds). An empty
    * `takes` unticks the bottle.
    */
-  | { kind: 'takes'; date: IsoDate; slot: string; clear: string[]; takes: Omit<SuppTake, 'row'>[] };
+  /**
+   * Replaces a bottle tick in one slot. With `bottles`, it removes that slot's
+   * rows from those bottles plus rows without a bottle for the `clear` names,
+   * so takes from other bottles stay. Without it (older queued ticks), it
+   * removes every row for the `clear` names and the new takes' names.
+   */
+  | { kind: 'takes'; date: IsoDate; slot: string; clear: string[]; bottles?: string[]; takes: Omit<SuppTake, 'row'>[] };
+
+/** The log rows a 'takes' op replaces. */
+export function takesReplaced(op: Extract<SuppOp, { kind: 'takes' }>): (t: SuppTake) => boolean {
+  const names = new Set(op.clear.map(keyOf));
+  if (op.bottles) {
+    const bottles = new Set(op.bottles.map(keyOf));
+    return (t) => t.date === op.date && t.slot === op.slot && (t.bottle ? bottles.has(keyOf(t.bottle)) : names.has(keyOf(t.name)));
+  }
+  for (const t of op.takes) names.add(keyOf(t.name));
+  return (t) => t.date === op.date && t.slot === op.slot && names.has(keyOf(t.name));
+}
 
 const SUPP_OUTBOX_KEY = 'hd.suppOutbox';
 
@@ -1036,8 +1053,8 @@ export function withPendingSupps(log: SuppTake[], ops: SuppOp[]): SuppTake[] {
       out = out.filter((t) => !sameTake(t, op.take.date, op.take.name, op.take.slot));
       out.push({ ...op.take, row: 0 });
     } else if (op.kind === 'takes') {
-      const gone = new Set([...op.clear, ...op.takes.map((t) => t.name)].map(keyOf));
-      out = out.filter((t) => !(t.date === op.date && t.slot === op.slot && gone.has(keyOf(t.name))));
+      const gone = takesReplaced(op);
+      out = out.filter((t) => !gone(t));
       out.push(...op.takes.map((t) => ({ ...t, row: 0 })));
     } else out = out.filter((t) => !sameTake(t, op.date, op.name, op.slot));
   }
@@ -1064,8 +1081,7 @@ async function sendSuppOp(sheetId: string, model: Model, op: SuppOp): Promise<vo
   }
   const log = parseSuppLog(model.snapshot.suppLogRows ?? []);
   if (op.kind === 'takes') {
-    const gone = new Set([...op.clear, ...op.takes.map((t) => t.name)].map(keyOf));
-    const old = log.filter((x) => x.date === op.date && x.slot === op.slot && gone.has(keyOf(x.name)));
+    const old = log.filter(takesReplaced(op));
     const writes: { range: string; values: unknown[][] }[] = [];
     const appends: unknown[][] = [];
     const free = [...old];
