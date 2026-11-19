@@ -21,8 +21,24 @@ export function serialToTime(serial: number): string {
   return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
 }
 
+// Date arithmetic runs in tight loops (every day of history, for every
+// measure), so whole-day conversions are remembered both ways.
+const serialOf = new Map<string, number>();
+const isoOf = new Map<number, IsoDate>();
+
 export function addDays(iso: IsoDate, days: number): IsoDate {
-  return serialToIso(isoToSerial(iso) + days);
+  let n = serialOf.get(iso);
+  if (n === undefined) {
+    n = isoToSerial(iso);
+    if (Number.isFinite(n) && serialOf.size < 200_000) serialOf.set(iso, n);
+  }
+  const k = n + Math.floor(days);
+  let out = isoOf.get(k);
+  if (out === undefined) {
+    out = serialToIso(k);
+    if (Number.isFinite(k) && isoOf.size < 200_000) isoOf.set(k, out);
+  }
+  return out;
 }
 
 export function daysBetween(a: IsoDate, b: IsoDate): number {

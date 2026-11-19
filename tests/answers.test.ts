@@ -57,4 +57,25 @@ describe('Answers', () => {
     expect(kcal.verdict).toBe('worse'); // more calories on test days, and lower is better
     expect(fx.find((e) => e.id === 'weight_change_next')?.verdict ?? null).toBeNull();
   });
+
+  it('reads side effects of a block test from days just before and after it', () => {
+    // Alpha only from day 20 to 26, every day; days without it on either side.
+    const map = new Map<string, DayRow>();
+    for (let i = 0; i < 60; i++) {
+      const on = i >= 20 && i <= 26;
+      const wobble = ((i * 7) % 5) * 0.1;
+      map.set(addDays(START, i), { date: addDays(START, i), row: 0, ex: {}, supps: { Alpha: on }, f: { ketosis: 3 + wobble, calories: 1800 + (on ? 300 : 0) + wobble * 100 } } as DayRow);
+    }
+    const block: TestDef = { ...base, start: addDays(START, 20), end: addDays(START, 26) };
+    const fx = otherEffects(block, map, addDays(START, 59));
+    const kcal = fx.find((e) => e.id === 'calories_same')!;
+    expect(kcal.near).toBeGreaterThan(0);
+    expect(kcal.gap).toBeGreaterThan(200);
+    expect(kcal.verdict).toBe('worse');
+    // Nothing before it: the days just after it ended fill in.
+    const early: TestDef = { ...base, start: START, end: addDays(START, 6) };
+    const map2 = new Map([...map].map(([d, r]) => [d, { ...r, supps: { Alpha: d <= addDays(START, 6) } } as DayRow]));
+    const fx2 = otherEffects(early, map2, addDays(START, 59));
+    expect(fx2.find((e) => e.main)!.near).toBe(7);
+  });
 });

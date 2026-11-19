@@ -621,3 +621,9 @@ ul.plan-lines li { display: grid; grid-template-columns: 28px minmax(0, 1fr); ga
 .nav .right-now a.rn-row { display: flex; align-items: center; gap: 8px; min-height: 34px; font-size: 13px; }
 .rn-row .todo-dot { width: 18px; height: 18px; }
 .nav .right-now .heads-up a { display: flex; justify-content: space-between; }
+
+/* Side effects on a focused test's card */
+.also-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.also-chip { font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 8px; background: var(--bg); color: var(--muted); }
+.also-chip.better { color: var(--good); }
+.also-chip.worse { color: var(--bad); }
