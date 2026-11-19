@@ -1,18 +1,22 @@
 import { useEffect, useState } from 'preact/hooks';
+import { Suspense, lazy } from 'preact/compat';
 import { AppProvider, useApp } from './state';
 import { Nav } from './ui/Nav';
 import { TodayPage } from './pages/Today';
 import { LogPage } from './pages/Log';
-import { TrendsPage } from './pages/Trends';
-import { TestsPage } from './pages/Tests';
-import { SetupPage } from './pages/Setup';
-import { StatusPage } from './pages/Status';
 import { FastPage } from './pages/Fast';
-import { SupplementsPage } from './pages/Supplements';
 import { QuickPage } from './pages/Quick';
-import { ExercisePage } from './pages/Exercise';
-import { InsightsPage } from './pages/Insights';
 import { applyUpdate, onUpdateReady } from './update';
+
+// Today, Log, Fast and the quick actions load with the app; the bigger pages
+// load the first time you open them (from the phone's cache, so it's quick).
+const InsightsPage = lazy(() => import('./pages/Insights').then((m) => m.InsightsPage));
+const ExercisePage = lazy(() => import('./pages/Exercise').then((m) => m.ExercisePage));
+const SupplementsPage = lazy(() => import('./pages/Supplements').then((m) => m.SupplementsPage));
+const StatusPage = lazy(() => import('./pages/Status').then((m) => m.StatusPage));
+const SetupPage = lazy(() => import('./pages/Setup').then((m) => m.SetupPage));
+const TestsPage = lazy(() => import('./pages/Tests').then((m) => m.TestsPage));
+const TrendsPage = lazy(() => import('./pages/Trends').then((m) => m.TrendsPage));
 
 function useRoute(): string {
   const read = () => location.hash.replace(/^#\/?/, '') || 'today';
@@ -58,7 +62,7 @@ function Router() {
             <button class="btn primary" onClick={() => applyUpdate()}>Update now</button>
           </div>
         )}
-        {page}
+        <Suspense fallback={<div class="card muted" style={{ marginTop: 16 }}>Loading…</div>}>{page}</Suspense>
       </main>
       {toastMsg && <div class="toast" role="status">{toastMsg}</div>}
     </div>

@@ -13,6 +13,40 @@ import { suppHabitNames } from '../data/store';
 // (or when the sheet reloads), after the page has drawn, and kept on the device.
 
 const CACHE = 'hd.findings';
+
+let worker: Worker | null = null;
+let nextId = 0;
+const waiting = new Map<number, { ok: (r: FindingsResult) => void; fail: (e: Error) => void }>();
+
+/** Runs findAll in a background worker; falls back to the main thread if workers aren't available. */
+function findInBackground(...args: Parameters<typeof findAll>): Promise<FindingsResult> {
+  if (typeof Worker === 'undefined') return Promise.resolve(findAll(...args));
+  try {
+    worker ??= (() => {
+      const w = new Worker(new URL('../calc/findings.worker.ts', import.meta.url), { type: 'module' });
+      w.onmessage = (e: MessageEvent<{ id: number; result?: FindingsResult; error?: string }>) => {
+        const p = waiting.get(e.data.id);
+        waiting.delete(e.data.id);
+        if (e.data.result) p?.ok(e.data.result);
+        else p?.fail(new Error(e.data.error || 'Findings failed'));
+      };
+      w.onerror = () => {
+        // The worker itself broke: finish what's waiting on the main thread.
+        worker = null;
+        for (const p of waiting.values()) p.fail(new Error('worker'));
+        waiting.clear();
+      };
+      return w;
+    })();
+  } catch {
+    return Promise.resolve(findAll(...args));
+  }
+  const id = ++nextId;
+  return new Promise<FindingsResult>((ok, fail) => {
+    waiting.set(id, { ok, fail });
+    worker!.postMessage({ id, args });
+  }).catch(() => findAll(...args));
+}
 const SYNCED = 'hd.findings.synced';
 
 /** Your habits, then states of your body (last night's sleep, HRV, a stressful day) as starting points. */
@@ -41,9 +75,7 @@ export function useFindings(): FindingsResult | null {
       let r: FindingsResult;
       if (cached?.stamp === stamp) r = cached.result;
       else {
-        // Let the page draw first.
-        await new Promise((ok) => setTimeout(ok, 30));
-        r = findAll(model.testByDate, habitsFor(model), model.tests, today, { settings: model.settings.raw, events: model.lifeEvents });
+        r = await findInBackground(model.testByDate, habitsFor(model), model.tests, today, { settings: model.settings.raw, events: model.lifeEvents });
         set(CACHE, { stamp, result: r }).catch(() => {});
       }
       memo = { stamp, result: r };

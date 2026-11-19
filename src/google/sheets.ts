@@ -12,15 +12,20 @@ export class SheetsError extends Error {
 }
 
 async function call<T>(url: string, init: RequestInit = {}): Promise<T> {
-  const t = await getToken(false);
-  const res = await fetch(url, {
+  const send = async () => fetch(url, {
     ...init,
-    headers: { ...(init.headers ?? {}), Authorization: `Bearer ${t}`, 'Content-Type': 'application/json' },
+    headers: { ...(init.headers ?? {}), Authorization: `Bearer ${await getToken(false)}`, 'Content-Type': 'application/json' },
   });
+  let res = await send();
   if (res.status === 401) {
-    // Expired or revoked early: forget it and ask for a tap.
+    // Expired or revoked early: forget it and get a fresh one quietly if the
+    // server can (getToken throws NeedsSignIn when a tap is needed).
     dropToken();
-    throw new NeedsSignIn();
+    res = await send();
+    if (res.status === 401) {
+      dropToken();
+      throw new NeedsSignIn();
+    }
   }
   if (!res.ok) {
     let msg = `Google Sheets error ${res.status}`;

@@ -67,3 +67,33 @@ Only the photo or the link is sent; nothing is stored.
 
 Without the secret, the page hides the AI buttons and keeps typing or pasting.
 Without Access in front, the function refuses every request.
+
+## 6. Staying signed in (recommended)
+
+Google's browser-only sign-in lasts an hour. With this set up you sign in
+once and the app quietly renews it, through a Pages Function
+(`functions/api/auth/[action].ts`).
+
+How it stays private:
+- Google's long-lived refresh token is kept only in a cookie on your device
+  that the page's scripts can't read, encrypted with a key derived from the
+  client secret and tied to your Cloudflare Access login. Nothing is stored on
+  Cloudflare.
+- The function only answers requests that passed Access, from the dashboard's
+  own pages. Signing out in the app revokes the token with Google.
+
+Steps:
+1. Publish the Google OAuth app ("In production"), see
+   [SETUP-GOOGLE.md](SETUP-GOOGLE.md). In Testing, Google ends it after 7 days.
+2. Cloudflare: the Pages project → Settings → Variables and Secrets → Add,
+   environment **Production**, type **Secret**, name `GOOGLE_CLIENT_SECRET`,
+   paste the OAuth client's secret, Save.
+3. Make sure `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are set (section 5, step 3).
+   They're required here, not optional.
+4. Zero Trust → Access → Applications → the dashboard → **Session duration:
+   1 month**, so the Access login doesn't expire every day.
+5. Redeploy, open the app and tap **Sign in** once. Google shows its consent
+   screen again; after that the app stays signed in.
+
+Without the secret, the app keeps the hourly sign-in.
+
