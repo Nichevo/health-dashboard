@@ -145,3 +145,31 @@ describe('expiry and cost', () => {
     expect(parseBottles(rows)[0]).toMatchObject({ expires: '2031-03-31', cost: 24.5, link: 'https://example.com/p' });
   });
 });
+
+describe('AI reading answers', () => {
+  it('maps the answer onto the form, preferring your own names', async () => {
+    const { aiToFill } = await import('../src/data/bottleAi');
+    const f = aiToFill({
+      name: 'Brand Zinc Complex', per: 'tablet', size: 90, expires: '2030-03-31', price: '$24.50',
+      ingredients: [
+        { ingredient: 'Total elemental zinc', amount: 20, unit: 'mg', counts_as: 'Zinc', part_of_total: false },
+        { ingredient: 'Zinc gluconate', amount: 10, unit: 'mg', counts_as: 'Zinc', part_of_total: true },
+        { ingredient: 'Ginger root', amount: 0, unit: 'mg', counts_as: 'Ginger', part_of_total: false },
+        { ingredient: 'Vitamin C', amount: 100, unit: 'milligrams', counts_as: 'Vitamin C', part_of_total: false },
+      ],
+      unsure: ['Price is per pack', ' '],
+    }, ['Zinc', 'Vit C']);
+    expect(f.name).toBe('Brand Zinc Complex');
+    expect(f.size).toBe(90);
+    expect(f.cost).toBe(24.5);
+    expect(f.expires).toBe('2030-03-31');
+    expect(f.ings.map((g) => [g.countsAs, g.amount, g.unit, !!g.part])).toEqual([['Zinc', 20, 'mg', false], ['Zinc', 10, 'mg', true], ['Vitamin C', 100, 'mg', false]]);
+    expect(f.unsure).toEqual(['Price is per pack']);
+  });
+
+  it('leaves unknown values empty', async () => {
+    const { aiToFill } = await import('../src/data/bottleAi');
+    const f = aiToFill({ name: '', per: 'capsule', size: 0, expires: 'Feb 2029', price: '', ingredients: [], unsure: [] });
+    expect([f.size, f.cost, f.expires, f.ings.length]).toEqual([null, null, '', 0]);
+  });
+});

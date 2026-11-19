@@ -6,6 +6,7 @@ import { fmtAmount, normUnit } from '../data/supplements';
 import { bottleCost, bottleId, expiryState, money, unitWord, type Bottle, type BottleIngredient } from '../data/bottles';
 import { canReadPhotos, photoStore, readPhotoText, shrinkPhoto, type PhotoSide } from '../data/bottlePhotos';
 import { parseLabel } from '../calc/label';
+import { aiRead, aiReadingOn, aiToFill, type AiFill } from '../data/bottleAi';
 import { keyOf } from '../calc/supplements';
 
 // My bottles: the bottles you've opened, mixed ones included, with what one
@@ -162,6 +163,41 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
   const [link, setLink] = useState(edit?.link ?? '');
   const [rows, setRows] = useState<Row[]>(() => (edit?.ings ?? []).map((g) => ({ ...g, amountText: String(g.amount) })));
   const [busy, setBusy] = useState(false);
+  const [aiOn, setAiOn] = useState(false);
+  const [aiBusy, setAiBusy] = useState<'photo' | 'page' | null>(null);
+  const [aiDone, setAiDone] = useState<{ from: string; unsure: string[] } | null>(null);
+  useEffect(() => { let live = true; void aiReadingOn().then((on) => { if (live) setAiOn(on); }); return () => { live = false; }; }, []);
+
+  /** Puts an AI reading into the form. Ingredients are replaced; other fields are only filled when empty. */
+  const applyAi = (f: AiFill, from: string) => {
+    if (f.name && !name.trim()) setName(f.name);
+    if (f.ings.length) {
+      setRows(f.ings.map((g) => ({ ...g, amountText: String(g.amount) })));
+      setPer(f.per);
+      if (!forSel) setForSel(f.ings.find((g) => !g.part)?.countsAs ?? '');
+    }
+    if (f.size && !size) setSize(String(f.size));
+    if (f.expires && !expires) setExpires(f.expires);
+    if (f.cost && !costText) setCostText(String(f.cost));
+    setAiDone({ from, unsure: f.unsure });
+  };
+
+  const aiPhoto = async () => {
+    if (!label && !front) return;
+    setAiBusy('photo');
+    try { applyAi(aiToFill(await aiRead({ image: label ?? undefined, front: front ?? undefined }), known), 'your photos'); }
+    catch (e) { toast(errText(e)); }
+    setAiBusy(null);
+  };
+
+  const aiPage = async () => {
+    const u = link.trim();
+    if (!/^https:\/\//.test(u)) { toast('Paste the full product page link, starting https://'); return; }
+    setAiBusy('page');
+    try { applyAi(aiToFill(await aiRead({ url: u }), known), 'the product page'); }
+    catch (e) { toast(errText(e)); }
+    setAiBusy(null);
+  };
 
   const snap = async (side: PhotoSide, file: File | undefined) => {
     if (!file) return;
@@ -231,8 +267,23 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
           <PhotoSlot title="Front" url={front} onPick={(f) => snap('front', f)} />
           <PhotoSlot title="Ingredients" url={label} onPick={(f) => snap('label', f)} />
         </div>
-        <button class="btn primary" disabled={reading} onClick={read}>{reading ? 'Reading…' : label && canReadPhotos() ? 'Read the label' : 'Enter the label'}</button>
+        {aiOn && <>
+          <button class="btn primary" disabled={(!label && !front) || !!aiBusy} onClick={aiPhoto}>{aiBusy === 'photo' ? 'Reading…' : 'Fill in with AI'}</button>
+          <div class="small muted">{label || front ? 'Sends only these photos to the AI, through your own Cloudflare helper. Nothing about you, and they aren’t kept there.' : 'Add a photo of the ingredients panel first.'}</div>
+          <label class="small field">Or paste the shop's page for this product
+            <input type="url" value={link} onInput={(e) => setLink((e.target as HTMLInputElement).value)} placeholder="https://" />
+          </label>
+          <button class="btn" disabled={!/^https:\/\//.test(link.trim()) || !!aiBusy} onClick={aiPage}>{aiBusy === 'page' ? 'Reading the page…' : 'Fill in from the page'}</button>
+        </>}
+        <button class={`btn${aiOn ? '' : ' primary'}`} disabled={reading} onClick={read}>{reading ? 'Reading…' : aiOn ? 'Type or paste the label instead' : label && canReadPhotos() ? 'Read the label' : 'Enter the label'}</button>
       </div>
+
+      {aiDone && (
+        <div class="card stack" style={{ gap: '8px' }}>
+          <div class="small" style={{ background: 'var(--good-soft)', borderRadius: '10px', padding: '8px 10px' }}>Filled in from {aiDone.from}. Check it below, then save.</div>
+          {aiDone.unsure.map((u, i) => <div key={i} class="small" style={{ background: 'var(--warn-bg)', borderRadius: '10px', padding: '8px 10px' }}>{u}</div>)}
+        </div>
+      )}
 
       {showText && (
         <div class="card stack">
@@ -266,9 +317,9 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
             <input inputMode="decimal" value={costText} onInput={(e) => setCostText((e.target as HTMLInputElement).value)} placeholder="$" style={{ width: '90px' }} />
           </label>
         </div>
-        <label class="small field">Product page (optional)
+        {!aiOn && <label class="small field">Product page (optional)
           <input type="url" value={link} onInput={(e) => setLink((e.target as HTMLInputElement).value)} placeholder="https://" />
-        </label>
+        </label>}
         {(() => { const c = bottleCost({ cost: Number(costText.replace(/[$,\s]/g, '')) || null, size: Number(size) || null, usual }); return c ? <div class="small muted">{money(c.perUnit)} a {per}, about {money(c.perMonth)} a month at {unitWord(usual, per)} a day.</div> : null; })()}
 
         <div class="supp-slot-label">Per {per}, and what each counts as</div>

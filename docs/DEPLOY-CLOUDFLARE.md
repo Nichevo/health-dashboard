@@ -43,3 +43,27 @@ separately by your Google sign-in.
 - **Settings → Code security**: turn on **Secret Protection / push protection**
   if your plan offers it for private repositories.
 - Branch protection on `main`: require the CI checks to pass before merging.
+
+## 5. AI label reading (optional)
+
+The New bottle page can read a label photo or a product web page with the
+Claude API. The work runs in a Pages Function (`functions/api/bottle-read.ts`),
+so the API key stays on Cloudflare: never in the browser, the sheet or this repo.
+Only the photo or the link is sent; nothing is stored.
+
+1. In the Claude Console (console.anthropic.com), create an API key for the
+   dashboard, and set a low monthly spend limit for the workspace.
+2. In Cloudflare: Workers & Pages → the Pages project → Settings →
+   Variables and Secrets → Add, environment **Production**, type **Secret**,
+   name `ANTHROPIC_API_KEY`, paste the key, Save.
+3. Optional but recommended, so the function checks the Access login itself
+   (plain text variables, Production):
+   - `ACCESS_TEAM_DOMAIN`: your team domain, e.g. `yourteam.cloudflareaccess.com`
+     (Zero Trust → Settings → Custom Pages, or the login page address).
+   - `ACCESS_AUD`: the Application Audience (AUD) tag of the dashboard's Access
+     application (Zero Trust → Access → Applications → the app → Overview).
+4. Redeploy (Deployments → latest production deployment → Retry deployment), or
+   merge any change to the production branch.
+
+Without the secret, the page hides the AI buttons and keeps typing or pasting.
+Without Access in front, the function refuses every request.
