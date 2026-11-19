@@ -89,7 +89,9 @@ export function parseBottles(rows: unknown[][]): Bottle[] {
 }
 
 export function bottleToRows(b: Omit<Bottle, 'id' | 'rows'>): (string | number)[][] {
-  return b.ings.map((g) => [
+  // A bottle saved to finish later has no ingredients yet: one row keeps its details.
+  const ings = b.ings.length ? b.ings : [{ ingredient: '', amount: '' as unknown as number, unit: '', countsAs: '' }];
+  return ings.map((g) => [
     safeText(b.name), safeText(g.ingredient), g.amount, g.unit, safeText(g.countsAs), b.per, b.usual, b.size ?? '', b.opened ?? '', b.finished ?? '', safeText(b.forName), b.expires ?? '', b.cost ?? '', safeText(b.link),
   ]);
 }
@@ -99,7 +101,7 @@ const k = (s: string) => s.trim().toLowerCase();
 /** Bottles for a supplement, open ones first (newest opened first), then finished. */
 export function bottlesFor(bottles: Bottle[], name: string): Bottle[] {
   return bottles
-    .filter((b) => k(b.forName) === k(name))
+    .filter((b) => b.ings.length > 0 && k(b.forName) === k(name))
     .sort((a, b) => Number(!!a.finished) - Number(!!b.finished) || (b.opened ?? '').localeCompare(a.opened ?? ''));
 }
 

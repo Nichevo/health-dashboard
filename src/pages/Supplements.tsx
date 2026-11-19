@@ -322,6 +322,10 @@ export function SupplementsPage({ sub, rest = [] }: { sub?: string; rest?: strin
   if (!model) return <div class="page"><h1>Supplements</h1><div class="card muted">Your sheet hasn't loaded yet.</div></div>;
   if (sub === 'bottles') {
     if (rest[0] === 'new') return <NewBottlePage key={rest[1] ?? ''} model={model} forName={rest[1] ? decodeURIComponent(rest[1]) : undefined} />;
+    if (rest[0] === 'edit') {
+      const b = model.supps.bottles.find((x) => x.id === decodeURIComponent(rest[1] ?? ''));
+      if (b) return <NewBottlePage key={b.id} model={model} edit={b} />;
+    }
     return <BottlesPage model={model} />;
   }
   if (sub) {

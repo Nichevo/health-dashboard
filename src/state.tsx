@@ -69,7 +69,7 @@ interface AppCtx {
   /** Status, usual amount or pill size changes for the Supplement list tab. */
   saveSuppSettings: (changes: SuppChange[]) => Promise<void>;
   /** A new bottle for the Supplement bottles tab. */
-  saveBottle: (b: Omit<Bottle, 'id' | 'rows'>) => Promise<void>;
+  saveBottle: (b: Omit<Bottle, 'id' | 'rows'>, old?: Bottle) => Promise<void>;
   /** Marks a bottle finished (or open again with null). */
   finishBottle: (b: Bottle, date: IsoDate | null) => Promise<void>;
   toast: (msg: string) => void;
@@ -406,10 +406,10 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
         setLive((l) => ({ ...l, changes: l.changes.filter((c) => !changes.includes(c)) }));
       }
     },
-    saveBottle: async (b) => {
+    saveBottle: async (b, old) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
       await tapSignIn();
-      await storeSaveBottle(config.healthSheetId, model, b);
+      await storeSaveBottle(config.healthSheetId, model, b, old);
       await load(config.healthSheetId);
     },
     finishBottle: async (b, date) => {

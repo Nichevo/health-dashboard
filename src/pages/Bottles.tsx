@@ -86,7 +86,7 @@ function BottleCard({ model, b }: { model: Model; b: Bottle }) {
           ? <button class="bottle-thumb" aria-label={`Show the ${b.name} label photo`} onClick={() => setView(photo.label ?? photo.front)}><img src={photo.front ?? photo.label ?? ''} alt="" /></button>
           : <label class="bottle-thumb empty"><span class="small">Add photo</span><input type="file" accept="image/*" capture="environment" class="sr-only" onChange={(e) => void addPhoto('label', (e.target as HTMLInputElement).files?.[0])} /></label>}
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontWeight: 700 }}>{b.name}{low && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Running low</span>}{exp === 'expired' && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Expired</span>}{exp === 'soon' && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Expires soon</span>}</div>
+          <div style={{ fontWeight: 700 }}>{b.name}{low && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Running low</span>}{exp === 'expired' && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Expired</span>}{exp === 'soon' && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Expires soon</span>}{!b.ings.length && <span class="status-pill" style={{ marginLeft: '6px' }}>Needs details</span>}</div>
           <div class="small muted">
             For {b.forName} · {unitWord(b.usual, b.per)} usually
             {b.opened ? ` · opened ${formatShort(b.opened)}` : ''}
@@ -115,7 +115,10 @@ function BottleCard({ model, b }: { model: Model; b: Bottle }) {
           {photo.label && <button class="btn small-btn" onClick={() => setView(photo.label)}>Label photo</button>}
         </div>
       )}
-      <button class="btn" disabled={busy} onClick={() => finish(b.finished ? null : todayIso())}>{b.finished ? 'Open again' : 'Finished this bottle'}</button>
+      <div class="row" style={{ gap: '8px' }}>
+        <a class={`btn${b.ings.length ? '' : ' primary'}`} href={`#/supplements/bottles/edit/${encodeURIComponent(b.id)}`} style={{ flex: 1, textAlign: 'center' }}>{b.ings.length ? 'Edit' : 'Add the details'}</a>
+        <button class="btn" disabled={busy} onClick={() => finish(b.finished ? null : todayIso())} style={{ flex: 1 }}>{b.finished ? 'Open again' : 'Finished'}</button>
+      </div>
       {view && (
         <div class="supp-sheet" role="dialog" aria-modal="true" aria-label={`${b.name} photo`} onClick={() => setView(null)}>
           <div class="supp-sheet-body stack">
@@ -134,24 +137,30 @@ type Row = BottleIngredient & { part?: boolean; amountText: string };
 const PER = ['capsule', 'tablet', 'softgel', 'scoop', 'serve', 'gummy', 'sachet'];
 const UNITS = ['mg', 'g', 'mcg', 'IU', 'billion CFU'];
 
-export function NewBottlePage({ model, forName }: { model: Model; forName?: string }) {
+export function NewBottlePage({ model, forName, edit }: { model: Model; forName?: string; edit?: Bottle }) {
   const { saveBottle, toast } = useApp();
   const known = model.supps.items.map((i) => i.name);
   const [front, setFront] = useState<string | null>(null);
   const [label, setLabel] = useState<string | null>(null);
+  useEffect(() => {
+    if (!edit) return;
+    let live = true;
+    void Promise.all([photoStore.get(edit.id, 'front'), photoStore.get(edit.id, 'label')]).then(([f, l]) => { if (live) { setFront(f); setLabel(l); } });
+    return () => { live = false; };
+  }, [edit?.id]);
   const [text, setText] = useState('');
   const [showText, setShowText] = useState(false);
   const [reading, setReading] = useState(false);
-  const [name, setName] = useState('');
-  const [per, setPer] = useState('capsule');
-  const [size, setSize] = useState('');
-  const [usual, setUsual] = useState(1);
-  const [forSel, setForSel] = useState(forName ?? '');
-  const [opened, setOpened] = useState<IsoDate>(todayIso());
-  const [expires, setExpires] = useState<string>('');
-  const [costText, setCostText] = useState('');
-  const [link, setLink] = useState('');
-  const [rows, setRows] = useState<Row[]>([]);
+  const [name, setName] = useState(edit?.name ?? '');
+  const [per, setPer] = useState(edit?.per ?? 'capsule');
+  const [size, setSize] = useState(edit?.size != null ? String(edit.size) : '');
+  const [usual, setUsual] = useState(edit?.usual ?? 1);
+  const [forSel, setForSel] = useState(edit?.ings.length ? edit.forName : forName ?? '');
+  const [opened, setOpened] = useState<IsoDate>(edit?.opened ?? todayIso());
+  const [expires, setExpires] = useState<string>(edit?.expires ?? '');
+  const [costText, setCostText] = useState(edit?.cost != null ? String(edit.cost) : '');
+  const [link, setLink] = useState(edit?.link ?? '');
+  const [rows, setRows] = useState<Row[]>(() => (edit?.ings ?? []).map((g) => ({ ...g, amountText: String(g.amount) })));
   const [busy, setBusy] = useState(false);
 
   const snap = async (side: PhotoSide, file: File | undefined) => {
@@ -185,22 +194,24 @@ export function NewBottlePage({ model, forName }: { model: Model; forName?: stri
   const setRow = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const counted = rows.filter((r) => !r.part && r.ingredient.trim() && Number(r.amountText) > 0);
   const forOptions = [...new Set([...counted.map((r) => r.countsAs.trim()).filter(Boolean), ...(forSel ? [forSel] : [])])];
-  const canSave = !!name.trim() && counted.length > 0 && !!forSel.trim();
+  const complete = !!name.trim() && counted.length > 0 && !!forSel.trim();
+  const canSave = !!name.trim();
 
   const save = async () => {
     if (!canSave) return;
     setBusy(true);
     try {
       const b = {
-        name: name.trim(), per, usual, size: Number(size) || null, opened, finished: null, forName: forSel.trim(),
+        name: name.trim(), per, usual, size: Number(size) || null, opened, finished: edit?.finished ?? null, forName: forSel.trim() || counted[0]?.countsAs.trim() || name.trim(),
         expires: (expires || null) as IsoDate | null, cost: Number(costText.replace(/[$,\s]/g, '')) || null, link: /^https:\/\//.test(link.trim()) ? link.trim() : '',
         ings: counted.map((r) => ({ ingredient: r.ingredient.trim(), amount: Number(r.amountText), unit: normUnit(r.unit) || 'mg', countsAs: r.countsAs.trim() || r.ingredient.trim() })),
       };
       const id = bottleId(b.name, b.opened);
       if (front) await photoStore.put(id, 'front', front);
       if (label) await photoStore.put(id, 'label', label);
-      await saveBottle(b);
-      toast(`${b.name} saved`);
+      if (edit && edit.id !== id) await photoStore.remove(edit.id);
+      await saveBottle(b, edit);
+      toast(complete ? `${b.name} saved` : `${b.name} saved. Add the details any time from My bottles.`);
       location.hash = '#/supplements/bottles';
     } catch (e) { toast(errText(e)); }
     setBusy(false);
@@ -210,7 +221,7 @@ export function NewBottlePage({ model, forName }: { model: Model; forName?: stri
     <div class="page">
       <div>
         <a class="small" href="#/supplements/bottles">‹ My bottles</a>
-        <h1>New bottle</h1>
+        <h1>{edit ? `Edit ${edit.name}` : "New bottle"}</h1>
       </div>
 
       <div class="card stack">
@@ -296,8 +307,9 @@ export function NewBottlePage({ model, forName }: { model: Model; forName?: stri
             {unitWord(usual, per)} counts as {counted.map((r) => `${r.countsAs || r.ingredient} ${fmtAmount(Math.round(Number(r.amountText) * usual * 1000) / 1000, normUnit(r.unit) || 'mg')}`).join(', ')}.
           </div>
         )}
-        <button class="btn primary" disabled={!canSave || busy} onClick={save}>{busy ? 'Saving…' : 'Save bottle'}</button>
-        {!canSave && <div class="small muted">Needs a product name, at least one ingredient with an amount, and what you tick it as.</div>}
+        <button class="btn primary" disabled={!canSave || busy} onClick={save}>{busy ? 'Saving…' : complete ? 'Save bottle' : 'Save, finish later'}</button>
+        {!canSave && <div class="small muted">Give it a name to save it. Everything else can be added later from My bottles.</div>}
+        {canSave && !complete && <div class="small muted">It won't be used on Today until it has at least one ingredient and what you tick it as.</div>}
       </div>
     </div>
   );

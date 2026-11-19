@@ -1188,8 +1188,12 @@ export async function saveSuppSettings(sheetId: string, model: Model, changes: S
 
 // ---- bottles ----
 
-/** Adds a bottle (one row per ingredient) to the Supplement bottles tab, creating the tab the first time. */
-export async function saveBottle(sheetId: string, model: Model, b: Omit<Bottle, 'id' | 'rows'>): Promise<void> {
+/**
+ * Adds a bottle (one row per ingredient) to the Supplement bottles tab, creating
+ * the tab the first time; with `old`, rewrites that bottle's rows in place,
+ * adding rows for new ingredients and clearing rows no longer needed.
+ */
+export async function saveBottle(sheetId: string, model: Model, b: Omit<Bottle, 'id' | 'rows'>, old?: Bottle): Promise<void> {
   const name = model.settings.tabs.suppBottles;
   const created = await ensureTab(sheetId, model, name, BOTTLE_COLUMNS);
   const last = columnLetter(BOTTLE_COLUMNS.length - 1);
@@ -1198,7 +1202,11 @@ export async function saveBottle(sheetId: string, model: Model, b: Omit<Bottle, 
   if (!created && head.length && BOTTLE_COLUMNS.some((c) => !head.includes(c.toLowerCase()))) {
     await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A1:${last}1`, values: [[...BOTTLE_COLUMNS]] }]);
   }
-  await append(sheetId, `${tab(name)}!A:${last}`, bottleToRows(b));
+  const rows = bottleToRows(b);
+  const at = old?.rows ?? [];
+  const writes = at.map((r, i) => ({ range: `${tab(name)}!A${r}:${last}${r}`, values: [rows[i] ?? BOTTLE_COLUMNS.map(() => '')] }));
+  if (writes.length) await batchUpdateValues(sheetId, writes);
+  if (rows.length > at.length) await append(sheetId, `${tab(name)}!A:${last}`, rows.slice(at.length));
 }
 
 /** Marks a bottle finished (or open again with `date` null) on each of its rows. */
