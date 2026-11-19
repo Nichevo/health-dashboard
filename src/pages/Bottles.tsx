@@ -3,7 +3,7 @@ import { useApp } from '../state';
 import type { Model } from '../data/store';
 import { addDays, daysBetween, formatShort, todayIso, type IsoDate } from '../data/dates';
 import { fmtAmount, normUnit } from '../data/supplements';
-import { bottleId, unitWord, type Bottle, type BottleIngredient } from '../data/bottles';
+import { bottleCost, bottleId, expiryState, money, unitWord, type Bottle, type BottleIngredient } from '../data/bottles';
 import { canReadPhotos, photoStore, readPhotoText, shrinkPhoto, type PhotoSide } from '../data/bottlePhotos';
 import { parseLabel } from '../calc/label';
 import { keyOf } from '../calc/supplements';
@@ -63,6 +63,8 @@ function BottleCard({ model, b }: { model: Model; b: Bottle }) {
     return () => { live = false; };
   }, [b.id]);
   const left = !b.finished ? leftIn(model, b) : null;
+  const exp = !b.finished ? expiryState(b.expires, todayIso()) : '';
+  const cost = bottleCost(b);
   const low = left && left.left <= b.usual * 7;
   const addPhoto = async (side: PhotoSide, file: File | undefined) => {
     if (!file) return;
@@ -84,7 +86,7 @@ function BottleCard({ model, b }: { model: Model; b: Bottle }) {
           ? <button class="bottle-thumb" aria-label={`Show the ${b.name} label photo`} onClick={() => setView(photo.label ?? photo.front)}><img src={photo.front ?? photo.label ?? ''} alt="" /></button>
           : <label class="bottle-thumb empty"><span class="small">Add photo</span><input type="file" accept="image/*" capture="environment" class="sr-only" onChange={(e) => void addPhoto('label', (e.target as HTMLInputElement).files?.[0])} /></label>}
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontWeight: 700 }}>{b.name}{low && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Running low</span>}</div>
+          <div style={{ fontWeight: 700 }}>{b.name}{low && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Running low</span>}{exp === 'expired' && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Expired</span>}{exp === 'soon' && <span class="status-pill bad" style={{ marginLeft: '6px' }}>Expires soon</span>}</div>
           <div class="small muted">
             For {b.forName} · {unitWord(b.usual, b.per)} usually
             {b.opened ? ` · opened ${formatShort(b.opened)}` : ''}
@@ -104,7 +106,9 @@ function BottleCard({ model, b }: { model: Model; b: Bottle }) {
       <div class="chips">
         {b.ings.map((g) => <span key={g.ingredient} class="status-pill">{g.countsAs} {fmtAmount(g.amount, g.unit)}</span>)}
       </div>
-      <div class="small muted">Per {b.per}.{photo.front || photo.label ? ` ${photoStore.where}.` : ''}</div>
+      <div class="small muted">Per {b.per}.{b.expires ? ` Expires ${formatShort(b.expires)}.` : ''}{photo.front || photo.label ? ` ${photoStore.where}.` : ''}</div>
+      {cost && <div class="small">{money(b.cost!)} a bottle · {money(cost.perUnit)} a {b.per} · about {money(cost.perMonth)} a month at {unitWord(b.usual, b.per)} a day</div>}
+      {b.link && /^https:\/\//.test(b.link) && <a class="small" href={b.link} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 600 }}>Product page ›</a>}
       {(photo.front || photo.label) && (
         <div class="row" style={{ gap: '8px' }}>
           {photo.front && <button class="btn small-btn" onClick={() => setView(photo.front)}>Front photo</button>}
@@ -144,6 +148,9 @@ export function NewBottlePage({ model, forName }: { model: Model; forName?: stri
   const [usual, setUsual] = useState(1);
   const [forSel, setForSel] = useState(forName ?? '');
   const [opened, setOpened] = useState<IsoDate>(todayIso());
+  const [expires, setExpires] = useState<string>('');
+  const [costText, setCostText] = useState('');
+  const [link, setLink] = useState('');
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -160,6 +167,7 @@ export function NewBottlePage({ model, forName }: { model: Model; forName?: stri
     if (!r.ings.length) { toast('No amounts found in that text. Check it, or add the ingredients below.'); return; }
     setRows(r.ings.map((g) => ({ ...g, amountText: String(g.amount) })));
     if (r.size && !size) setSize(String(r.size));
+    if (r.expires && !expires) setExpires(r.expires);
     if (r.per) setPer(r.per);
     if (!forSel) setForSel(r.ings.find((g) => !g.part)?.countsAs ?? '');
   };
@@ -185,6 +193,7 @@ export function NewBottlePage({ model, forName }: { model: Model; forName?: stri
     try {
       const b = {
         name: name.trim(), per, usual, size: Number(size) || null, opened, finished: null, forName: forSel.trim(),
+        expires: (expires || null) as IsoDate | null, cost: Number(costText.replace(/[$,\s]/g, '')) || null, link: /^https:\/\//.test(link.trim()) ? link.trim() : '',
         ings: counted.map((r) => ({ ingredient: r.ingredient.trim(), amount: Number(r.amountText), unit: normUnit(r.unit) || 'mg', countsAs: r.countsAs.trim() || r.ingredient.trim() })),
       };
       const id = bottleId(b.name, b.opened);
@@ -239,7 +248,17 @@ export function NewBottlePage({ model, forName }: { model: Model; forName?: stri
           <label class="small field">Opened
             <input type="date" value={opened} onInput={(e) => setOpened((e.target as HTMLInputElement).value as IsoDate)} />
           </label>
+          <label class="small field">Expires
+            <input type="date" value={expires} onInput={(e) => setExpires((e.target as HTMLInputElement).value)} />
+          </label>
+          <label class="small field">Cost
+            <input inputMode="decimal" value={costText} onInput={(e) => setCostText((e.target as HTMLInputElement).value)} placeholder="$" style={{ width: '90px' }} />
+          </label>
         </div>
+        <label class="small field">Product page (optional)
+          <input type="url" value={link} onInput={(e) => setLink((e.target as HTMLInputElement).value)} placeholder="https://" />
+        </label>
+        {(() => { const c = bottleCost({ cost: Number(costText.replace(/[$,\s]/g, '')) || null, size: Number(size) || null, usual }); return c ? <div class="small muted">{money(c.perUnit)} a {per}, about {money(c.perMonth)} a month at {unitWord(usual, per)} a day.</div> : null; })()}
 
         <div class="supp-slot-label">Per {per}, and what each counts as</div>
         {!rows.length && <div class="small muted">Read or enter the label above, or add the ingredients yourself.</div>}

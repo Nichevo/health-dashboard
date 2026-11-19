@@ -449,7 +449,7 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
   const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments];
   const present = [...new Set(extra.filter((t) => tabs.includes(t)))];
   // Narrow ranges for the food tabs keep the download small.
-  const width: Record<string, string> = { [names.suppList]: 'A1:I', [names.suppLog]: 'A1:K', [names.suppBottles]: 'A1:K', [names.fasts]: 'A1:I', [names.sleepTimes]: 'A1:E', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
+  const width: Record<string, string> = { [names.suppList]: 'A1:I', [names.suppLog]: 'A1:K', [names.suppBottles]: 'A1:N', [names.fasts]: 'A1:I', [names.sleepTimes]: 'A1:E', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
   const got = await batchGet(sheetId, present.map((t) => `${tab(t)}!${width[t] ?? 'A1:AZ'}`));
   const rowsOf = (t: string) => got[present.indexOf(t)]?.values ?? [];
   const snapshot: Snapshot = {
@@ -1191,8 +1191,13 @@ export async function saveSuppSettings(sheetId: string, model: Model, changes: S
 /** Adds a bottle (one row per ingredient) to the Supplement bottles tab, creating the tab the first time. */
 export async function saveBottle(sheetId: string, model: Model, b: Omit<Bottle, 'id' | 'rows'>): Promise<void> {
   const name = model.settings.tabs.suppBottles;
-  await ensureTab(sheetId, model, name, BOTTLE_COLUMNS);
+  const created = await ensureTab(sheetId, model, name, BOTTLE_COLUMNS);
   const last = columnLetter(BOTTLE_COLUMNS.length - 1);
+  // Tabs made before newer columns (Expires, Cost, Link) get the full header; columns are only ever added at the end.
+  const head = (model.snapshot.bottleRows?.[0] ?? []).map((h) => String(h ?? '').trim().toLowerCase());
+  if (!created && head.length && BOTTLE_COLUMNS.some((c) => !head.includes(c.toLowerCase()))) {
+    await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A1:${last}1`, values: [[...BOTTLE_COLUMNS]] }]);
+  }
   await append(sheetId, `${tab(name)}!A:${last}`, bottleToRows(b));
 }
 

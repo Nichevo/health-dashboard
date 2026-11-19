@@ -11,7 +11,7 @@ import { safeText } from './write';
 // Label photos never go to the sheet: they stay on the device (see bottlePhotos.ts).
 
 export const BOTTLE_TAB = 'Supplement bottles';
-export const BOTTLE_COLUMNS = ['Bottle', 'Ingredient', 'Per unit', 'Unit', 'Counts as', 'Unit is', 'Usual', 'Size', 'Opened', 'Finished', 'For'] as const;
+export const BOTTLE_COLUMNS = ['Bottle', 'Ingredient', 'Per unit', 'Unit', 'Counts as', 'Unit is', 'Usual', 'Size', 'Opened', 'Finished', 'For', 'Expires', 'Cost', 'Link'] as const;
 
 export interface BottleIngredient {
   /** As printed on the label, e.g. "Elemental zinc". */
@@ -34,6 +34,12 @@ export interface Bottle {
   size: number | null;
   opened: IsoDate | null;
   finished: IsoDate | null;
+  /** Use-by date from the label, if known. */
+  expires: IsoDate | null;
+  /** What the bottle cost (your currency), if entered. */
+  cost: number | null;
+  /** Product web page, if entered. */
+  link: string;
   /** The supplement you tick on Today for this bottle (e.g. Zinc). */
   forName: string;
   ings: BottleIngredient[];
@@ -60,6 +66,9 @@ export function parseBottles(rows: unknown[][]): Bottle[] {
         usual: toNum(get('Usual')) ?? 1,
         size: toNum(get('Size')),
         finished: toDate(get('Finished')),
+        expires: toDate(get('Expires')),
+        cost: toNum(get('Cost')),
+        link: str(get('Link')),
         forName: str(get('For')),
         ings: [],
         rows: [],
@@ -73,6 +82,7 @@ export function parseBottles(rows: unknown[][]): Bottle[] {
       b.ings.push({ ingredient, amount, unit: normUnit(str(get('Unit'))) || 'mg', countsAs: str(get('Counts as')) || ingredient });
     }
     if (!b.finished) b.finished = toDate(get('Finished'));
+    if (!b.expires) b.expires = toDate(get('Expires'));
   });
   for (const b of by.values()) if (!b.forName) b.forName = b.ings[0]?.countsAs ?? b.name;
   return [...by.values()];
@@ -80,7 +90,7 @@ export function parseBottles(rows: unknown[][]): Bottle[] {
 
 export function bottleToRows(b: Omit<Bottle, 'id' | 'rows'>): (string | number)[][] {
   return b.ings.map((g) => [
-    safeText(b.name), safeText(g.ingredient), g.amount, g.unit, safeText(g.countsAs), b.per, b.usual, b.size ?? '', b.opened ?? '', b.finished ?? '', safeText(b.forName),
+    safeText(b.name), safeText(g.ingredient), g.amount, g.unit, safeText(g.countsAs), b.per, b.usual, b.size ?? '', b.opened ?? '', b.finished ?? '', safeText(b.forName), b.expires ?? '', b.cost ?? '', safeText(b.link),
   ]);
 }
 
@@ -115,3 +125,21 @@ export function splitTake(b: Bottle, n: number, unitFor: (name: string) => strin
 export const bottleNames = (b: Bottle) => [...new Set([b.forName, ...b.ings.map((g) => g.countsAs)].map((s) => s.trim()))];
 
 export const unitWord = (n: number, per: string) => `${Math.round(n * 100) / 100} ${per}${n === 1 || per.endsWith('s') ? '' : 's'}`;
+
+/** 'expired', 'soon' (within `days`), or '' for a bottle's use-by date. */
+export function expiryState(expires: IsoDate | null, today: IsoDate, days = 60): '' | 'soon' | 'expired' {
+  if (!expires) return '';
+  if (expires < today) return 'expired';
+  const t = new Date(`${today}T12:00:00Z`);
+  t.setUTCDate(t.getUTCDate() + days);
+  return expires <= t.toISOString().slice(0, 10) ? 'soon' : '';
+}
+
+/** Cost per unit, per take, and per month at one take a day; null without a cost and size. */
+export function bottleCost(b: Pick<Bottle, 'cost' | 'size' | 'usual'>): { perUnit: number; perTake: number; perMonth: number } | null {
+  if (b.cost == null || !b.size) return null;
+  const perUnit = b.cost / b.size;
+  return { perUnit, perTake: perUnit * b.usual, perMonth: perUnit * b.usual * 30.4 };
+}
+
+export const money = (n: number) => (n < 1 ? `${Math.round(n * 100)}c` : `$${n.toFixed(2)}`);

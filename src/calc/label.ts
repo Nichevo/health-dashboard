@@ -8,6 +8,8 @@ import type { BottleIngredient } from '../data/bottles';
 
 export interface LabelRead {
   name: string;
+  /** Use-by date (YYYY-MM-DD) from EXP / Best before, if found. */
+  expires: string | null;
   per: string;
   size: number | null;
   ings: (BottleIngredient & { part?: boolean })[];
@@ -94,7 +96,7 @@ export function parseLabel(text: string, known: string[] = []): LabelRead {
     if (g.part && totals.has(g.countsAs.toLowerCase())) { out.push(g); continue; }
     out.push(g.part ? { ...g, part: false } : g);
   }
-  return { name, per, size, ings: out };
+  return { name, per, size, expires: readExpiry(text), ings: out };
 }
 
 function normPer(s: string): string {
@@ -106,4 +108,36 @@ function normPer(s: string): string {
   if (t.startsWith('scoop')) return 'scoop';
   if (t.startsWith('sachet')) return 'sachet';
   return 'serve';
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+
+/**
+ * The use-by date after EXP, Expiry, Use by or Best before: 2029/02/17,
+ * 17/02/2029 (day first, as in NZ), 02/2029 or FEB 2029 (end of that month).
+ */
+export function readExpiry(text: string): string | null {
+  const m = text.match(/(?:exp(?:iry|ires)?\.?|use\s*by|best\s*before|bb)\s*(?:date)?\s*[:.]?\s*([0-9a-z][0-9a-z\s\/.-]{3,14})/i);
+  if (!m) return null;
+  const s = m[1].trim();
+  let r = s.match(/^(\d{4})[\/.-](\d{1,2})[\/.-](\d{1,2})/);
+  if (r) return ok(+r[1], +r[2], +r[3]);
+  r = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/);
+  if (r) return ok(year(+r[3]), +r[2], +r[1]);
+  r = s.match(/^(\d{1,2})[\/.-](\d{2,4})\b/);
+  if (r) return ok(year(+r[2]), +r[1], 0);
+  r = s.match(/^([a-z]{3})[a-z]*\.?\s*(\d{2,4})/i);
+  if (r) {
+    const mo = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(r[1].toLowerCase()) + 1;
+    if (mo) return ok(year(+r[2]), mo, 0);
+  }
+  return null;
+}
+const year = (y: number) => (y < 100 ? 2000 + y : y);
+function ok(y: number, m: number, d: number): string | null {
+  if (m < 1 || m > 12 || y < 2000 || y > 2100) return null;
+  const day = d || lastDay(y, m);
+  if (day < 1 || day > lastDay(y, m)) return null;
+  return `${y}-${pad(m)}-${pad(day)}`;
 }

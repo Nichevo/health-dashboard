@@ -5,7 +5,7 @@ import { addDays, formatShort, todayIso, type IsoDate } from '../data/dates';
 import { Tile } from '../ui/Tile';
 import { STATUS_LABEL, fmtAmount, vsPlan, type SuppStatus, type SuppTake } from '../data/supplements';
 import { suppNow } from '../calc/today';
-import { bottleNames, bottlesFor, splitTake, unitWord, type Bottle } from '../data/bottles';
+import { bottleNames, bottlesFor, expiryState, splitTake, unitWord, type Bottle } from '../data/bottles';
 import { BottlesPage, NewBottlePage, leftIn } from './Bottles';
 import { SLOT_LABEL, amountStep, dueOn, keyOf, ruleLabel, suppStats, todayView, type Slot, type SuppItem, type TodayRow } from '../calc/supplements';
 
@@ -262,7 +262,7 @@ function AmountSheet({ model, row, onClose }: { model: Model; row: TodayRow; onC
                 <span class="dot" />
                 <span style={{ minWidth: 0 }}>
                   <span style={{ display: 'block', fontWeight: 600 }}>{x.name}</span>
-                  <span class="small muted" style={{ display: 'block' }}>{x.ings.length > 1 ? `Mixed: ${x.ings.map((g) => g.countsAs).join(', ')}` : `${fmtAmount(x.ings[0]?.amount ?? null, x.ings[0]?.unit ?? '')} per ${x.per}`}{(() => { const l = leftIn(model, x); return l ? ` · about ${Math.round(l.left)} left` : ''; })()}</span>
+                  <span class="small muted" style={{ display: 'block' }}>{x.ings.length > 1 ? `Mixed: ${x.ings.map((g) => g.countsAs).join(', ')}` : `${fmtAmount(x.ings[0]?.amount ?? null, x.ings[0]?.unit ?? '')} per ${x.per}`}{(() => { const l = leftIn(model, x); return l ? ` · about ${Math.round(l.left)} left` : ''; })()}{(() => { const e = expiryState(x.expires, todayIso()); return e === 'expired' ? ' · expired' : e === 'soon' ? ' · expires soon' : ''; })()}</span>
                 </span>
               </button>
             ))}
