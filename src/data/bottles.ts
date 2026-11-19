@@ -131,6 +131,9 @@ export function splitTake(b: Bottle, n: number, unitFor: (name: string) => strin
     if (prev && prev.unit === unit) prev.amount = Math.round((prev.amount + amount) * 1000) / 1000;
     else if (!prev) by.set(key, { name: g.countsAs, amount, unit });
   }
+  // A "For" supplement that isn't one of the ingredients (a combined one, like
+  // electrolytes) is logged as the units taken, next to the ingredient amounts.
+  if (b.ings.length) for (const f of forNames(b)) if (!by.has(k(f))) by.set(k(f), { name: f, amount: n, unit: b.per });
   const out = [...by.values()];
   const fors = forNames(b).map(k);
   const rank = (name: string) => { const i = fors.indexOf(k(name)); return i < 0 ? fors.length : i; };

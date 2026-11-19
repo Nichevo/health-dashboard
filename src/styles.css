@@ -171,6 +171,8 @@ label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; 
   min-height: 44px; border-radius: 10px; border: 1px solid var(--input-line);
   background: var(--card); padding: 0 12px; font-size: 16px; color: var(--ink); width: 100%;
 }
+.bottle-for { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 15px; color: var(--ink); }
+.field .bottle-for input[type=checkbox] { width: 22px; height: 22px; min-height: 0; padding: 0; flex: none; }
 .field textarea { padding: 10px 12px; resize: vertical; min-height: 64px; }
 .field input.has-value { background: var(--good-soft); }
 .section-label { font-size: 13px; font-weight: 600; color: var(--muted); }

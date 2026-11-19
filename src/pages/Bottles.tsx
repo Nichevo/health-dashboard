@@ -159,9 +159,13 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
   // Supplements on your plan (or that you take) are ticked to count on Today; the rest are just logged.
   const onPlan = new Set(model.supps.items.filter((i) => i.plan || i.status === 'taking').map((i) => i.key));
   const [forSel, setForSel] = useState<string[]>(edit?.ings.length ? forNames(edit) : forName ? [forName] : []);
-  const addFor = (names: string[]) => {
-    const mine = names.filter((n) => onPlan.has(keyOf(n)));
-    const add = mine.length ? mine : names.slice(0, 1);
+  // A plan supplement named in the product name (say "Electrolytes") is the combined one this bottle is for.
+  const stem = (s: string) => keyOf(s).replace(/s\b/g, '');
+  const planNames = model.supps.items.filter((i) => onPlan.has(i.key)).map((i) => i.name);
+  const namedIn = (product: string) => planNames.filter((n) => stem(n).length > 2 && stem(product).includes(stem(n)));
+  /** Pre-ticks what a reading found: ingredients on your plan, plus a combined plan supplement named in the product name. Nothing else. */
+  const addFor = (names: string[], product = name) => {
+    const add = [...namedIn(product), ...names.filter((n) => onPlan.has(keyOf(n)))];
     setForSel((s) => [...s, ...add.filter((n) => !s.some((x) => keyOf(x) === keyOf(n)))]);
   };
   const toggleFor = (n: string) => setForSel((s) => (s.some((x) => keyOf(x) === keyOf(n)) ? s.filter((x) => keyOf(x) !== keyOf(n)) : [...s, n]));
@@ -182,7 +186,7 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
     if (f.ings.length) {
       setRows(f.ings.map((g) => ({ ...g, amountText: String(g.amount) })));
       setPer(f.per);
-      addFor(f.ings.filter((g) => !g.part).map((g) => g.countsAs));
+      addFor(f.ings.filter((g) => !g.part).map((g) => g.countsAs), name.trim() || f.name);
     }
     if (f.size && !size) setSize(String(f.size));
     if (f.expires && !expires) setExpires(f.expires);
@@ -222,7 +226,7 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
     if (r.size && !size) setSize(String(r.size));
     if (r.expires && !expires) setExpires(r.expires);
     if (r.per) setPer(r.per);
-    addFor(r.ings.filter((g) => !g.part).map((g) => g.countsAs));
+    addFor(r.ings.filter((g) => !g.part).map((g) => g.countsAs), name.trim() || r.name);
   };
 
   const read = async () => {
@@ -237,7 +241,9 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
 
   const setRow = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const counted = rows.filter((r) => !r.part && r.ingredient.trim() && Number(r.amountText) > 0);
-  const forOptions = [...counted.map((r) => r.countsAs.trim()).filter(Boolean), ...forSel].filter((n, i, a) => a.findIndex((x) => keyOf(x) === keyOf(n)) === i);
+  const forOptions = [...namedIn(name), ...counted.map((r) => r.countsAs.trim()).filter(Boolean), ...forSel].filter((n, i, a) => a.findIndex((x) => keyOf(x) === keyOf(n)) === i);
+  const otherPlan = planNames.filter((n) => !forOptions.some((x) => keyOf(x) === keyOf(n)));
+  const ingKeys = new Set(counted.map((r) => keyOf(r.countsAs)));
   const forChosen = forOptions.filter((n) => forSel.some((x) => keyOf(x) === keyOf(n)));
   const complete = !!name.trim() && counted.length > 0 && forChosen.length > 0;
   const canSave = !!name.trim();
@@ -350,13 +356,20 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
 
         <div class="small field">
           <span>Counts on Today for</span>
-          {!forOptions.length && <span class="muted">Add the ingredients first.</span>}
+          {!forOptions.length && <span class="muted">Add the ingredients first, or pick a supplement below.</span>}
           {forOptions.map((n) => (
-            <label key={n} class="row" style={{ gap: '8px', padding: '4px 0' }}>
+            <label key={n} class="bottle-for">
               <input type="checkbox" checked={forChosen.includes(n)} onChange={() => toggleFor(n)} />
-              <span>{n}{!onPlan.has(keyOf(n)) && <span class="muted"> · not on your plan</span>}</span>
+              <span>{n}{!ingKeys.has(keyOf(n)) ? <span class="muted"> · the whole {per}</span> : !onPlan.has(keyOf(n)) && <span class="muted"> · not on your plan</span>}</span>
             </label>
           ))}
+          {otherPlan.length > 0 && (
+            <select aria-label="Add a supplement from your plan" value="" onChange={(e) => { const v = (e.target as HTMLSelectElement).value; if (v) toggleFor(v); }}>
+              <option value="">+ Counts as another supplement on your plan…</option>
+              {otherPlan.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          )}
+          {counted.length > 0 && !forChosen.length && <span class="muted">Tick what this counts as on Today. If your plan treats the mix as one supplement (like electrolytes), pick that one.</span>}
           {forChosen.length > 1 && <span class="muted">One tap on Today ticks all {forChosen.length}, each with its own amount and its own x in Tracking.</span>}
           {forOptions.length > forChosen.length && forChosen.length > 0 && <span class="muted">Unticked ones are still logged with their amounts, without their own x in Tracking.</span>}
         </div>

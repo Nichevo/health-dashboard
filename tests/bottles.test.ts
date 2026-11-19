@@ -211,3 +211,19 @@ describe('bottles that count for several supplements', () => {
     expect([zinc.taken, zinc.amount, zinc.from]).toEqual([true, 35, ['Zinc caps', 'Tri tablet']]);
   });
 });
+
+describe('a bottle that counts as one combined supplement', () => {
+  it('logs the units taken for the combined supplement, plus each ingredient', () => {
+    const [b] = parseBottles([[...BOTTLE_COLUMNS],
+      ['Salt tabs', 'Sodium from sodium chloride', 34.5, 'mg', 'Sodium', 'tablet', 1, 30, '2030-01-01', '', 'Electrolytes'],
+      ['Salt tabs', 'Sodium from sodium bicarbonate', 103.5, 'mg', 'Sodium', 'tablet', 1, 30, '2030-01-01', '', 'Electrolytes'],
+      ['Salt tabs', 'Potassium', 78, 'mg', 'Potassium', 'tablet', 1, 30, '2030-01-01', '', 'Electrolytes'],
+    ]);
+    expect(splitTake(b, 2, () => '')).toEqual([
+      { name: 'Electrolytes', amount: 2, unit: 'tablet' },
+      { name: 'Sodium', amount: 276, unit: 'mg' },
+      { name: 'Potassium', amount: 156, unit: 'mg' },
+    ]);
+    expect(bottlesFor([b], 'Electrolytes')).toHaveLength(1);
+  });
+});
