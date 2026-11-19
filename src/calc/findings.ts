@@ -3,7 +3,7 @@ import type { DayRow } from '../data/tracking';
 import { isArchived, type Rule, type TestDef } from '../data/tests';
 import { FINDING_METHOD, type FindingGroup, type FindingRecord } from '../data/findings';
 import type { LifeEvent } from '../data/lifeEvents';
-import { OUTCOMES, matches, type OutcomeDef } from './testEngine';
+import { CHECK_OUTCOMES, OUTCOMES, matches, type OutcomeDef } from './testEngine';
 import { IDEA_OUTCOMES, type IdeaSource } from './ideas';
 import { mean, phi, stdev } from './stats';
 import { acf, inflationOf, noticeFor, sizeOf, typicalSpread } from './effect';
@@ -235,16 +235,16 @@ function series(def: OutcomeDef, dates: IsoDate[], byDate: Map<IsoDate, DayRow>)
  * 3 days to show), and the rest of the day and next day: readiness, time to
  * fall asleep, daytime heart rate, next-day steps, what you ate, and glucose.
  */
-export const DAILY_OUTCOMES = [...IDEA_OUTCOMES, 'weight_change_3', 'ketosis_2', 'readiness_next', 'latency_night', 'daytime_hr_same', 'steps_next', 'net_carbs_same', 'kcal_same', 'glucose_avg_same', 'glucose_in_range_same'];
+export const DAILY_OUTCOMES = [...IDEA_OUTCOMES, 'weight_change_3', 'ketosis_2', 'readiness_next', 'latency_night', 'daytime_hr_same', 'steps_next', 'net_carbs_same', 'kcal_same', 'glucose_avg_same', 'glucose_in_range_same', ...CHECK_OUTCOMES];
 /** What a habit 2 or 3 days before is read against. */
-export const LATER_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'readiness_next', 'stress_same', 'weight_change_next', 'ketosis_next'];
+export const LATER_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'readiness_next', 'stress_same', 'weight_change_next', 'ketosis_next', 'check_eczema_next', 'check_digestion_next', 'check_stool_next'];
 export const LAGS = [2, 3];
 /** What the weeks after a life event are read against (plain values). */
 export const EVENT_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'readiness_next', 'stress_same', 'steps_same'];
 /** What a body state is read against: the rest of that day, that night and next morning. */
 export const BODY_OUTCOMES = ['stress_same', 'daytime_hr_same', 'steps_same', 'walk_same', 'net_carbs_same', 'kcal_same', 'sleep_score_night', 'sleep_hours_night', 'hrv_night', 'weight_change_next', 'ketosis_next'];
 /** What build-ups are read against: slow-moving measures, as plain values (not trend-adjusted). */
-export const BUILDUP_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'awake_night', 'stress_same', 'readiness_next', 'ketosis_next'];
+export const BUILDUP_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'awake_night', 'stress_same', 'readiness_next', 'ketosis_next', 'check_eczema_next'];
 export const FINDING_OUTCOMES = [...new Set([...DAILY_OUTCOMES, ...BODY_OUTCOMES, ...BUILDUP_OUTCOMES, ...LATER_OUTCOMES, ...EVENT_OUTCOMES])];
 
 export function prepare(byDate: Map<IsoDate, DayRow>, today: IsoDate, outcomeIds = FINDING_OUTCOMES, settings?: Record<string, string>, tau?: number): Prepared {
@@ -472,6 +472,14 @@ export function moreHabits(byDate: Map<IsoDate, DayRow>, today: IsoDate, exercis
   if (spike != null) add('field:glucose.high', 'at_least', Math.max(7.8, spike), `Glucose spike (${Math.max(7.8, spike)}+)`, `had glucose reach ${Math.max(7.8, spike)} mmol/L or more`);
   add('field:fast.hours', 'at_least', 24, 'Fast 24 h+', 'fasted 24 hours or more');
   add('dow:weekend', 'marked', '', 'Weekend', 'it was a weekend');
+  // Day tags from the morning check-in (Office day, Travel…), once there are enough tagged days.
+  const tagKeys = new Set(days.flatMap((d) => Object.keys(d.f).filter((k) => k.startsWith('tag.'))));
+  for (const k of tagKeys) {
+    if (days.filter((d) => d.f[k] === 1).length < 10) continue;
+    const label = k.slice(4).replace(/_/g, ' ');
+    const name = label.charAt(0).toUpperCase() + label.slice(1);
+    add(`field:${k}`, 'marked', '', name, `tagged the day "${name}"`);
+  }
   return out;
 }
 

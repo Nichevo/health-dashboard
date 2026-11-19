@@ -4,6 +4,7 @@ import type { DayRow } from '../data/tracking';
 import type { Rule, TestDef } from '../data/tests';
 import { mean, stdev } from './stats';
 import { inflation } from './effect';
+import { CHECK_ITEMS } from '../data/checkins';
 
 // Evaluates "compare" self-tests: test days vs comparison days on one outcome.
 // Sources and outcomes are addressed by id so the Tests tab stays plain text:
@@ -71,7 +72,14 @@ export const OUTCOMES: OutcomeDef[] = [
   { id: 'glucose_dinner_rise', label: 'Glucose rise after dinner', better: 'lower', unit: 'mmol/L', value: (b, d) => numAt(b, d, 'glucose.dinnerRise') },
   { id: 'glucose_snack_rise', label: 'Glucose rise after a snack', better: 'lower', unit: 'mmol/L', value: (b, d) => numAt(b, d, 'glucose.snackRise') },
   { id: 'glucose_lunch_peak', label: 'Glucose peak after lunch', better: 'lower', unit: 'mmol/L', value: (b, d) => numAt(b, d, 'glucose.lunchPeak') },
+  // From the morning check-in (check.*). A morning answer reflects the day and night before.
+  ...CHECK_ITEMS.map((it): OutcomeDef => it.key === 'stool'
+    ? { id: 'check_stool_next', label: 'Stool next morning, how far from type 4', better: 'lower', value: (b, d) => numAt(b, addDays(d, 1), 'check.stoolOff') }
+    : { id: `check_${it.key}_next`, label: `${it.label} next morning`, better: it.better === 'lower' ? 'lower' : 'higher', value: (b, d) => numAt(b, addDays(d, 1), `check.${it.key}`) }),
 ];
+
+/** Check-in outcomes, read against habits like the other daily outcomes. */
+export const CHECK_OUTCOMES = CHECK_ITEMS.map((it) => `check_${it.key}_next`);
 
 /** Outcomes that only make sense on CGM days; left out of side effects unless the test is about glucose. */
 export const GLUCOSE_OUTCOMES = new Set(OUTCOMES.filter((o) => o.id.startsWith('glucose_')).map((o) => o.id));
@@ -117,9 +125,10 @@ export interface SourceOption {
   kind: 'flag' | 'number' | 'time';
 }
 
-export function sourceOptions(supplements: string[]): SourceOption[] {
+export function sourceOptions(supplements: string[], tags: string[] = []): SourceOption[] {
   return [
     ...supplements.map((s) => ({ id: `supp:${s}`, label: s, kind: 'flag' as const })),
+    ...tags.map((t) => ({ id: `field:tag.${t.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`, label: `Day tag: ${t}`, kind: 'flag' as const })),
     { id: 'ex:any', label: 'Any strength exercise done', kind: 'flag' as const },
     ...DEFAULT_EXERCISES.map((e) => ({ id: `ex:${e.key}`, label: `${e.label} done`, kind: 'flag' as const })),
     { id: 'dow:weekend', label: 'Weekend (Saturday or Sunday)', kind: 'flag' as const },

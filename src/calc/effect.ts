@@ -144,6 +144,13 @@ export const NOTICE: Record<string, NoticeSpec> = {
   bp_am_sys_next: { value: 3, unit: 'mmHg', label: 'Morning systolic' },
   glucose_avg_same: { value: 0.2, unit: 'mmol/L', label: 'Average glucose' },
   glucose_in_range_same: { value: 5, unit: '%', label: 'Glucose time in range' },
+  check_mood_next: { value: 0.5, unit: '', label: 'Mood' },
+  check_energy_next: { value: 0.5, unit: '', label: 'Energy' },
+  check_hunger_next: { value: 0.5, unit: '', label: 'Hunger' },
+  check_digestion_next: { value: 0.5, unit: '', label: 'Digestion' },
+  check_sleep_felt_next: { value: 0.5, unit: '', label: 'Sleep felt' },
+  check_eczema_next: { value: 0.5, unit: '', label: 'Eczema' },
+  check_stool_next: { value: 0.5, unit: '', label: 'Stool, distance from type 4' },
 };
 
 export const noticeKey = (outcome: string) => `notice_${outcome}`;
