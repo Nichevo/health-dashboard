@@ -5,6 +5,7 @@ import type { Model } from '../data/store';
 import { IN_THE_WAY } from '../data/reviews';
 import { chosenGoals, focusOptions, goalStatus, weekGoal } from '../calc/goals';
 import { summaryWeek } from '../calc/week';
+import { activityTargets } from '../calc/exerciseModel';
 
 // Goals on Today, and the Sunday review that sits in the weekly summary.
 
@@ -18,7 +19,8 @@ export function currentFocus(model: Model, today = todayIso()): string | null {
 /** Goals on Today. `top` (the weight chart) sits above the bars; the week's focus is a line in the plan. */
 export function GoalsCard({ model, top }: { model: Model; top?: preact.ComponentChildren }) {
   const today = todayIso();
-  const goals = chosenGoals(model.settings).map((k) => goalStatus(k, model, model.settings, today)).filter((g) => g != null);
+  const gs = { ...model.settings, ...activityTargets(model.exercise, model.settings) };
+  const goals = chosenGoals(gs).map((k) => goalStatus(k, model, gs, today)).filter((g) => g != null);
   if (!goals.length && !top) return null;
   return (
     <div class="card stack" style={{ gap: '12px' }}>
@@ -41,7 +43,8 @@ export function SundayReview({ model }: { model: Model }) {
   const today = todayIso();
   const week = summaryWeek(today);
   const saved = model.reviews.find((r) => r.week === week.from);
-  const goals = chosenGoals(model.settings).map((k) => weekGoal(k, model, model.settings, week, today)).filter((g) => g != null);
+  const gs = { ...model.settings, ...activityTargets(model.exercise, model.settings) };
+  const goals = chosenGoals(gs).map((k) => weekGoal(k, model, gs, week, today)).filter((g) => g != null);
   const options = focusOptions(goals, null);
   const [inTheWay, setInTheWay] = useState<string[]>(saved?.inTheWay ?? []);
   const [focus, setFocus] = useState<string>(saved?.focus ?? options[0] ?? '');

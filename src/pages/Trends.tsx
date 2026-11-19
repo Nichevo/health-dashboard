@@ -50,7 +50,7 @@ const PAGES: Record<string, FunctionComponent> = {
 
 type Group = 'Body' | 'Food';
 
-const TOPICS: { id: string; label: string; group: Group }[] = [
+export const TOPICS: { id: string; label: string; group: Group }[] = [
   { id: 'weight', label: 'Weight and BMI', group: 'Body' },
   { id: 'sleep', label: 'Sleep', group: 'Body' },
   { id: 'activity', label: 'Activity', group: 'Body' },

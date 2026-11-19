@@ -3,7 +3,7 @@ import type { Model } from '../data/store';
 import { checkItemsFrom } from '../data/checkins';
 import { bpPage, overLabel } from './bp';
 import { walkMinutesByDay } from './oura';
-import { strengthFor } from './summary';
+import { activityTargets, strengthLevels } from './exerciseModel';
 import { buildStatus } from './status';
 import { evaluateAlert } from './testKinds';
 import { todayView, SLOT_LABEL, type Slot } from './supplements';
@@ -79,7 +79,7 @@ export function suppNow(model: Model, today: IsoDate, hour: number) {
 
 /** One list of what's left to do today, each thing once. */
 export function todayTodo(model: Model, today: IsoDate, hour: number): TodoItem[] {
-  const s = model.settings;
+  const s = { ...model.settings, ...activityTargets(model.exercise, model.settings) };
   const f = model.cols.fields;
   const row = model.byDate.get(today);
   const out: TodoItem[] = [];
@@ -122,7 +122,7 @@ export function todayTodo(model: Model, today: IsoDate, hour: number): TodoItem[
     out.push({ key: 'supps', label: 'Supplements', detail: `${done} of ${due}${where && done < due ? ` · ${where}` : done === due ? ' · all taken' : ''}`, done: done >= due, action: 'supps', href: '#/supplements' });
   }
 
-  const strength = strengthFor(model.days, today, model.cols.exercises.map((e) => e.def)).filter((x) => x.target != null);
+  const strength = strengthLevels(model.exercise, today).filter((x) => x.target != null);
   if (strength.length) {
     const hit = strength.filter((x) => x.actual != null && x.actual >= (x.target as number));
     const left = strength.filter((x) => !hit.includes(x)).map((x) => x.label.toLowerCase());

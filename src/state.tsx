@@ -8,6 +8,7 @@ import {
   flushFastOps, pendingFastOps, saveFast as storeSaveFast, saveFastOp, withPendingFasts, type FastOp,
   flushSleepOps, pendingSleepOps, saveSleepOp, withPendingSleep, saveSleepTap as storeSaveSleepTap, type SleepOp,
   saveBottle as storeSaveBottle, finishBottle as storeFinishBottle,
+  addLevelRows as storeAddLevelRows, addExLog as storeAddExLog,
   buildSupps, flushSuppOps, pendingSuppOps, saveSuppOp, saveSuppSettings as storeSaveSuppSettings, withPendingSupps, withSuppChanges, withXMarks, type SuppChange, type SuppOp,
 } from './data/store';
 import { buildNights } from './calc/day';
@@ -24,6 +25,9 @@ import type { CheckIn } from './data/checkins';
 import type { Experiment } from './data/experiments';
 import type { LifeEvent } from './data/lifeEvents';
 import type { IsoDate } from './data/dates';
+import type { LevelChange } from './calc/levels';
+import type { ExLogRow } from './data/exercise';
+import { pendingLevelRows } from './calc/exerciseModel';
 
 interface AppCtx {
   config: LocalConfig;
@@ -73,6 +77,10 @@ interface AppCtx {
   saveBottle: (b: Omit<Bottle, 'id' | 'rows'>, old?: Bottle) => Promise<void>;
   /** Marks a bottle finished (or open again with null). */
   finishBottle: (b: Bottle, date: IsoDate | null) => Promise<void>;
+  /** Level changes for the Exercise levels tab; `quiet` skips the sign-in prompt. */
+  saveLevels: (rows: LevelChange[], quiet?: boolean) => Promise<void>;
+  /** Amounts for added moves, to the Exercise log tab. */
+  addExLog: (rows: (Omit<ExLogRow, 'row'> & { unit: string })[]) => Promise<void>;
   toast: (msg: string) => void;
   toastMsg?: string;
 }
@@ -324,6 +332,19 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       await storeSaveCheckIn(config.healthSheetId, model, c);
       await load(config.healthSheetId);
     },
+    saveLevels: async (rows, quiet) => {
+      if (!config.healthSheetId || !model || !rows.length) return;
+      if (quiet) { if (!isSignedIn() || !navigator.onLine) return; }
+      else await tapSignIn();
+      await storeAddLevelRows(config.healthSheetId, model, rows);
+      await load(config.healthSheetId);
+    },
+    addExLog: async (rows) => {
+      if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      await tapSignIn();
+      await storeAddExLog(config.healthSheetId, model, rows);
+      await load(config.healthSheetId);
+    },
     saveExperiment: async (e) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
       await tapSignIn();
@@ -427,6 +448,17 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       await load(config.healthSheetId);
     },
   }), [config, model, shown, loading, error, signedIn, pending, toastMsg, toast, load]);
+
+  // Level starts and step ups found on a fresh load are written to the
+  // Exercise levels tab once, quietly, so the record and the next load agree.
+  const levelsSent = useRef(new Set<string>());
+  useEffect(() => {
+    if (!model || Date.now() - model.snapshot.loadedAt > 60_000) return;
+    const rows = pendingLevelRows(model.exercise).filter((r) => !levelsSent.current.has(`${r.date}|${r.exercise}|${r.level}|${r.why}`));
+    if (!rows.length) return;
+    rows.forEach((r) => levelsSent.current.add(`${r.date}|${r.exercise}|${r.level}|${r.why}`));
+    value.saveLevels(rows, true).catch(() => {});
+  }, [model]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

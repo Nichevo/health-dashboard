@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks';
 import { useApp } from '../../state';
 import { addDays, todayIso, weekStart } from '../../data/dates';
 import { activityDays, activityWeekly, eveningWalkDays, latestVo2, walkMinutesByDay, walkSleep, type ActivityDay, type Hit } from '../../calc/oura';
-import { strengthFor } from '../../calc/summary';
+import { activityTargets, strengthLevels } from '../../calc/exerciseModel';
 import { mean } from '../../calc/stats';
 import { SeriesChart } from '../../ui/SeriesChart';
 import { Tile } from '../../ui/Tile';
@@ -18,7 +18,8 @@ export function ActivityTopic() {
   if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
   if (!model.oura.days.length && !model.oura.workouts.length) return <NoOura />;
   const s = model.settings;
-  const targets = { walkMin: s.walkTargetMin, steps: s.stepsTarget };
+  const lv = activityTargets(model.exercise, s);
+  const targets = { walkMin: lv.walkTargetMin, steps: lv.stepsTarget };
   const today = todayIso();
   const yesterday = addDays(today, -1);
   const walks = walkMinutesByDay(model.oura.workouts);
@@ -39,7 +40,7 @@ export function ActivityTopic() {
   const stepsAvg = mean(last7.map((d) => d.steps).filter((v): v is number => v != null));
   const eveningCount = last7.filter((d) => evening.has(d.date)).length;
   const vo2 = latestVo2(model.oura.days);
-  const strength = strengthFor(model.days, today, model.cols.exercises.map((e) => e.def)).filter((x) => x.target != null && x.target > 0);
+  const strength = strengthLevels(model.exercise, today).filter((x) => x.target != null && x.target > 0);
 
   const gridStart = addDays(weekStart(today), -7 * weekBack);
   const gridDays: (ActivityDay | null)[] = Array.from({ length: 7 }, (_, i) => byDate.get(addDays(gridStart, i)) ?? null);
@@ -62,7 +63,7 @@ export function ActivityTopic() {
 
   return (
     <>
-      <Card title="Today vs targets" note="Today is still going, so walking and steps are so far, up to the last Oura sync." right={<a class="small" href="#/log">Log exercise ›</a>}>
+      <Card title="Today vs targets" note="Today is still going, so walking and steps are so far, up to the last Oura sync." right={<a class="small" href="#/exercise">Exercise ›</a>}>
         <div class="stack">
           <Meter label="Walking" source="Oura walks" value={todayRow.walkMin} target={targets.walkMin} unit="min" />
           <Meter label="Steps" source="Oura" value={todayRow.steps} target={targets.steps} unit="" />

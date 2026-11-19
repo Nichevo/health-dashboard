@@ -9,6 +9,10 @@ export interface LogEntry {
   fields: Record<string, string>;
   exercises: Record<string, string>;
   supps: Record<string, boolean>;
+  /** That day's level per exercise, written into its Target cell. */
+  targets?: Record<string, number>;
+  /** Dumbbell weight used, written into the exercise's Weight cell. */
+  kg?: Record<string, number>;
 }
 
 export interface CellWrite {
@@ -89,6 +93,10 @@ export function planLogWrite(entry: LogEntry, cols: ResolvedColumns, existing: D
     const n = parseNumber(input);
     if (n == null) skipped.push({ label: e.def.label, reason: 'not a number' });
     else push(e.actual, e.def.label, n, existing?.ex[e.def.key]?.actual ?? null);
+    const t = entry.targets?.[e.def.key];
+    if (t != null && e.target) push(e.target, `${e.def.label} target`, t, existing?.ex[e.def.key]?.target ?? null);
+    const kg = entry.kg?.[e.def.key];
+    if (kg != null && e.weight) push(e.weight, `${e.def.label} weight`, kg, existing?.ex[e.def.key]?.kg ?? null);
   }
 
   for (const c of cols.supplements) {

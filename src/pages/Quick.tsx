@@ -3,7 +3,8 @@ import { useApp } from '../state';
 import { todayIso } from '../data/dates';
 import { nowSerial, runningFast, timeOf } from '../data/fasts';
 import type { Model } from '../data/store';
-import { strengthFor } from '../calc/summary';
+import { strengthLevels } from '../calc/exerciseModel';
+import { BUILT_IN } from '../calc/exercises';
 import { CheckInForm } from './CheckIn';
 
 // Quick add, opened from the home-screen shortcuts (long-press the app icon):
@@ -60,7 +61,7 @@ function QuickFast({ model, end }: { model: Model; end: boolean }) {
 function QuickStrength({ model }: { model: Model }) {
   const { saveLog, toast } = useApp();
   const today = todayIso();
-  const rows = strengthFor(model.days, today, model.cols.exercises.map((e) => e.def));
+  const rows = strengthLevels(model.exercise, today).filter((r) => BUILT_IN.includes(r.key));
   const [vals, setVals] = useState<Record<string, number>>(() => Object.fromEntries(rows.map((r) => [r.key, r.actual ?? 0])));
   const [busy, setBusy] = useState(false);
   const step = (unit: string) => (unit === 'min' ? 0.25 : 5);
@@ -68,7 +69,8 @@ function QuickStrength({ model }: { model: Model }) {
     setBusy(true);
     try {
       const exercises = Object.fromEntries(rows.filter((r) => (vals[r.key] ?? 0) !== (r.actual ?? 0)).map((r) => [r.key, String(vals[r.key])]));
-      const r = await saveLog({ date: today, fields: {}, exercises, supps: {} });
+      const targets = Object.fromEntries(rows.filter((r) => r.key in exercises && r.target != null).map((r) => [r.key, r.target as number]));
+      const r = await saveLog({ date: today, fields: {}, exercises, supps: {}, targets });
       toast(r.queued ? 'Saved on this device; it goes to your sheet when you are back online' : 'Strength saved');
       location.hash = '#/today';
     } catch (e) {
@@ -85,7 +87,7 @@ function QuickStrength({ model }: { model: Model }) {
         const s = step(r.unit);
         return (
           <div key={r.key} class="quick-row">
-            <div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{r.label}{r.unit === 'min' ? ' (min)' : ''}</div><div class="small muted">{r.target != null ? `target ${r.target}` : 'no target'}</div></div>
+            <div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{r.label}{r.unit === 'min' ? ' (min)' : ''}</div><div class="small muted">{r.target != null ? `level ${r.target}` : 'no target'}</div></div>
             <button class="btn" type="button" aria-label={`Less ${r.label}`} onClick={() => setVals({ ...vals, [r.key]: Math.max(0, +(v - s).toFixed(2)) })}>−</button>
             <div class="quick-val">{v}</div>
             <button class="btn" type="button" aria-label={`More ${r.label}`} onClick={() => setVals({ ...vals, [r.key]: +(v + s).toFixed(2) })}>+</button>

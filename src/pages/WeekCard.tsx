@@ -5,6 +5,7 @@ import { pct, sizeText } from '../calc/effect';
 import { addDays, todayIso } from '../data/dates';
 import type { Model } from '../data/store';
 import { headline, summaryWeek, weekSummary, type WeekLine } from '../calc/week';
+import { activityTargets } from '../calc/exerciseModel';
 import { answerFor } from '../calc/answers';
 import { sourceLabel } from './testViews';
 import { fmt, shortDate, signed } from '../ui/format';
@@ -34,7 +35,7 @@ const cls = (l: WeekLine) => {
 export function WeekCard({ model }: { model: Model }) {
   const today = todayIso();
   const week = summaryWeek(today);
-  const w = weekSummary(model.days, model.byDate, week, today, model.settings, model.lifeEvents);
+  const w = weekSummary(model.days, model.byDate, week, today, { ...model.settings, ...activityTargets(model.exercise, model.settings) }, model.lifeEvents);
   const news = findingNews(model, today);
   // One finding worth acting on, a different one each week.
   const result = useFindings();

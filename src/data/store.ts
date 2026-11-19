@@ -22,6 +22,9 @@ import { BLANK_LOG_ROW, SUPP_LIST_COLUMNS, SUPP_LOG_COLUMNS, parseSuppList, pars
 import { buildSuppItems, keyOf, type SuppItem } from '../calc/supplements';
 import { BOTTLE_COLUMNS, bottleToRows, parseBottles, type Bottle } from './bottles';
 import { columnLetter } from './headers';
+import { EX_LOG_COLUMNS, LEVEL_COLUMNS, exLogToRow, levelToRow, parseExLog, parseLevels, type ExLogRow } from './exercise';
+import { buildExercise, type ExerciseModel } from '../calc/exerciseModel';
+import type { LevelChange } from '../calc/levels';
 import { parseDrinks, parseFoodDaily, parseFoodEntries, parsePlan, parsePortionFeed, parseScoreFeed, type Drink, type FoodDay, type FoodEntry, type PlanItem, type PortionDay, type PortionPattern, type ScoreGroupDay } from './food';
 import { CREAM_COFFEE, FULL_DAY_KCAL, containerByDay, drinksByDay, eveningMin, fastHours, toMin, usualPortions } from '../calc/food';
 import { groupOf } from './food';
@@ -74,6 +77,9 @@ export interface Snapshot {
   /** The app's Check-ins and Experiments tabs. */
   checkinRows?: unknown[][];
   experimentRows?: unknown[][];
+  /** The app's Exercise levels and Exercise log tabs. */
+  levelRows?: unknown[][];
+  exLogRows?: unknown[][];
   tabs: string[];
 }
 
@@ -119,6 +125,8 @@ export interface Model {
   checkins: CheckIn[];
   /** Planned experiments, newest first. */
   experiments: Experiment[];
+  /** Exercise levels, amounts and the Exercise log. */
+  exercise: ExerciseModel;
 }
 
 export interface SuppModel {
@@ -178,7 +186,17 @@ export function buildModel(snapshot: Snapshot): Model {
   const checkins = parseCheckIns(snapshot.checkinRows ?? []);
   mergeCheckIns(days, checkins);
   const byDate = new Map(days.map((d) => [d.date, d]));
+  const exercise = buildExercise({
+    days,
+    oura: days.filter((d) => oura.byDate.has(d.date)).map((d) => ({ date: d.date, walkMin: typeof d.f['oura.walkMin'] === 'number' ? d.f['oura.walkMin'] as number : null, steps: oura.byDate.get(d.date)?.steps ?? null })),
+    raw: settings.raw,
+    strengthGoodDays: settings.strengthGoodDays,
+    rows: parseLevels(snapshot.levelRows ?? []),
+    log: parseExLog(snapshot.exLogRows ?? []),
+    today: todayIso(),
+  });
   return {
+    exercise,
     supps,
     checkins,
     experiments: parseExperiments(snapshot.experimentRows ?? []),
@@ -446,7 +464,7 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
   ]);
   // Second round: the Oura, History and Roadmap tabs, by the names in Settings.
   const names = parseSettings(settings.values ?? []).tabs;
-  const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments];
+  const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments, names.exerciseLevels, names.exerciseLog];
   const present = [...new Set(extra.filter((t) => tabs.includes(t)))];
   // Narrow ranges for the food tabs keep the download small.
   const width: Record<string, string> = { [names.suppList]: 'A1:I', [names.suppLog]: 'A1:K', [names.suppBottles]: 'A1:N', [names.fasts]: 'A1:I', [names.sleepTimes]: 'A1:E', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
@@ -480,6 +498,8 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
     labRows: present.includes(names.labs) ? rowsOf(names.labs) : [],
     checkinRows: present.includes(names.checkins) ? rowsOf(names.checkins) : [],
     experimentRows: present.includes(names.experiments) ? rowsOf(names.experiments) : [],
+    levelRows: present.includes(names.exerciseLevels) ? rowsOf(names.exerciseLevels) : [],
+    exLogRows: present.includes(names.exerciseLog) ? rowsOf(names.exerciseLog) : [],
     tabs,
   };
   await set(CACHE_KEY, snapshot).catch(() => {});
@@ -584,6 +604,8 @@ function mergeQueued(box: LogEntry[], entry: LogEntry): LogEntry {
     fields: { ...prev.fields, ...entry.fields },
     exercises: { ...prev.exercises, ...entry.exercises },
     supps: { ...prev.supps, ...entry.supps },
+    targets: { ...prev.targets, ...entry.targets },
+    kg: { ...prev.kg, ...entry.kg },
   };
 }
 
@@ -700,6 +722,24 @@ export async function saveReview(sheetId: string, model: Model, r: Omit<Review, 
   const old = created ? undefined : model.reviews.find((x) => x.week === r.week);
   if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:F${old.row}`, values: [reviewToRow(r)] }]);
   else await append(sheetId, `${tab(name)}!A:F`, [reviewToRow(r)]);
+}
+
+// ---- Exercise levels and Exercise log tabs ----
+
+/** Adds level changes (starts, step ups, set by hand). Creates the tab the first time. */
+export async function addLevelRows(sheetId: string, model: Model, rows: LevelChange[]): Promise<void> {
+  if (!rows.length) return;
+  const name = model.settings.tabs.exerciseLevels;
+  await ensureTab(sheetId, model, name, LEVEL_COLUMNS);
+  await append(sheetId, `${tab(name)}!A:F`, rows.map((r) => levelToRow(r)));
+}
+
+/** Logs amounts for added moves (one row each). */
+export async function addExLog(sheetId: string, model: Model, rows: (Omit<ExLogRow, 'row'> & { unit: string })[]): Promise<void> {
+  if (!rows.length) return;
+  const name = model.settings.tabs.exerciseLog;
+  await ensureTab(sheetId, model, name, EX_LOG_COLUMNS);
+  await append(sheetId, `${tab(name)}!A:F`, rows.map(exLogToRow));
 }
 
 // ---- Labs tab ----
