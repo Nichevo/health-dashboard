@@ -39,7 +39,7 @@ export function changeLabel(a: AlertResult) {
   return a.pct ? `${sign}${Math.abs(a.change).toFixed(0)}%` : `${sign}${Math.abs(a.change).toFixed(1)}`;
 }
 
-function Row({ t, a }: { t: TestDef; a: AlertResult }) {
+export function WarningRow({ t, a }: { t: TestDef; a: AlertResult }) {
   const { model } = useApp();
   const topic = warningTopic(t);
   return (
@@ -66,7 +66,7 @@ export function WarningsCard() {
   return (
     <div class="card stack" style={{ gap: '10px' }}>
       <div class="section-label">Early warnings</div>
-      {rows.map(({ t, a }) => <Row key={t.id} t={t} a={a} />)}
+      {rows.map(({ t, a }) => <WarningRow key={t.id} t={t} a={a} />)}
       <div class="small muted">Last 28 full days against the 28 before. Rising means moving the wrong way by the limit or more, and at least 90% sure it's more than the usual swings from week to week; Maybe means past the limit but it could still be those swings. Limits are in the Tests tab of your sheet.</div>
     </div>
   );
