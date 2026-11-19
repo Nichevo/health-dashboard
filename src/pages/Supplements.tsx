@@ -4,6 +4,7 @@ import type { Model } from '../data/store';
 import { addDays, formatShort, todayIso, type IsoDate } from '../data/dates';
 import { Tile } from '../ui/Tile';
 import { STATUS_LABEL, fmtAmount, vsPlan, type SuppStatus, type SuppTake } from '../data/supplements';
+import { suppNow } from '../calc/today';
 import { SLOT_LABEL, amountStep, dueOn, keyOf, ruleLabel, suppStats, todayView, type Slot, type SuppItem, type TodayRow } from '../calc/supplements';
 
 // Supplements: the Today card (due vs taken, tap to take your usual amount,
@@ -62,7 +63,6 @@ export function SuppTodayCard({ model }: { model: Model }) {
     <div class="card supp-card">
       <div class="between">
         <h2 style={{ margin: 0, fontSize: '17px' }}>Supplements</h2>
-        <a class="small" href="#/supplements" style={{ fontWeight: 600 }}>My list</a>
       </div>
       {v.due > 0 && (
         <div>
@@ -110,6 +110,32 @@ export function SuppTodayCard({ model }: { model: Model }) {
         </div>
       )}
       <div class="small muted">Tap the circle to take your usual amount. Tap the amount to change it for today.</div>
+      {edit && <AmountSheet row={edit} onClose={() => setEdit(null)} />}
+    </div>
+  );
+}
+
+/** Inside Today's "To do" list: just the supplements for this time of day. */
+export function SuppNowList({ model }: { model: Model }) {
+  const today = todayIso();
+  const { take, untake } = useTicks();
+  const [edit, setEdit] = useState<TodayRow | null>(null);
+  const sn = suppNow(model, today, new Date().getHours());
+  if (!sn) return null;
+  const rows = sn.slot ? sn.view.slots.find((x) => x.slot === sn.slot)?.rows ?? [] : [];
+  const open = rows.filter((r) => !r.taken);
+  const slot = sn.slot;
+  return (
+    <div class="supp-now">
+      {slot && (
+        <div class="between">
+          <span class="supp-slot-label">{SLOT_LABEL[slot]}</span>
+          {open.length > 1 && <button class="btn small-btn" onClick={() => open.forEach((r) => take(r.item, slot, r.item.usual, r.item.unit))}>Take all</button>}
+        </div>
+      )}
+      {slot && rows.map((r) => <SuppRow key={r.item.key + slot} r={r} onToggle={() => (r.taken ? untake(r.item, r.xOnly ? null : slot) : take(r.item, slot, r.item.usual, r.item.unit))} onEdit={() => setEdit(r)} />)}
+      {sn.view.warnings.map((w) => <div key={w} class="banner warn small">{w}</div>)}
+      <a class="small" href="#/supplements" style={{ fontWeight: 600, display: 'block', paddingTop: '8px' }}>All supplements, later and as needed ›</a>
       {edit && <AmountSheet row={edit} onClose={() => setEdit(null)} />}
     </div>
   );
@@ -230,8 +256,10 @@ function SuppList({ model }: { model: Model }) {
     <div class="page">
       <div>
         <a class="small" href="#/today">‹ Today</a>
-        <h1>My supplements</h1>
+        <h1>Supplements</h1>
       </div>
+      <SuppTodayCard model={model} />
+      <h2 style={{ margin: '8px 0 0', fontSize: '18px' }}>My list</h2>
       <div class="seg wide" role="group" aria-label="Show">
         {(['taking', 'needed', 'paused'] as SuppStatus[]).map((s) => <button key={s} aria-pressed={tab === s ? 'true' : 'false'} onClick={() => setTab(s)}>{STATUS_LABEL[s]} {count(s)}</button>)}
       </div>

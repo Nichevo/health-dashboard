@@ -15,15 +15,15 @@ export function currentFocus(model: Model, today = todayIso()): string | null {
   return r?.focus ?? null;
 }
 
-export function GoalsCard({ model }: { model: Model }) {
+/** Goals on Today. `top` (the weight chart) sits above the bars; the week's focus is a line in the plan. */
+export function GoalsCard({ model, top }: { model: Model; top?: preact.ComponentChildren }) {
   const today = todayIso();
   const goals = chosenGoals(model.settings).map((k) => goalStatus(k, model, model.settings, today)).filter((g) => g != null);
-  const focus = currentFocus(model, today);
-  if (!goals.length && !focus) return null;
+  if (!goals.length && !top) return null;
   return (
     <div class="card stack" style={{ gap: '12px' }}>
       <div class="between"><b>Your goals</b><a class="small" href="#/setup">Edit</a></div>
-      {focus && <div class="banner"><b>This week's focus:</b> {focus}</div>}
+      {top}
       {goals.map((g) => (
         <div key={g.kind} class="stack" style={{ gap: '6px' }}>
           <div class="between" style={{ gap: '8px' }}><span style={{ fontWeight: 600 }}>{g.name}</span><span class="small muted">{g.by}</span></div>

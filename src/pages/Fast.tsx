@@ -371,7 +371,7 @@ function WeekDots({ model, goal }: { model: Model; goal: number }) {
 // ---------- Today card ----------
 
 /** The running fast (or the eating window) on Today, ticking every second. */
-export function FastTodayCard({ model }: { model: Model }) {
+export function FastTodayCard({ model, note }: { model: Model; note?: string }) {
   const now = useTick();
   const goal = model.settings.fastGoalHours;
   const run = runningFast(model.fasts);
@@ -383,6 +383,7 @@ export function FastTodayCard({ model }: { model: Model }) {
           <div class="small muted" style={{ fontWeight: 500 }}>{last?.end != null ? 'Eating window open' : 'Fasting'}</div>
           <div style={{ fontWeight: 700, fontSize: '20px' }}>{last?.end != null ? hm((now - last.end) * 24) : 'No fast running'}</div>
           {last && <div class="small muted">Last fast {hm(fastLength(last))}</div>}
+          {note && <div class="small muted">{note}</div>}
         </div>
         <span class="btn primary">Start fast</span>
       </a>
@@ -401,6 +402,32 @@ export function FastTodayCard({ model }: { model: Model }) {
       <div class="bar" role="img" aria-label={`${Math.floor(Math.min(el / target, 1) * 100)}% of ${target} hours`}>
         <div class={met ? 'met' : ''} style={{ width: `${Math.min(el / target, 1) * 100}%` }} />
       </div>
+      {note && <div class="small muted" style={{ marginTop: '6px' }}>{note}</div>}
+    </a>
+  );
+}
+
+/** Side menu on wide screens: the fast in three lines. */
+export function MiniFast({ model }: { model: Model }) {
+  const now = useTick();
+  const run = runningFast(model.fasts);
+  if (!run) {
+    const last = [...model.fasts].reverse().find((f) => f.end != null && !f.leaveOut);
+    return (
+      <a class="rn-box" href="#/fast" style={{ color: 'inherit', display: 'block' }}>
+        <div class="between small muted" style={{ fontWeight: 600 }}><span>{last?.end != null ? 'Eating window' : 'Fasting'}</span><span>Start fast ›</span></div>
+        <div style={{ fontWeight: 700, fontSize: '18px' }}>{last?.end != null ? hm((now - last.end) * 24) : 'No fast running'}</div>
+      </a>
+    );
+  }
+  const target = run.target ?? model.settings.fastGoalHours;
+  const el = (now - run.start) * 24;
+  const met = el >= target;
+  return (
+    <a class="rn-box today-fast" href="#/fast" style={{ color: 'inherit', display: 'block' }}>
+      <div class="between small muted" style={{ fontWeight: 600 }}><span>Fasting</span><span class={met ? 'good' : ''}>{met ? 'Target met' : `${hm(target - el)} to go`}</span></div>
+      <div class="fast-clock" style={{ fontSize: '22px' }}>{clockHms(el)}</div>
+      <div class="bar"><div class={met ? 'met' : ''} style={{ width: `${Math.min(el / target, 1) * 100}%` }} /></div>
     </a>
   );
 }

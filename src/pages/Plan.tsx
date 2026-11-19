@@ -5,6 +5,8 @@ import { buildPlan, type DayType } from '../calc/plan';
 import { median } from '../calc/stats';
 import { walkMinutesByDay } from '../calc/oura';
 import { strengthFor } from '../calc/summary';
+import { endOf, progress } from '../calc/experiments';
+import { currentFocus } from './Goals';
 
 // "Your plan for today" on Today. Self-contained, so it can move on the page.
 
@@ -38,28 +40,53 @@ export function PlanTodayCard({ model }: { model: Model }) {
     fastHours: run ? (nowSerial() - run.start) * 24 : null,
     usualBed: bedtime(model),
   });
-  if (!plan) return null;
-  const b = BADGE[plan.type];
+  // Running experiments and this week's focus are lines in the plan too.
+  const extra: { tag: string; what: string; because: string; href: string }[] = [];
+  for (const e of model.experiments) {
+    if (/done|stopped/i.test(e.status) || e.start > today || endOf(e) < today) continue;
+    const p = progress(e, model.byDate, today);
+    if (p.today == null) continue;
+    const mismatch = p.doneToday != null && p.doneToday !== p.today;
+    extra.push({
+      tag: 'Ex',
+      what: `Experiment: ${p.today ? 'ON' : 'OFF'} day, ${p.today ? e.habitName.toLowerCase() : `no ${e.habitName.toLowerCase()}`}`,
+      because: `${e.name} · day ${Math.min(p.days + 1, p.total)} of ${p.total} · followed ${p.followed} of ${p.followed + p.missed} logged days${mismatch ? " · today's log doesn't match the plan yet" : ''}`,
+      href: `#/tests/exp~${e.id}`,
+    });
+  }
+  const focus = currentFocus(model, today);
+  if (focus) extra.push({ tag: 'Fo', what: `Week focus: ${focus}`, because: 'Picked in your Sunday review.', href: '' });
+  if (!plan && !extra.length) return null;
+  // After 6 pm the plan turns into what's left for tonight.
+  const evening = new Date().getHours() >= 18;
+  const lines = (plan?.lines ?? []).filter((l) => !evening || l.tag === 'Bd' || l.tag === 'Ft');
+  const b = plan ? BADGE[plan.type] : null;
   return (
     <div class="card stack plan" style={{ gap: '8px' }}>
-      <div class="between"><b>Your plan for today</b><span class={`status-pill ${b.cls}`}>{b.label}</span></div>
-      {plan.why && <div class="small muted">{plan.why}</div>}
+      <div class="between"><b>{evening ? 'Tonight' : 'Your plan for today'}</b>{b && <span class={`status-pill ${b.cls}`}>{b.label}</span>}</div>
+      {plan?.why && <div class="small muted">{evening ? `From this morning's plan. ${plan.why}` : plan.why}</div>}
       <ul class="plain plan-lines">
-        {plan.lines.map((l) => (
+        {lines.map((l) => (
           <li key={l.tag}>
             <span class="plan-tag" aria-hidden="true">{l.tag}</span>
             <div><div style={{ fontWeight: 600 }}>{l.what}</div><div class="small muted">{l.because}</div></div>
           </li>
         ))}
+        {extra.map((l) => (
+          <li key={l.tag + l.what}>
+            <span class={`plan-tag${l.tag === 'Ex' ? ' ex' : ''}`} aria-hidden="true">{l.tag}</span>
+            {l.href ? <a href={l.href} style={{ color: 'inherit' }}><div style={{ fontWeight: 600 }}>{l.what}</div><div class="small muted">{l.because}</div></a> : <div><div style={{ fontWeight: 600 }}>{l.what}</div><div class="small muted">{l.because}</div></div>}
+          </li>
+        ))}
       </ul>
-      <details>
+      {plan && !evening && <details>
         <summary class="small" style={{ cursor: 'pointer', fontWeight: 600 }}>Activity behind the plan</summary>
         <table class="data" style={{ marginTop: '6px' }}>
           <thead><tr><th></th><th class="num">Yesterday</th><th class="num">7 days</th></tr></thead>
           <tbody>{plan.activity.map((a) => <tr key={a.what}><td>{a.what}</td><td class={`num ${a.dir === 'up' ? 'good' : a.dir === 'down' ? 'warn-ink' : ''}`}><b>{a.yesterday}</b></td><td class="num">{a.week}</td></tr>)}</tbody>
         </table>
         <div class="small muted" style={{ marginTop: '6px' }}>{plan.load} <a href="#/trends/activity">Activity ›</a></div>
-      </details>
+      </details>}
     </div>
   );
 }
