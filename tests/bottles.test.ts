@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseLabel, labelLines, countsAsFor, readExpiry } from '../src/calc/label';
-import { parseBottles, bottleToRows, splitTake, BOTTLE_COLUMNS, bottlesFor, expiryState, bottleCost } from '../src/data/bottles';
+import { parseBottles, bottleToRows, splitTake, BOTTLE_COLUMNS, bottlesFor, expiryState, bottleCost, forNames, countsForSeveral } from '../src/data/bottles';
 import { buildSuppItems, todayView } from '../src/calc/supplements';
-import { withPendingSupps, fillBottleDays, suppHabitNames } from '../src/data/store';
+import { withPendingSupps, fillBottleDays, suppHabitNames, takesReplaced } from '../src/data/store';
 import type { SuppTake } from '../src/data/supplements';
 import type { DayRow } from '../src/data/tracking';
 
@@ -171,5 +171,43 @@ describe('AI reading answers', () => {
     const { aiToFill } = await import('../src/data/bottleAi');
     const f = aiToFill({ name: '', per: 'capsule', size: 0, expires: 'Feb 2029', price: '', ingredients: [], unsure: [] });
     expect([f.size, f.cost, f.expires, f.ings.length]).toEqual([null, null, '', 0]);
+  });
+});
+
+describe('bottles that count for several supplements', () => {
+  const header = [...BOTTLE_COLUMNS];
+  const [tri, single] = parseBottles([header,
+    ['Tri tablet', 'Zinc', 10, 'mg', 'Zinc', 'tablet', 1, 90, '2030-01-01', '', 'Vitamin C; Zinc'],
+    ['Tri tablet', 'Vitamin C', 250, 'mg', 'Vitamin C', 'tablet', 1, 90, '2030-01-01', '', 'Vitamin C; Zinc'],
+    ['Tri tablet', 'Ginger', 50, 'mg', 'Ginger', 'tablet', 1, 90, '2030-01-01', '', 'Vitamin C; Zinc'],
+    ['Zinc caps', 'Zinc', 25, 'mg', 'Zinc', 'capsule', 1, 60, '2029-12-01', '', 'Zinc'],
+  ]);
+  const t = (name: string, amount: number, bottle: string | undefined, slot = 'Morning'): SuppTake => ({ date: '2030-01-06', time: '08:00', name, amount, unit: 'mg', pills: 1, slot, vsPlan: '', source: 'App', note: '', bottle, row: 0 });
+
+  it('reads and writes several "For" names, main one first', () => {
+    expect(forNames(tri)).toEqual(['Vitamin C', 'Zinc']);
+    expect(countsForSeveral(tri)).toBe(true);
+    expect(bottleToRows(tri)[0][10]).toBe('Vitamin C; Zinc');
+    expect(splitTake(tri, 1, () => '').map((p) => p.name)).toEqual(['Vitamin C', 'Zinc', 'Ginger']);
+  });
+
+  it('is offered under each supplement it counts for, its own bottle first', () => {
+    expect(bottlesFor([tri, single], 'Zinc').map((b) => b.name)).toEqual(['Zinc caps', 'Tri tablet']);
+    expect(bottlesFor([tri, single], 'Vitamin C').map((b) => b.name)).toEqual(['Tri tablet']);
+    expect(bottlesFor([tri, single], 'Ginger')).toEqual([]);
+  });
+
+  it('ticking one bottle keeps the other bottle’s rows in that slot, and the amounts add up', () => {
+    const log = [t('Zinc', 25, 'Zinc caps'), t('Vitamin C', 100, undefined)];
+    const op = { kind: 'takes' as const, date: '2030-01-06', slot: 'Morning', clear: ['Vitamin C'], bottles: ['Tri tablet'], takes: [t('Vitamin C', 250, 'Tri tablet'), t('Zinc', 10, 'Tri tablet'), t('Ginger', 50, 'Tri tablet')] };
+    const after = withPendingSupps(log, [op]);
+    expect(after.map((x) => [x.name, x.amount, x.bottle ?? ''])).toEqual([['Zinc', 25, 'Zinc caps'], ['Vitamin C', 250, 'Tri tablet'], ['Zinc', 10, 'Tri tablet'], ['Ginger', 50, 'Tri tablet']]);
+    expect(after.filter(takesReplaced({ ...op, takes: [] })).map((x) => x.name)).toEqual(['Vitamin C', 'Zinc', 'Ginger']);
+
+    const items = buildSuppItems({ plan: [], columns: [], list: [], log: after, days: [], today: '2030-01-06', bottles: [tri, single] })
+      .map((i) => ({ ...i, status: 'taking' as const, slots: ['am' as const], rule: { kind: 'daily' as const } }));
+    const v = todayView(items as never, after, undefined, '2030-01-06');
+    const zinc = v.slots.flatMap((s) => s.rows).find((r) => r.item.name === 'Zinc')!;
+    expect([zinc.taken, zinc.amount, zinc.from]).toEqual([true, 35, ['Zinc caps', 'Tri tablet']]);
   });
 });

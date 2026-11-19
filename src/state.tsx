@@ -65,7 +65,8 @@ interface AppCtx {
    * A supplement tick or untick: a Supplement log row, plus the Tracking x when
    * `x` is given. Works offline: both are queued on this device.
    */
-  supp: (op: SuppOp, x?: { column: string; on: boolean }) => Promise<void>;
+  /** A tick or untick, with the Tracking x changes that go with it (one, or one per supplement a bottle counts for). */
+  supp: (op: SuppOp, x?: { column: string; on: boolean } | { column: string; on: boolean }[]) => Promise<void>;
   /** Status, usual amount or pill size changes for the Supplement list tab. */
   saveSuppSettings: (changes: SuppChange[]) => Promise<void>;
   /** A new bottle for the Supplement bottles tab. */
@@ -376,8 +377,9 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     supp: async (op, x) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
       const date0 = op.kind === 'take' ? op.take.date : op.date;
-      const mark = x ? { date: date0, column: x.column, on: x.on } : null;
-      setLive((l) => ({ ...l, ops: [...l.ops, op], x: mark ? [...l.x, mark] : l.x }));
+      const xs = x ? (Array.isArray(x) ? x : [x]) : [];
+      const marks = xs.map((m) => ({ date: date0, column: m.column, on: m.on }));
+      setLive((l) => ({ ...l, ops: [...l.ops, op], x: [...l.x, ...marks] }));
       try {
       if (navigator.onLine && !isSignedIn()) {
         try { await tapSignIn(); } catch { /* no sign-in now: keep it on this device */ }
@@ -385,14 +387,14 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       const offline = !(navigator.onLine && isSignedIn());
       const queued = await saveSuppOp(config.healthSheetId, model, op, offline);
       const date = op.kind === 'take' ? op.take.date : op.date;
-      if (x) {
-        const r = await saveEntry(config.healthSheetId, model, { date, fields: {}, exercises: {}, supps: { [x.column]: x.on } });
+      if (xs.length) {
+        const r = await saveEntry(config.healthSheetId, model, { date, fields: {}, exercises: {}, supps: Object.fromEntries(xs.map((m) => [m.column, m.on])) });
         if (r.queued) setPending((await pendingEntries()).length);
       }
       if (queued) setSuppOps(await pendingSuppOps());
       if (!offline) await load(config.healthSheetId);
       } finally {
-        setLive((l) => ({ ...l, ops: l.ops.filter((o) => o !== op), x: l.x.filter((m) => m !== mark) }));
+        setLive((l) => ({ ...l, ops: l.ops.filter((o) => o !== op), x: l.x.filter((m) => !marks.includes(m)) }));
       }
     },
     saveSuppSettings: async (changes) => {

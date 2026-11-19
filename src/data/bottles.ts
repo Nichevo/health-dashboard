@@ -40,7 +40,10 @@ export interface Bottle {
   cost: number | null;
   /** Product web page, if entered. */
   link: string;
-  /** The supplement you tick on Today for this bottle (e.g. Zinc). */
+  /**
+   * The supplements this bottle counts for on Today, separated by "; " in the
+   * sheet (e.g. "Zinc; Vitamin C"). The first is the main one. Use forNames().
+   */
   forName: string;
   ings: BottleIngredient[];
   /** Sheet rows (1-based) holding this bottle. */
@@ -98,11 +101,21 @@ export function bottleToRows(b: Omit<Bottle, 'id' | 'rows'>): (string | number)[
 
 const k = (s: string) => s.trim().toLowerCase();
 
-/** Bottles for a supplement, open ones first (newest opened first), then finished. */
+/** The supplements a bottle counts for on Today, the main one first. */
+export const forNames = (b: Pick<Bottle, 'forName'>): string[] => [...new Set(b.forName.split(';').map((s) => s.trim()).filter(Boolean))];
+
+/** True when a bottle counts for more than one supplement on Today. */
+export const countsForSeveral = (b: Pick<Bottle, 'forName'>) => forNames(b).length > 1;
+
+/** True when a bottle counts for this supplement on Today. */
+export const isFor = (b: Pick<Bottle, 'forName'>, name: string) => forNames(b).some((n) => k(n) === k(name));
+
+/** Bottles for a supplement: open ones first, then ones where it's the main supplement, newest opened first. */
 export function bottlesFor(bottles: Bottle[], name: string): Bottle[] {
+  const main = (b: Bottle) => Number(k(forNames(b)[0] ?? '') === k(name));
   return bottles
-    .filter((b) => b.ings.length > 0 && k(b.forName) === k(name))
-    .sort((a, b) => Number(!!a.finished) - Number(!!b.finished) || (b.opened ?? '').localeCompare(a.opened ?? ''));
+    .filter((b) => b.ings.length > 0 && isFor(b, name))
+    .sort((a, b) => Number(!!a.finished) - Number(!!b.finished) || main(b) - main(a) || (b.opened ?? '').localeCompare(a.opened ?? ''));
 }
 
 /** What `n` units of a bottle count as, one entry per supplement, the "For" one first. */
@@ -119,12 +132,14 @@ export function splitTake(b: Bottle, n: number, unitFor: (name: string) => strin
     else if (!prev) by.set(key, { name: g.countsAs, amount, unit });
   }
   const out = [...by.values()];
-  out.sort((a, c) => Number(k(c.name) === k(b.forName)) - Number(k(a.name) === k(b.forName)));
+  const fors = forNames(b).map(k);
+  const rank = (name: string) => { const i = fors.indexOf(k(name)); return i < 0 ? fors.length : i; };
+  out.sort((a, c) => rank(a.name) - rank(c.name));
   return out;
 }
 
 /** Every supplement name a bottle logs, the "For" one included. */
-export const bottleNames = (b: Bottle) => [...new Set([b.forName, ...b.ings.map((g) => g.countsAs)].map((s) => s.trim()))];
+export const bottleNames = (b: Bottle) => [...new Set([...forNames(b), ...b.ings.map((g) => g.countsAs)].map((s) => s.trim()))];
 
 export const unitWord = (n: number, per: string) => `${Math.round(n * 100) / 100} ${per}${n === 1 || per.endsWith('s') ? '' : 's'}`;
 
