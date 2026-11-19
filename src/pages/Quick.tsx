@@ -4,9 +4,10 @@ import { todayIso } from '../data/dates';
 import { nowSerial, runningFast, timeOf } from '../data/fasts';
 import type { Model } from '../data/store';
 import { strengthFor } from '../calc/summary';
+import { CheckInForm } from './CheckIn';
 
 // Quick add, opened from the home-screen shortcuts (long-press the app icon):
-// #/quick/fast-start, #/quick/fast-end, #/quick/strength, #/quick/meal.
+// #/quick/fast-start, #/quick/fast-end, #/quick/strength, #/quick/meal, #/quick/checkin.
 
 const WAIT_S = 4;
 
@@ -177,12 +178,14 @@ export function QuickPage({ sub }: { sub?: string }) {
         : sub === 'fast-end' ? <QuickFast model={model} end />
         : sub === 'strength' ? <QuickStrength model={model} />
         : sub === 'meal' ? <QuickMeal model={model} />
+        : sub === 'checkin' ? <div class="card"><CheckInForm model={model} date={todayIso()} onSaved={() => { location.hash = '#/today'; }} /></div>
         : (
           <div class="card stack">
             <a class="btn block" href="#/quick/fast-start">Start fast</a>
             <a class="btn block" href="#/quick/fast-end">End fast</a>
             <a class="btn block" href="#/quick/strength">Log strength</a>
             <a class="btn block" href="#/quick/meal">Meal note</a>
+            <a class="btn block" href="#/quick/checkin">Morning check-in</a>
             <div class="small muted">Tip: long-press the app icon on your home screen for these.</div>
           </div>
         )}

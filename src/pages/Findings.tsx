@@ -526,6 +526,7 @@ export function FindingDetail({ k }: { k: string }) {
       {!focus && <a class="card between" href={helpsHref(f.outcome)} style={{ color: 'inherit' }}><b>Everything that changes {lc(f.outcomeLabel)}</b><span aria-hidden="true">›</span></a>}
       <div class="row" style={{ gap: '8px', flexWrap: 'wrap' }}>
         {!event && <a class="btn primary" href={focusLink(f.habit, f.group === 'focus' ? 'stress_same' : f.outcome)}>Make it a focused test</a>}
+        {!event && !f.habit.and && f.kind !== 'body' && <a class="btn" href={focusLink(f.habit, f.outcome).replace('#/tests/new?', '#/tests/exp-new?')}>Plan an experiment</a>}
         <button class="btn" onClick={archive}>{rec?.archivedOn ? 'Restore' : 'Archive'}</button>
       </div>
     </div>

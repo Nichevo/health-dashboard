@@ -1,12 +1,14 @@
 // Categories for filtering findings: what was measured, and what kind of habit.
 import { isBodySource } from './findings';
 
-export const MEASURE_CATS = ['Sleep', 'Weight', 'Ketosis', 'Heart and stress', 'Activity', 'Food', 'Glucose'] as const;
-export const HABIT_CATS = ['Your body', 'Supplements', 'Exercise and walking', 'Food and fasting', 'Drinks', 'Evening and bedtime', 'Weekends and events'] as const;
+export const MEASURE_CATS = ['Sleep', 'Weight', 'Ketosis', 'Heart and stress', 'Activity', 'Food', 'Glucose', 'How you feel', 'Skin and gut'] as const;
+export const HABIT_CATS = ['Your body', 'Supplements', 'Exercise and walking', 'Food and fasting', 'Drinks', 'Evening and bedtime', 'Weekends and events', 'Day tags'] as const;
 export type MeasureCat = (typeof MEASURE_CATS)[number];
 export type HabitCat = (typeof HABIT_CATS)[number];
 
 export function measureCat(outcome: string): MeasureCat {
+  if (/^check_(eczema|stool|digestion)/.test(outcome)) return 'Skin and gut';
+  if (outcome.startsWith('check_')) return 'How you feel';
   if (outcome.startsWith('glucose')) return 'Glucose';
   if (outcome.startsWith('weight')) return 'Weight';
   if (outcome.startsWith('ketosis')) return 'Ketosis';
@@ -18,6 +20,7 @@ export function measureCat(outcome: string): MeasureCat {
 
 export function habitCat(source: string): HabitCat {
   if (isBodySource(source)) return 'Your body';
+  if (source.startsWith('field:tag.')) return 'Day tags';
   if (source.startsWith('supp:')) return 'Supplements';
   if (source.startsWith('ex:') || /oura\.(walkMin|steps|eveningWalk)/.test(source)) return 'Exercise and walking';
   if (source.startsWith('field:drink.')) return 'Drinks';

@@ -8,6 +8,8 @@ import { parseHistory, parseOuraDaily, parseWorkouts, toDate, type HistoryDay, t
 import { parseRoadmap, type RoadmapItem } from './roadmap';
 import { REVIEW_COLUMNS, parseReviews, reviewToRow, type Review } from './reviews';
 import { LAB_COLUMNS, labToRow, parseLabs, type LabResult } from './labs';
+import { CHECK_ITEMS, checkHeader, checkInToRow, checkItemsFrom, parseCheckIns, scoreOf, type CheckIn } from './checkins';
+import { EXPERIMENT_COLUMNS, experimentToRow, parseExperiments, type Experiment } from './experiments';
 import { LIFE_EVENT_COLUMNS, eventToRow, leftOutDays, parseLifeEvents, type LifeEvent } from './lifeEvents';
 import { parseGlucose, type GlucoseDay } from './glucose';
 import { FAST_COLUMNS, fastToRow, parseFasts, trackingCells, type Fast } from './fasts';
@@ -66,6 +68,9 @@ export interface Snapshot {
   /** The app's Reviews (Sunday review) and Labs (blood tests) tabs. */
   reviewRows?: unknown[][];
   labRows?: unknown[][];
+  /** The app's Check-ins and Experiments tabs. */
+  checkinRows?: unknown[][];
+  experimentRows?: unknown[][];
   tabs: string[];
 }
 
@@ -107,6 +112,10 @@ export interface Model {
   reviews: Review[];
   /** Blood test results, oldest first. */
   labs: LabResult[];
+  /** Morning check-ins, oldest first. */
+  checkins: CheckIn[];
+  /** Planned experiments, newest first. */
+  experiments: Experiment[];
 }
 
 export interface SuppModel {
@@ -160,9 +169,13 @@ export function buildModel(snapshot: Snapshot): Model {
   const suppLog = parseSuppLog(snapshot.suppLogRows ?? []);
   mergeSuppLog(days, suppLog);
   const supps = buildSupps({ food, cols, days }, parseSuppList(snapshot.suppListRows ?? []), suppLog);
+  const checkins = parseCheckIns(snapshot.checkinRows ?? []);
+  mergeCheckIns(days, checkins);
   const byDate = new Map(days.map((d) => [d.date, d]));
   return {
     supps,
+    checkins,
+    experiments: parseExperiments(snapshot.experimentRows ?? []),
     reviews: parseReviews(snapshot.reviewRows ?? []),
     labs: parseLabs(snapshot.labRows ?? []),
     snapshot,
@@ -186,6 +199,35 @@ export function buildModel(snapshot: Snapshot): Model {
     sleepTaps,
     nights,
   };
+}
+
+const tagKey = (t: string) => `tag.${t.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`;
+
+/**
+ * Copies each check-in onto its Tracking day: check.<item> (stool 0, "none",
+ * is left out), check.stoolOff (how far from Bristol type 4) and tag.<tag>
+ * (1 tagged, 0 when that day has other tags but not this one).
+ */
+export function mergeCheckIns(days: DayRow[], checkins: CheckIn[]): void {
+  if (!checkins.length) return;
+  const by = new Map(days.map((d) => [d.date, d]));
+  const allTags = [...new Set(checkins.flatMap((c) => c.tags.map(tagKey)))];
+  for (const c of checkins) {
+    const d = by.get(c.date);
+    if (!d) continue;
+    for (const [k, v] of Object.entries(c.values)) {
+      if (k === 'stool') {
+        if (v <= 0) continue;
+        const it = CHECK_ITEMS.find((x) => x.key === 'stool')!;
+        d.f['check.stoolOff'] = -scoreOf(it, v);
+      }
+      d.f[`check.${k}`] = v;
+    }
+    if (c.tags.length) {
+      const mine = new Set(c.tags.map(tagKey));
+      for (const t of allTags) d.f[t] = mine.has(t) ? 1 : 0;
+    }
+  }
 }
 
 /** Log rows for supplements with no Tracking column count as taken that day too. */
@@ -380,7 +422,7 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
   ]);
   // Second round: the Oura, History and Roadmap tabs, by the names in Settings.
   const names = parseSettings(settings.values ?? []).tabs;
-  const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs];
+  const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments];
   const present = [...new Set(extra.filter((t) => tabs.includes(t)))];
   // Narrow ranges for the food tabs keep the download small.
   const width: Record<string, string> = { [names.suppList]: 'A1:I', [names.suppLog]: 'A1:J', [names.fasts]: 'A1:I', [names.sleepTimes]: 'A1:E', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
@@ -411,6 +453,8 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
     suppLogRows: present.includes(names.suppLog) ? rowsOf(names.suppLog) : [],
     reviewRows: present.includes(names.reviews) ? rowsOf(names.reviews) : [],
     labRows: present.includes(names.labs) ? rowsOf(names.labs) : [],
+    checkinRows: present.includes(names.checkins) ? rowsOf(names.checkins) : [],
+    experimentRows: present.includes(names.experiments) ? rowsOf(names.experiments) : [],
     tabs,
   };
   await set(CACHE_KEY, snapshot).catch(() => {});
@@ -640,6 +684,36 @@ export async function addLabs(sheetId: string, model: Model, rows: Omit<LabResul
   const name = model.settings.tabs.labs;
   await ensureTab(sheetId, model, name, LAB_COLUMNS);
   if (rows.length) await append(sheetId, `${tab(name)}!A:H`, rows.map(labToRow));
+}
+
+// ---- Check-ins tab ----
+
+/** Saves a morning check-in, replacing one already saved that day. Adds any missing item columns to the header. */
+export async function saveCheckIn(sheetId: string, model: Model, c: Omit<CheckIn, 'row'>): Promise<void> {
+  const name = model.settings.tabs.checkins;
+  const items = checkItemsFrom(model.settings.checkinItems);
+  const existing = (model.snapshot.checkinRows?.[0] ?? []).map((x) => String(x ?? '').trim());
+  const header = checkHeader(existing, items);
+  const created = await ensureTab(sheetId, model, name, header);
+  if (!created && header.join('|') !== existing.join('|')) {
+    await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A1:${columnLetter(header.length - 1)}1`, values: [header] }]);
+  }
+  const old = created ? undefined : model.checkins.find((x) => x.date === c.date);
+  const row = checkInToRow(c, header);
+  const last = columnLetter(header.length - 1);
+  if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [row] }]);
+  else await append(sheetId, `${tab(name)}!A:${last}`, [row]);
+}
+
+// ---- Experiments tab ----
+
+/** Adds an experiment, or rewrites its row when it's already there. */
+export async function saveExperiment(sheetId: string, model: Model, e: Omit<Experiment, 'row'>): Promise<void> {
+  const name = model.settings.tabs.experiments;
+  const created = await ensureTab(sheetId, model, name, EXPERIMENT_COLUMNS);
+  const old = created ? undefined : model.experiments.find((x) => x.id === e.id);
+  if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:L${old.row}`, values: [experimentToRow(e)] }]);
+  else await append(sheetId, `${tab(name)}!A:L`, [experimentToRow(e)]);
 }
 
 // ---- Fasts tab ----

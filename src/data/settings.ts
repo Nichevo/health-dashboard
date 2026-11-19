@@ -1,5 +1,6 @@
 import { isIsoDate, serialToIso, type IsoDate } from './dates';
 import { NOTICE, noticeKey } from '../calc/effect';
+import { CHECK_ITEMS, DEFAULT_CHECK_ITEMS, DEFAULT_TAGS } from './checkins';
 
 // Personal settings live in a "Settings" tab in the user's own sheet, never in
 // this code. Each row is: key | value | note.
@@ -54,7 +55,14 @@ export interface Settings {
     plan: string;
     reviews: string;
     labs: string;
+    checkins: string;
+    experiments: string;
   };
+  /** Morning check-in items and day tags, comma separated (see data/checkins). */
+  checkinItems?: string;
+  checkinTags?: string;
+  /** For seasons: 'south' (summer is Dec-Feb) or 'north'. */
+  hemisphere: 'south' | 'north';
   /** Status page: days after which each feed counts as due (manual) or behind (automatic). */
   due: { weight: number; food: number; ketosis: number; measures: number; oura: number; drinks: number; supplements: number };
   /** Overrides for TRACKING_FIELDS: field key -> "Header" or "Group › Header". */
@@ -89,6 +97,9 @@ export const SETTING_SPECS: SettingSpec[] = [
   { section: 'Goals', key: 'goals', label: 'Your goals (up to 3)', note: 'Comma separated, from: weight, walking, steps, sleep, fast, strength, carbs. Shown on Today and in the Sunday review', kind: 'text', default: 'weight, walking, sleep' },
   { section: 'Goals', key: 'sleep_goal_hours', label: 'Sleep goal (hours asleep)', note: 'Sleep goal', kind: 'number', default: '7' },
   { section: 'Goals', key: 'strength_days_goal', label: 'Strength days a week', note: 'Strength goal', kind: 'number', default: '4' },
+  { section: 'Morning check-in', key: 'checkin_items', label: 'Check-in items', note: `Comma separated. Known: ${CHECK_ITEMS.map((x) => x.label.replace(' (Bristol)', '')).join(', ')}. Others are asked 1-5`, kind: 'text', default: DEFAULT_CHECK_ITEMS },
+  { section: 'Morning check-in', key: 'checkin_tags', label: 'Day tags', note: 'Comma separated, tapped in the check-in and read as habits in Findings', kind: 'text', default: DEFAULT_TAGS },
+  { section: 'Morning check-in', key: 'hemisphere', label: 'Hemisphere (north or south)', note: 'Which months count as summer and winter on the Patterns page', kind: 'text', default: 'south' },
   { section: 'Daily targets', key: 'steps_target', label: 'Steps target (per day)', note: 'Activity targets', kind: 'number', default: '8000' },
   { section: 'Blood pressure', key: 'bp_limit_sys', label: 'Home limit, top number', note: 'Readings at or above this are flagged', kind: 'number', default: '135' },
   { section: 'Blood pressure', key: 'bp_limit_dia', label: 'Home limit, bottom number', note: 'Readings at or above this are flagged', kind: 'number', default: '85' },
@@ -191,7 +202,12 @@ export function parseSettings(rows: unknown[][]): Settings {
       plan: raw['tab.plan'] || 'Plan',
       reviews: raw['tab.reviews'] || 'Reviews',
       labs: raw['tab.labs'] || 'Labs',
+      checkins: raw['tab.checkins'] || 'Check-ins',
+      experiments: raw['tab.experiments'] || 'Experiments',
     },
+    checkinItems: raw.checkin_items || undefined,
+    checkinTags: raw.checkin_tags || undefined,
+    hemisphere: /^n/i.test(raw.hemisphere ?? '') ? 'north' : 'south',
     due: {
       weight: pos(raw.due_weight_days) ?? 1,
       food: pos(raw.due_food_days) ?? 2,

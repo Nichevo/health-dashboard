@@ -30,6 +30,7 @@ export default defineConfig({
           { name: 'End fast', short_name: 'End fast', url: '/#/quick/fast-end', icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }] },
           { name: 'Log strength', short_name: 'Strength', url: '/#/quick/strength', icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }] },
           { name: 'Meal note', short_name: 'Meal', url: '/#/quick/meal', icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }] },
+          { name: 'Morning check-in', short_name: 'Check-in', url: '/#/quick/checkin', icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }] },
         ],
       },
       workbox: {

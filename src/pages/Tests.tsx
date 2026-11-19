@@ -16,11 +16,14 @@ import { MAX_ACTIVE_PAIRS } from '../calc/findings';
 import { eventsBetween } from '../data/lifeEvents';
 import { isWarning } from './Warnings';
 import { WhatChanges } from './WhatChanges';
+import { ExperimentDetail, ExperimentNew, ExperimentsTab } from './Experiments';
 
 const pillClass = (r: Result) => (r.verdict === 'clear' ? 'strong' : r.verdict === 'leaning' ? 'good' : r.verdict === 'early' ? 'warn' : '');
 
 export function TestsPage({ sub }: { sub?: string }) {
   if (sub === 'new') return <NewTest />;
+  if (sub === 'exp-new') return <ExperimentNew />;
+  if (sub?.startsWith('exp~')) return <ExperimentDetail id={sub.slice(4)} />;
   if (sub?.startsWith('f~')) return <FindingDetail k={sub.slice(2)} />;
   if (sub?.startsWith('helps~')) return <WhatChanges outcome={decodeURIComponent(sub.slice(6))} />;
   if (sub) return <TestDetail id={sub} />;
@@ -40,7 +43,7 @@ const FOCUS_SECTIONS = [['Active', 'Running'], ['Planned', 'Planned'], ['Done', 
 
 function TestList() {
   const { model } = useApp();
-  const [tabSel, setTab] = useState<'Findings' | 'Focused tests'>(location.hash.includes('focused') ? 'Focused tests' : 'Findings');
+  const [tabSel, setTab] = useState<'Findings' | 'Experiments' | 'Focused tests'>(location.hash.includes('focused') ? 'Focused tests' : location.hash.includes('experiments') ? 'Experiments' : 'Findings');
   const [cat, setCat] = useState('');
   const today = todayIso();
   // Early warnings live on Today and Trends; history questions and combinations sit with Findings.
@@ -57,9 +60,10 @@ function TestList() {
       </div>
       <StatusBar />
       <div class="seg" role="group" aria-label="Section">
-        {(['Findings', 'Focused tests'] as const).map((f) => <button key={f} aria-pressed={tabSel === f ? 'true' : 'false'} onClick={() => setTab(f)}>{f}</button>)}
+        {(['Findings', 'Experiments', 'Focused tests'] as const).map((f) => <button key={f} aria-pressed={tabSel === f ? 'true' : 'false'} onClick={() => setTab(f)}>{f}</button>)}
       </div>
       {tabSel === 'Findings' && <FindingsTab />}
+      {tabSel === 'Experiments' && <ExperimentsTab />}
       {tabSel === 'Focused tests' && <div class="small muted">Things you change on purpose to check a finding. Test days add to what your history already showed, so the % keeps building.</div>}
       {tabSel === 'Focused tests' && cats.length > 1 && (
         <div class="chips" role="group" aria-label="Category">

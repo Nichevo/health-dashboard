@@ -22,6 +22,8 @@ import { DrinksTopic } from './trends/Drinks';
 import { SupplementsTopic } from './trends/Supplements';
 import { GlucoseTopic } from './trends/Glucose';
 import { LabsTopic } from './trends/Labs';
+import { FeelTopic } from './trends/Feel';
+import { PatternsTopic } from './trends/Patterns';
 import type { FunctionComponent } from 'preact';
 import { eventBands } from '../ui/bands';
 import { TopicWarnings } from './Warnings';
@@ -42,6 +44,8 @@ const PAGES: Record<string, FunctionComponent> = {
   supplements: SupplementsTopic,
   glucose: GlucoseTopic,
   labs: LabsTopic,
+  feel: FeelTopic,
+  patterns: PatternsTopic,
 };
 
 type Group = 'Body' | 'Food';
@@ -53,6 +57,8 @@ const TOPICS: { id: string; label: string; group: Group }[] = [
   { id: 'heart', label: 'Heart rate', group: 'Body' },
   { id: 'bp', label: 'Blood pressure', group: 'Body' },
   { id: 'labs', label: 'Blood tests', group: 'Body' },
+  { id: 'feel', label: 'How you feel', group: 'Body' },
+  { id: 'patterns', label: 'Weekdays and seasons', group: 'Body' },
   { id: 'journeys', label: 'Past journeys', group: 'Body' },
   { id: 'food', label: 'Food', group: 'Food' },
   { id: 'histamine', label: 'Histamine and FODMAP', group: 'Food' },
