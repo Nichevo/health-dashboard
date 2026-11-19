@@ -9,6 +9,7 @@ import { SetupPage } from './pages/Setup';
 import { StatusPage } from './pages/Status';
 import { FastPage } from './pages/Fast';
 import { SupplementsPage } from './pages/Supplements';
+import { QuickPage } from './pages/Quick';
 import { applyUpdate, onUpdateReady } from './update';
 
 function useRoute(): string {
@@ -38,6 +39,7 @@ function Router() {
   else if (needsSetup || section === 'setup') page = <SetupPage />;
   else if (section === 'log') page = <LogPage date={rest[0]} />;
   else if (section === 'fast') page = <FastPage sub={rest[0]} arg={rest[1]} />;
+  else if (section === 'quick') page = <QuickPage sub={rest[0]} />;
   else if (section === 'supplements') page = <SupplementsPage sub={rest[0]} />;
   else if (section === 'trends') page = <TrendsPage topic={rest[0] || 'weight'} />;
   else if (section === 'tests') page = <TestsPage sub={rest[0]} />;

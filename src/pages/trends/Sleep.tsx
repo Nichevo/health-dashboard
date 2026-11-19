@@ -6,6 +6,7 @@ import { Tile } from '../../ui/Tile';
 import { fmt, shortDate } from '../../ui/format';
 import { Card, CompareTable, NoOura, RangePicker, dayX, useChartRange, xDate } from './common';
 import { eventBands } from '../../ui/bands';
+import { CutoffSleepCard } from './CutoffSleep';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -73,6 +74,8 @@ export function SleepTopic() {
           />
         </Card>
       </div>
+
+      <CutoffSleepCard />
 
       <Card title="Week by week" note="Bed and wake are the week's middle (median) times.">
         <div class="table-wrap">

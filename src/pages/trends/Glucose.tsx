@@ -1,10 +1,12 @@
 import { useApp } from '../../state';
-import { MEALS, type GlucoseDay } from '../../data/glucose';
+import type { GlucoseDay } from '../../data/glucose';
 import { mean } from '../../calc/stats';
 import { SeriesChart, Legend } from '../../ui/SeriesChart';
 import { Tile } from '../../ui/Tile';
 import { fmt, shortDate, signed } from '../../ui/format';
 import { Card } from './common';
+import { useEntries } from './foodCommon';
+import { mealResponses } from '../../calc/mealGlucose';
 
 // CGM days from the Ottai Glucose tab. Full days only for averages.
 
@@ -84,26 +86,7 @@ export function GlucoseTopic() {
         <Legend items={[{ name: 'Highest', tone: 's2' }, { name: 'Average', tone: 's1' }, { name: 'Lowest', tone: 's3' }]} />
       </Card>
 
-      {meals.length > 0 && (
-        <Card title="Rise after each meal" note="Peak minus the pre-meal reading, mmol/L. Only days with meal markers in the Ottai app. A rise under 2 is a gentle meal.">
-          <div class="table-wrap">
-            <table class="data">
-              <thead><tr><th>Day</th>{MEALS.map((m) => <th class="num" key={m}>{m}</th>)}</tr></thead>
-              <tbody>
-                {meals.map((d) => (
-                  <tr key={d.date}>
-                    <td>{shortDate(d.date)}</td>
-                    {MEALS.map((m) => {
-                      const r = d.meals[m]?.rise;
-                      return <td class={`num ${r != null && r >= 2 ? 'bad' : ''}`} key={m}>{r != null ? signed(r, 1) : d.meals[m]?.peak != null ? `peak ${fmt(d.meals[m]!.peak, 1)}` : '–'}</td>;
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
+      {meals.length > 0 && <MealResponses days={meals} />}
 
       {g.some((d) => d.note) && (
         <Card title="Notes">
@@ -111,5 +94,34 @@ export function GlucoseTopic() {
         </Card>
       )}
     </>
+  );
+}
+
+/**
+ * Each Ottai meal marker matched to what FatSecret says you ate in that meal,
+ * smallest rise first. Kept small on purpose: CGM sensors are occasional.
+ */
+function MealResponses({ days }: { days: GlucoseDay[] }) {
+  const { entries, loading } = useEntries(days[0].date);
+  const list = mealResponses(days, entries);
+  return (
+    <Card title="Meals, smallest rise first" note="Rise = peak minus the pre-meal reading, mmol/L, from the meal markers in the Ottai app. Food is what FatSecret has for that meal on that day. A rise under 2 is a gentle meal.">
+      {loading && !entries && <p class="small muted" style={{ margin: 0 }}>Loading your food entries…</p>}
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>Meal</th><th>What you ate</th><th class="num">Net carbs</th><th class="num">Rise</th></tr></thead>
+          <tbody>
+            {list.map((r) => (
+              <tr key={`${r.date}${r.meal}`}>
+                <td>{shortDate(r.date)}<div class="small muted">{r.meal}</div></td>
+                <td class="small">{r.foods.length ? r.foods.join(', ') : <span class="muted">not in FatSecret</span>}</td>
+                <td class="num">{fmt(r.carbs, 0, 'g')}</td>
+                <td class={`num ${r.rise != null && r.rise >= 2 ? 'bad' : ''}`}><b>{r.rise != null ? signed(r.rise, 1) : `peak ${fmt(r.peak, 1)}`}</b></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
   );
 }

@@ -24,6 +24,13 @@ export default defineConfig({
           { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
           { src: 'icons/icon-512-maskable.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
+        // Long-press the app icon on Android for these.
+        shortcuts: [
+          { name: 'Start fast', short_name: 'Start fast', url: '/#/quick/fast-start', icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }] },
+          { name: 'End fast', short_name: 'End fast', url: '/#/quick/fast-end', icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }] },
+          { name: 'Log strength', short_name: 'Strength', url: '/#/quick/strength', icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }] },
+          { name: 'Meal note', short_name: 'Meal', url: '/#/quick/meal', icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }] },
+        ],
       },
       workbox: {
         // Only the app's own code is cached by the service worker.

@@ -55,6 +55,8 @@ export function parseFoodDaily(rows: unknown[][]): FoodDay[] {
 /** One FatSecret food entry. */
 export interface FoodEntry {
   date: IsoDate;
+  /** FatSecret meal: Breakfast, Lunch, Dinner or Snacks/Other ('' on old cached rows). */
+  meal: string;
   food: string;
   kcal: number;
   carbs: number;
@@ -68,7 +70,7 @@ export function parseFoodEntries(rows: unknown[][]): FoodEntry[] {
     const date = toDate(get('Date'));
     const food = str(get('Food'));
     if (!date || !food) continue;
-    out.push({ date, food, kcal: toNum(get('kcal')) ?? 0, carbs: toNum(get('Carbs (g)')) ?? 0, fibre: toNum(get('Fibre (g)')) ?? 0 });
+    out.push({ date, meal: str(get('Meal')), food, kcal: toNum(get('kcal')) ?? 0, carbs: toNum(get('Carbs (g)')) ?? 0, fibre: toNum(get('Fibre (g)')) ?? 0 });
   }
   return out;
 }
