@@ -1,6 +1,6 @@
 import { createContext, type ComponentChildren } from 'preact';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { NeedsSignIn, getToken, isSignedIn, signOut as gSignOut } from './google/auth';
+import { NeedsSignIn, canGetToken, getToken, isSignedIn, signOut as gSignOut, warmUp } from './google/auth';
 import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local';
 import {
   addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, saveReview as storeSaveReview, saveCheckIn as storeSaveCheckIn, saveExperiment as storeSaveExperiment, addLabs as storeAddLabs, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox,
@@ -191,10 +191,14 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       setFastOps(await pendingFastOps());
       setSleepOps(await pendingSleepOps());
       setSuppOps(await pendingSuppOps());
-      // Only refresh when a sign-in from earlier is still valid. Otherwise the
-      // cached copy shows with a Sign in button; no window pops up on load.
-      if (config.healthSheetId && isSignedIn() && navigator.onLine) await load(config.healthSheetId);
-      else setSignedIn(isSignedIn());
+      // Refresh when a sign-in from earlier is still valid or the server can
+      // renew it quietly. Otherwise the cached copy shows with a Sign in
+      // button; no window pops up on load.
+      if (config.healthSheetId && navigator.onLine && (await canGetToken())) await load(config.healthSheetId);
+      else {
+        setSignedIn(isSignedIn());
+        if (!isSignedIn()) warmUp();
+      }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -204,11 +208,15 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
   useEffect(() => {
     if (config.healthSheetId === lastSheet.current) return;
     lastSheet.current = config.healthSheetId;
-    if (config.healthSheetId && isSignedIn()) void load(config.healthSheetId);
+    const id = config.healthSheetId;
+    if (id) void canGetToken().then((ok) => { if (ok) void load(id); });
   }, [config.healthSheetId, load]);
 
   useEffect(() => {
-    const online = () => config.healthSheetId && isSignedIn() && load(config.healthSheetId);
+    const online = () => {
+      const id = config.healthSheetId;
+      if (id) void canGetToken().then((ok) => { if (ok) void load(id); });
+    };
     window.addEventListener('online', online);
     return () => window.removeEventListener('online', online);
   }, [config.healthSheetId, load]);

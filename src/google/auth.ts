@@ -1,12 +1,19 @@
-// Google sign-in with Google Identity Services (token model). The OAuth
-// client ID comes from the build environment (VITE_GOOGLE_CLIENT_ID), never the
-// repo.
+// Google sign-in with Google Identity Services. The OAuth client ID comes from
+// the build environment (VITE_GOOGLE_CLIENT_ID), never the repo.
 //
-// The short-lived access token (about an hour) is kept in this device's
-// localStorage until it expires, so reloading the page or reopening the app
-// doesn't ask you to sign in again. Once it expires the app shows the cached
-// copy and waits for a tap, because Google only opens its sign-in window on a
-// tap; it never pops up by itself. There is no refresh token anywhere.
+// Staying signed in: when the site's server function is set up
+// (functions/api/auth), signing in uses Google's "code" flow once. The server
+// keeps the long-lived refresh token in an encrypted cookie the page can't
+// read, and hands out a fresh one-hour access token whenever the app asks, so
+// opening the app hours or days later needs no tap.
+//
+// Without the server function (local development, or before its secret is
+// set) it falls back to the browser-only token flow: a one-hour token and a
+// tap to sign in again after that.
+//
+// The current access token is kept in this device's localStorage until it
+// expires. Google only opens its sign-in window on a tap; it never pops up by
+// itself.
 
 const SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
@@ -19,6 +26,16 @@ interface TokenResponse {
   expires_in?: number;
   error?: string;
   error_description?: string;
+}
+
+interface CodeResponse {
+  code?: string;
+  error?: string;
+  error_description?: string;
+}
+
+interface CodeClient {
+  requestCode: () => void;
 }
 
 interface TokenClient {
@@ -38,6 +55,13 @@ declare global {
             callback: (r: TokenResponse) => void;
             error_callback?: (e: { type: string; message?: string }) => void;
           }) => TokenClient;
+          initCodeClient: (cfg: {
+            client_id: string;
+            scope: string;
+            ux_mode: 'popup';
+            callback: (r: CodeResponse) => void;
+            error_callback?: (e: { type: string; message?: string }) => void;
+          }) => CodeClient;
           revoke: (token: string, done?: () => void) => void;
         };
       };
@@ -49,6 +73,8 @@ let client: TokenClient | null = null;
 let scriptPromise: Promise<void> | null = null;
 const SIGNED_IN_FLAG = 'hd.signedInBefore';
 const TOKEN_KEY = 'hd.token';
+/** Set when the server holds a refresh token for this device. */
+const KEPT_FLAG = 'hd.keptSignIn';
 
 type StoredToken = { value: string; expiresAt: number };
 
@@ -107,14 +133,102 @@ async function getClient(): Promise<TokenClient> {
   return client;
 }
 
-/**
- * Gets an access token. A still-valid token is reused. Otherwise, with
- * interactive=false it throws NeedsSignIn instead of opening a window; call it
- * with interactive=true only from a tap.
- */
-export async function getToken(interactive = false): Promise<string> {
-  if (token && Date.now() < token.expiresAt - 60_000) return token.value;
-  if (!interactive) throw new NeedsSignIn();
+// ---------- staying signed in (server) ----------
+
+/** 'off' once the server says it isn't set up, so this session stops asking. */
+let server: 'unknown' | 'on' | 'off' = 'unknown';
+
+const flag = (k: string, on?: boolean): boolean => {
+  try {
+    if (on === true) localStorage.setItem(k, '1');
+    else if (on === false) localStorage.removeItem(k);
+    return localStorage.getItem(k) === '1';
+  } catch {
+    return false;
+  }
+};
+
+class NotSetUp extends Error {}
+
+async function post(path: string, body?: unknown): Promise<Response | null> {
+  try {
+    // redirect: 'manual' so an expired Cloudflare Access login (a redirect to
+    // its login page) reads as "can't renew now" instead of a confusing error.
+    return await fetch(`/api/auth/${path}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      redirect: 'manual',
+      headers: { 'x-hd': '1', ...(body ? { 'content-type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    return null;
+  }
+}
+
+function keepFrom(r: TokenResponse): string {
+  keep({ value: r.access_token!, expiresAt: Date.now() + (r.expires_in ?? 3600) * 1000 });
+  flag(SIGNED_IN_FLAG, true);
+  return r.access_token!;
+}
+
+let renewing: Promise<string | null> | null = null;
+
+/** A fresh token from the server without a tap, or null. One request at a time. */
+function renew(): Promise<string | null> {
+  if (server === 'off' || !flag(KEPT_FLAG) || (typeof navigator !== 'undefined' && !navigator.onLine)) return Promise.resolve(null);
+  renewing ??= (async () => {
+    const res = await post('token');
+    if (!res) return null;
+    if (res.status === 501) { server = 'off'; return null; }
+    if (res.status === 401) { flag(KEPT_FLAG, false); return null; }
+    if (!res.ok) return null;
+    server = 'on';
+    const r = (await res.json()) as TokenResponse;
+    return r.access_token ? keepFrom(r) : null;
+  })().finally(() => { renewing = null; });
+  return renewing;
+}
+
+let codeClient: CodeClient | null = null;
+let onCode: ((r: CodeResponse) => void) | null = null;
+let onCodeError: ((e: { type: string; message?: string }) => void) | null = null;
+
+async function getCodeClient(): Promise<CodeClient> {
+  if (codeClient) return codeClient;
+  const id = clientId();
+  if (!id) throw new Error('This build has no Google client ID. Set VITE_GOOGLE_CLIENT_ID (see docs/SETUP-GOOGLE.md).');
+  await loadScript();
+  codeClient = window.google!.accounts.oauth2.initCodeClient({
+    client_id: id,
+    scope: SCOPES,
+    ux_mode: 'popup',
+    callback: (r) => onCode?.(r),
+    error_callback: (e) => onCodeError?.(e),
+  });
+  return codeClient;
+}
+
+/** Sign in once with the code flow; the server keeps it. Must start from a tap. */
+async function codeSignIn(): Promise<string> {
+  const c = await getCodeClient();
+  const code = await new Promise<string>((resolve, reject) => {
+    onCode = (r) => (r.code ? resolve(r.code) : reject(new Error(r.error_description || r.error || 'Sign-in failed')));
+    onCodeError = (e) => reject(new Error(e.message || e.type || 'Sign-in was closed'));
+    c.requestCode();
+  });
+  const res = await post('exchange', { code });
+  if (!res) throw new Error('Could not reach the dashboard server. Check your connection.');
+  if (res.status === 501) { server = 'off'; throw new NotSetUp(); }
+  const body = (await res.json().catch(() => ({}))) as TokenResponse & { message?: string };
+  if (!res.ok || !body.access_token) throw new Error(body.message || body.error || `Sign-in failed (${res.status})`);
+  server = 'on';
+  flag(KEPT_FLAG, true);
+  return keepFrom(body);
+}
+
+/** The old browser-only sign-in: a one-hour token, no refresh. */
+async function tokenSignIn(): Promise<string> {
   const c = await getClient();
   return new Promise((resolve, reject) => {
     c.callback = (r) => {
@@ -122,17 +236,51 @@ export async function getToken(interactive = false): Promise<string> {
         reject(new Error(r.error_description || r.error || 'Sign-in failed'));
         return;
       }
-      keep({ value: r.access_token, expiresAt: Date.now() + (r.expires_in ?? 3600) * 1000 });
-      try { localStorage.setItem(SIGNED_IN_FLAG, '1'); } catch { /* storage unavailable */ }
-      resolve(r.access_token);
+      resolve(keepFrom(r));
     };
     c.error_callback = (e) => reject(new Error(e.message || e.type || 'Sign-in was closed'));
-    c.requestAccessToken({ prompt: interactive && !hasSignedInBefore() ? 'consent' : '' });
+    c.requestAccessToken({ prompt: !hasSignedInBefore() ? 'consent' : '' });
   });
 }
 
+/** Load Google's sign-in script ahead of time, so a later tap opens the window straight away. */
+export function warmUp(): void {
+  if (clientId()) void (server === 'off' ? getClient() : getCodeClient()).catch(() => {});
+}
+
+/**
+ * Gets an access token. A still-valid token is reused; otherwise the server
+ * renews it quietly when it can. If that isn't possible, interactive=false
+ * throws NeedsSignIn instead of opening a window; call it with
+ * interactive=true only from a tap.
+ */
+export async function getToken(interactive = false): Promise<string> {
+  if (token && Date.now() < token.expiresAt - 60_000) return token.value;
+  const renewed = await renew();
+  if (renewed) return renewed;
+  if (!interactive) throw new NeedsSignIn();
+  if (server !== 'off') {
+    try {
+      return await codeSignIn();
+    } catch (e) {
+      if (!(e instanceof NotSetUp)) throw e;
+    }
+  }
+  return tokenSignIn();
+}
+
+/** True when a token is in hand or the server could renew one without a tap. */
+export async function canGetToken(): Promise<boolean> {
+  try {
+    await getToken(false);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function hasSignedInBefore(): boolean {
-  try { return localStorage.getItem(SIGNED_IN_FLAG) === '1'; } catch { return false; }
+  return flag(SIGNED_IN_FLAG);
 }
 
 export function isSignedIn(): boolean {
@@ -145,7 +293,9 @@ export function dropToken(): void {
 }
 
 export function signOut(): void {
-  if (token && window.google) window.google.accounts.oauth2.revoke(token.value);
+  if (flag(KEPT_FLAG)) void post('signout');
+  else if (token && window.google) window.google.accounts.oauth2.revoke(token.value);
   keep(null);
-  try { localStorage.removeItem(SIGNED_IN_FLAG); } catch { /* ignore */ }
+  flag(KEPT_FLAG, false);
+  flag(SIGNED_IN_FLAG, false);
 }

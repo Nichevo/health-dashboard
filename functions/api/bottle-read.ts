@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { accessOk, type AccessEnv } from '../../server/access';
 
 // Cloudflare Pages Function: reads a supplement label photo, or a product web
 // page, into structured bottle details with the Claude API.
@@ -11,12 +12,8 @@ import Anthropic from '@anthropic-ai/sdk';
 //   ACCESS_TEAM_DOMAIN and ACCESS_AUD are set.
 // - Nothing is stored here.
 
-interface Env {
+interface Env extends AccessEnv {
   ANTHROPIC_API_KEY?: string;
-  /** e.g. "yourteam.cloudflareaccess.com" */
-  ACCESS_TEAM_DOMAIN?: string;
-  /** The Access application's Audience (AUD) tag. */
-  ACCESS_AUD?: string;
 }
 
 interface Ctx { request: Request; env: Env }
@@ -27,33 +24,6 @@ const MAX_PAGE_CHARS = 60_000;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
-
-// ---------- Access ----------
-
-const b64urlBytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
-
-async function accessOk(request: Request, env: Env): Promise<boolean> {
-  const token = request.headers.get('cf-access-jwt-assertion');
-  if (!token) return false;
-  if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) return true;
-  try {
-    const [h, p, sig] = token.split('.');
-    const header = JSON.parse(new TextDecoder().decode(b64urlBytes(h))) as { kid?: string; alg?: string };
-    const payload = JSON.parse(new TextDecoder().decode(b64urlBytes(p))) as { aud?: string | string[]; exp?: number; iss?: string };
-    if (header.alg !== 'RS256') return false;
-    const auds = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-    if (!auds.includes(env.ACCESS_AUD)) return false;
-    if (!payload.exp || payload.exp * 1000 < Date.now()) return false;
-    if (payload.iss !== `https://${env.ACCESS_TEAM_DOMAIN}`) return false;
-    const certs = (await (await fetch(`https://${env.ACCESS_TEAM_DOMAIN}/cdn-cgi/access/certs`)).json()) as { keys: (JsonWebKey & { kid?: string })[] };
-    const jwk = certs.keys.find((k) => k.kid === header.kid);
-    if (!jwk) return false;
-    const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
-    return await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlBytes(sig), new TextEncoder().encode(`${h}.${p}`));
-  } catch {
-    return false;
-  }
-}
 
 // ---------- product pages ----------
 

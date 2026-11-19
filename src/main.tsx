@@ -6,4 +6,8 @@ import './styles.css';
 // Safari on iPad only shows a button's pressed look when a touch listener exists.
 document.addEventListener('touchstart', () => {}, { passive: true });
 
+// Ask the browser to keep the app's saved data (cached sheet, queued taps)
+// even when the phone is low on space. Installed apps are usually allowed.
+void navigator.storage?.persist?.().catch(() => false);
+
 render(<App />, document.getElementById('app')!);
