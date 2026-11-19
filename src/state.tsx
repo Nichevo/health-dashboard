@@ -109,16 +109,25 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     setConfigState(c);
   };
 
-  const load = useCallback(async (sheetId: string) => {
+  const loadOnce = useCallback(async (sheetId: string) => {
     setLoading(true);
     setError(undefined);
     try {
       const snap = await fetchSnapshot(sheetId);
       let m = buildModel(snap);
       const sent = await flushOutbox(sheetId, m);
-      const fastSent = await flushFastOps(sheetId, async () => (m = buildModel(await fetchSnapshot(sheetId))));
-      const sleepSent = await flushSleepOps(sheetId, async () => (m = buildModel(await fetchSnapshot(sheetId))));
-      const suppSent = await flushSuppOps(sheetId, async () => (m = buildModel(await fetchSnapshot(sheetId))));
+      // Queued taps are sent one by one, each against a copy of the sheet that
+      // includes the one before. The copy just downloaded serves the first, so a
+      // single tap costs one download before it is sent, not two.
+      let stale = sent > 0;
+      const fresh = async () => {
+        if (stale) m = buildModel(await fetchSnapshot(sheetId));
+        stale = true;
+        return m;
+      };
+      const fastSent = await flushFastOps(sheetId, fresh);
+      const sleepSent = await flushSleepOps(sheetId, fresh);
+      const suppSent = await flushSuppOps(sheetId, fresh);
       if (sent || fastSent || sleepSent || suppSent) {
         if (sent) toast(`Synced ${sent} saved ${sent === 1 ? 'entry' : 'entries'}`);
         m = buildModel(await fetchSnapshot(sheetId));
@@ -136,6 +145,25 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       setSuppOps(await pendingSuppOps());
     }
   }, [toast]);
+
+  // One reload at a time. A reload asked for while one is running (another tap)
+  // runs once more afterwards, so queued taps are never sent twice.
+  const inFlight = useRef<Promise<void> | null>(null);
+  const again = useRef(false);
+  const load = useCallback((sheetId: string): Promise<void> => {
+    if (inFlight.current) {
+      again.current = true;
+      return inFlight.current;
+    }
+    const run = async () => {
+      do {
+        again.current = false;
+        await loadOnce(sheetId);
+      } while (again.current);
+    };
+    inFlight.current = run().finally(() => { inFlight.current = null; });
+    return inFlight.current;
+  }, [loadOnce]);
 
   // Show the cached copy straight away, then refresh quietly if we can.
   useEffect(() => {
@@ -236,14 +264,15 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       if (navigator.onLine) await tapSignIn();
       const r = await saveEntry(config.healthSheetId, model, entry);
       if (r.queued) setPending((await pendingEntries()).length);
-      else if (r.plan.cells.length) await load(config.healthSheetId);
+      // The cells are written; the fresh copy of the sheet follows in the background.
+      else if (r.plan.cells.length) void load(config.healthSheetId);
       return r;
     },
     saveSettings: async (v) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
       await tapSignIn();
       await storeSaveSettings(config.healthSheetId, model, v);
-      await load(config.healthSheetId);
+      void load(config.healthSheetId);
     },
     addTest: async (t) => {
       if (!config.healthSheetId) throw new Error('Connect your sheet first.');
@@ -261,7 +290,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       if (!config.healthSheetId) throw new Error('Connect your sheet first.');
       await tapSignIn();
       await storeSetTestStatus(config.healthSheetId, t, status);
-      await load(config.healthSheetId);
+      void load(config.healthSheetId);
     },
     saveFindings: async (recs, quiet) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
@@ -317,23 +346,20 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       if (navigator.onLine && !isSignedIn()) {
         try { await tapSignIn(); } catch { /* no sign-in now: keep it on this device */ }
       }
-      const queued = await saveFastOp(config.healthSheetId, model, op, !(navigator.onLine && isSignedIn()));
-      if (queued) {
-        setFastOps(await pendingFastOps());
-        // Online but behind other queued changes: send them all now.
-        if (navigator.onLine && isSignedIn()) await load(config.healthSheetId);
-      } else await load(config.healthSheetId);
+      // Kept on this device first so the change shows at once, then sent to the
+      // sheet in the background (straight away when online and signed in).
+      await saveFastOp(config.healthSheetId, model, op, true);
+      setFastOps(await pendingFastOps());
+      if (navigator.onLine && isSignedIn()) void load(config.healthSheetId);
     },
     sleepOp: async (op) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
       if (navigator.onLine && !isSignedIn()) {
         try { await tapSignIn(); } catch { /* no sign-in now: keep it on this device */ }
       }
-      const queued = await saveSleepOp(config.healthSheetId, model, op, !(navigator.onLine && isSignedIn()));
-      if (queued) {
-        setSleepOps(await pendingSleepOps());
-        if (navigator.onLine && isSignedIn()) await load(config.healthSheetId);
-      } else await load(config.healthSheetId);
+      await saveSleepOp(config.healthSheetId, model, op, true);
+      setSleepOps(await pendingSleepOps());
+      if (navigator.onLine && isSignedIn()) void load(config.healthSheetId);
     },
     saveSleepTap: async (t, old) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');

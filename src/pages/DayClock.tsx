@@ -278,7 +278,7 @@ function SleepEdit({ tap, fallback, oura, onDone }: { tap?: SleepTap; fallback: 
       {!ok && <div class="small" style={{ color: 'var(--bad)' }}>Up has to be after bed, and not in the future.</div>}
       {bed != null && up != null && up > bed && <div class="small muted">In bed {hm((up - bed) * 24)}.</div>}
       <div class="row" style={{ gap: '8px' }}>
-        <button class="btn primary" style={{ flex: 1 }} disabled={!ok || saving} onClick={save}>Save</button>
+        <button class="btn primary" style={{ flex: 1 }} disabled={!ok || saving} onClick={save}>{saving ? 'Saving…' : 'Save'}</button>
         <button class="btn" style={{ flex: 1 }} onClick={onDone}>Cancel</button>
       </div>
       <div class="small muted">
