@@ -40,7 +40,7 @@ function Router() {
   else if (section === 'log') page = <LogPage date={rest[0]} />;
   else if (section === 'fast') page = <FastPage sub={rest[0]} arg={rest[1]} />;
   else if (section === 'quick') page = <QuickPage sub={rest[0]} />;
-  else if (section === 'supplements') page = <SupplementsPage sub={rest[0]} />;
+  else if (section === 'supplements') page = <SupplementsPage sub={rest[0]} rest={rest.slice(1)} />;
   else if (section === 'trends') page = <TrendsPage topic={rest[0] || 'weight'} />;
   else if (section === 'tests') page = <TestsPage sub={rest[0]} />;
   else page = <TodayPage />;
