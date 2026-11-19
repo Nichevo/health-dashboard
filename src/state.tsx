@@ -7,7 +7,7 @@ import {
   pendingEntries, saveEntry, saveSettings as storeSaveSettings, type Model,
   flushFastOps, pendingFastOps, saveFast as storeSaveFast, saveFastOp, withPendingFasts, type FastOp,
   flushSleepOps, pendingSleepOps, saveSleepOp, withPendingSleep, saveSleepTap as storeSaveSleepTap, type SleepOp,
-  buildSupps, flushSuppOps, pendingSuppOps, saveSuppOp, saveSuppSettings as storeSaveSuppSettings, withPendingSupps, type SuppChange, type SuppOp,
+  buildSupps, flushSuppOps, pendingSuppOps, saveSuppOp, saveSuppSettings as storeSaveSuppSettings, withPendingSupps, withSuppChanges, withXMarks, type SuppChange, type SuppOp,
 } from './data/store';
 import { buildNights } from './calc/day';
 import { dailyFastHours } from './calc/fasts';
@@ -21,6 +21,7 @@ import type { LabResult } from './data/labs';
 import type { CheckIn } from './data/checkins';
 import type { Experiment } from './data/experiments';
 import type { LifeEvent } from './data/lifeEvents';
+import type { IsoDate } from './data/dates';
 
 interface AppCtx {
   config: LocalConfig;
@@ -91,6 +92,9 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
   const [fastOps, setFastOps] = useState<FastOp[]>([]);
   const [sleepOps, setSleepOps] = useState<SleepOp[]>([]);
   const [suppOps, setSuppOps] = useState<SuppOp[]>([]);
+  // Supplement taps shown at once while they're being saved (the save then reloads the sheet).
+  type XMark = { date: IsoDate; column: string; on: boolean };
+  const [live, setLive] = useState<{ ops: SuppOp[]; x: XMark[]; changes: SuppChange[] }>({ ops: [], x: [], changes: [] });
 
   const toast = useCallback((msg: string) => {
     setToast(msg);
@@ -175,7 +179,8 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
 
   // Fasts started or ended offline show straight away.
   const shown = useMemo<Model | undefined>(() => {
-    if (!model || (!fastOps.length && !sleepOps.length && !suppOps.length)) return model;
+    const anyLive = live.ops.length || live.x.length || live.changes.length;
+    if (!model || (!fastOps.length && !sleepOps.length && !suppOps.length && !anyLive)) return model;
     let m = model;
     if (fastOps.length) {
       const fasts = withPendingFasts(m.fasts, fastOps);
@@ -185,9 +190,12 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       const sleepTaps = withPendingSleep(m.sleepTaps, sleepOps);
       m = { ...m, sleepTaps, nights: buildNights(m.oura.days, sleepTaps) };
     }
-    if (suppOps.length) m = { ...m, supps: buildSupps(m, m.supps.list, withPendingSupps(m.supps.log, suppOps)) };
+    if (live.x.length) m = withXMarks(m, live.x);
+    const ops = [...suppOps, ...live.ops];
+    if (ops.length || live.x.length) m = { ...m, supps: buildSupps(m, m.supps.list, withPendingSupps(m.supps.log, ops)) };
+    if (live.changes.length) m = { ...m, supps: { ...m.supps, items: withSuppChanges(m.supps.items, live.changes) } };
     return m;
-  }, [model, fastOps, sleepOps, suppOps]);
+  }, [model, fastOps, sleepOps, suppOps, live]);
 
   const value = useMemo<AppCtx>(() => ({
     config,
@@ -335,6 +343,10 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     },
     supp: async (op, x) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      const date0 = op.kind === 'take' ? op.take.date : op.date;
+      const mark = x ? { date: date0, column: x.column, on: x.on } : null;
+      setLive((l) => ({ ...l, ops: [...l.ops, op], x: mark ? [...l.x, mark] : l.x }));
+      try {
       if (navigator.onLine && !isSignedIn()) {
         try { await tapSignIn(); } catch { /* no sign-in now: keep it on this device */ }
       }
@@ -347,12 +359,20 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       }
       if (queued) setSuppOps(await pendingSuppOps());
       if (!offline) await load(config.healthSheetId);
+      } finally {
+        setLive((l) => ({ ...l, ops: l.ops.filter((o) => o !== op), x: l.x.filter((m) => m !== mark) }));
+      }
     },
     saveSuppSettings: async (changes) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      await tapSignIn();
-      await storeSaveSuppSettings(config.healthSheetId, model, changes);
-      await load(config.healthSheetId);
+      setLive((l) => ({ ...l, changes: [...l.changes, ...changes] }));
+      try {
+        await tapSignIn();
+        await storeSaveSuppSettings(config.healthSheetId, model, changes);
+        await load(config.healthSheetId);
+      } finally {
+        setLive((l) => ({ ...l, changes: l.changes.filter((c) => !changes.includes(c)) }));
+      }
     },
     saveFast: async (f, old) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');

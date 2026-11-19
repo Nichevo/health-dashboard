@@ -1054,6 +1054,35 @@ export type SuppChange = Partial<Omit<SuppSetting, 'name' | 'row'>> & { name: st
  * The first save writes every supplement (with its starting status), so the tab
  * shows the whole list; later saves update rows in place or add new ones.
  */
+/** Status and amount changes shown straight away, before the sheet write comes back. */
+export function withSuppChanges(items: SuppItem[], changes: SuppChange[]): SuppItem[] {
+  if (!changes.length) return items;
+  const by = new Map<string, SuppChange>();
+  for (const c of changes) by.set(keyOf(c.name), { ...by.get(keyOf(c.name)), ...c });
+  return items.map((it) => {
+    const c = by.get(it.key);
+    if (!c) return it;
+    return {
+      ...it,
+      status: c.status ?? it.status,
+      usual: c.usual !== undefined ? c.usual : it.usual,
+      unit: c.unit ?? it.unit,
+      pill: c.pill !== undefined ? c.pill : it.pill,
+    };
+  });
+}
+
+/** Tracking x marks shown straight away, before the sheet write comes back. */
+export function withXMarks<T extends { days: DayRow[]; byDate: Map<IsoDate, DayRow> }>(m: T, marks: { date: IsoDate; column: string; on: boolean }[]): T {
+  if (!marks.length) return m;
+  const byDate = new Map(m.byDate);
+  for (const x of marks) {
+    const d = byDate.get(x.date);
+    if (d) byDate.set(x.date, { ...d, supps: { ...d.supps, [x.column]: x.on } });
+  }
+  return { ...m, byDate, days: m.days.map((d) => byDate.get(d.date) ?? d) };
+}
+
 export async function saveSuppSettings(sheetId: string, model: Model, changes: SuppChange[]): Promise<void> {
   const name = model.settings.tabs.suppList;
   const created = await ensureTab(sheetId, model, name, SUPP_LIST_COLUMNS);
