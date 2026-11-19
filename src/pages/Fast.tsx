@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { addDays, formatWithDay, todayIso, weekStart, type IsoDate } from '../data/dates';
 import { BREAKERS, dateOf, fastLength, nowSerial, runningFast, serialFrom, timeOf, type Fast } from '../data/fasts';
@@ -80,8 +80,9 @@ function FastTimer({ model }: { model: Model }) {
     setViewState(v);
     try { localStorage.setItem(VIEW_KEY, v); } catch { /* ignore */ }
   };
-  const streak = fastStreak(model.fastDaily, goal, today, model.settings.fastMissesPerWeek);
-  const usual = usualFast(model.fasts);
+  // Worked out when the fasts change, not on every tick of the timer.
+  const streak = useMemo(() => fastStreak(model.fastDaily, goal, today, model.settings.fastMissesPerWeek), [model.fastDaily, goal, today, model.settings.fastMissesPerWeek]);
+  const usual = useMemo(() => usualFast(model.fasts), [model.fasts]);
 
   const act = async (fn: () => Promise<void>, ok: string) => {
     setBusy(true);
@@ -240,7 +241,7 @@ function FastTimer({ model }: { model: Model }) {
             <a class="btn" style={{ flex: 1 }} href={run.row ? `#/fast/edit/${run.row}` : '#/fast'} aria-disabled={run.row ? undefined : 'true'}>Edit start</a>
             <a class="btn" style={{ flex: 1 }} href="#/log">Log ketones</a>
           </div>
-          {!run.row && <div class="small muted">Saved on this phone; it reaches your sheet when you're back online.</div>}
+          {!run.row && <div class="small muted">{navigator.onLine ? 'Saved on this phone; sending it to your sheet now.' : "Saved on this phone; it reaches your sheet when you're back online."}</div>}
           <div class="small muted" style={{ alignSelf: 'start' }}>Black coffee and tea don't end a fast. Anything else does.</div>
         </div>
       ) : (
@@ -637,7 +638,7 @@ function FastEdit({ model, row }: { model: Model; row?: number }) {
           </div>
           {ok && end != null && <div class="small muted">Counts on {formatWithDay(dateOf(end))}{hours! > 24 ? `, split across days: ${splitText({ start: start!, end } as Fast)}` : ', the day it ended'}.</div>}
         </div>
-        <button class="btn primary block" disabled={!ok || saving} onClick={() => save()}>{old ? 'Save changes' : 'Add fast'}</button>
+        <button class="btn primary block" disabled={!ok || saving} onClick={() => save()}>{saving ? 'Saving…' : old ? 'Save changes' : 'Add fast'}</button>
         {old && (
           <button class="btn" disabled={saving} style={{ color: old.leaveOut ? undefined : 'var(--bad)' }} onClick={() => save(!old.leaveOut)}>
             {old.leaveOut ? 'Count this fast again' : 'Not a real fast, leave it out'}

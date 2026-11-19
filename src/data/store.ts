@@ -1,4 +1,4 @@
-import { del, get, set } from 'idb-keyval';
+import { del, get, set, update } from 'idb-keyval';
 import { addTab, append, batchGet, batchUpdateValues, rowFromRange, sheetTitles, tab } from '../google/sheets';
 import type { IsoDate } from './dates';
 import { buildHeaderMap, type HeaderMap } from './headers';
@@ -724,6 +724,24 @@ export type FastOp =
   | { kind: 'end'; start: number; end: number; brokeWith: string; note: string; target: number | null }
   | { kind: 'target'; start: number; target: number };
 
+/**
+ * Adds a tap to an outbox in one step, so a tap made while the outbox is being
+ * sent is neither lost nor sent twice.
+ */
+async function enqueue<T>(key: string, op: T): Promise<void> {
+  await update<T[]>(key, (box) => [...(box ?? []), op]);
+}
+
+/** Takes a sent tap off the front of an outbox, leaving taps added since. */
+async function dequeue<T>(key: string, sent: T): Promise<void> {
+  const same = JSON.stringify(sent);
+  await update<T[]>(key, (box) => {
+    const b = box ?? [];
+    const i = b.findIndex((x) => JSON.stringify(x) === same);
+    return i < 0 ? b : [...b.slice(0, i), ...b.slice(i + 1)];
+  });
+}
+
 const FAST_OUTBOX_KEY = 'hd.fastOutbox';
 
 export async function pendingFastOps(): Promise<FastOp[]> {
@@ -807,7 +825,7 @@ async function sendFastOp(sheetId: string, model: Model, op: FastOp): Promise<vo
 export async function saveFastOp(sheetId: string, model: Model, op: FastOp, queueOnly = false): Promise<boolean> {
   const box = await pendingFastOps();
   if (queueOnly || !navigator.onLine || box.length) {
-    await set(FAST_OUTBOX_KEY, [...box, op]);
+    await enqueue(FAST_OUTBOX_KEY, op);
     return true;
   }
   try {
@@ -815,7 +833,7 @@ export async function saveFastOp(sheetId: string, model: Model, op: FastOp, queu
     return false;
   } catch (e) {
     if (e instanceof TypeError) {
-      await set(FAST_OUTBOX_KEY, [...box, op]);
+      await enqueue(FAST_OUTBOX_KEY, op);
       return true;
     }
     throw e;
@@ -830,7 +848,7 @@ export async function flushFastOps(sheetId: string, fetchModel: () => Promise<Mo
     // Reload between ops so an end finds the row its start just added.
     await sendFastOp(sheetId, await fetchModel(), op);
     sent++;
-    await set(FAST_OUTBOX_KEY, box.slice(sent));
+    await dequeue(FAST_OUTBOX_KEY, op);
   }
   return sent;
 }
@@ -917,7 +935,7 @@ async function sendSleepOp(sheetId: string, model: Model, op: SleepOp): Promise<
 export async function saveSleepOp(sheetId: string, model: Model, op: SleepOp, queueOnly = false): Promise<boolean> {
   const box = await pendingSleepOps();
   if (queueOnly || !navigator.onLine || box.length) {
-    await set(SLEEP_OUTBOX_KEY, [...box, op]);
+    await enqueue(SLEEP_OUTBOX_KEY, op);
     return true;
   }
   try {
@@ -925,7 +943,7 @@ export async function saveSleepOp(sheetId: string, model: Model, op: SleepOp, qu
     return false;
   } catch (e) {
     if (e instanceof TypeError) {
-      await set(SLEEP_OUTBOX_KEY, [...box, op]);
+      await enqueue(SLEEP_OUTBOX_KEY, op);
       return true;
     }
     throw e;
@@ -939,7 +957,7 @@ export async function flushSleepOps(sheetId: string, fetchModel: () => Promise<M
   for (const op of box) {
     await sendSleepOp(sheetId, await fetchModel(), op);
     sent++;
-    await set(SLEEP_OUTBOX_KEY, box.slice(sent));
+    await dequeue(SLEEP_OUTBOX_KEY, op);
   }
   return sent;
 }
@@ -1020,7 +1038,7 @@ async function sendSuppOp(sheetId: string, model: Model, op: SuppOp): Promise<vo
 export async function saveSuppOp(sheetId: string, model: Model, op: SuppOp, queueOnly = false): Promise<boolean> {
   const box = await pendingSuppOps();
   if (queueOnly || !navigator.onLine || box.length) {
-    await set(SUPP_OUTBOX_KEY, [...box, op]);
+    await enqueue(SUPP_OUTBOX_KEY, op);
     return true;
   }
   try {
@@ -1028,7 +1046,7 @@ export async function saveSuppOp(sheetId: string, model: Model, op: SuppOp, queu
     return false;
   } catch (e) {
     if (e instanceof TypeError) {
-      await set(SUPP_OUTBOX_KEY, [...box, op]);
+      await enqueue(SUPP_OUTBOX_KEY, op);
       return true;
     }
     throw e;
@@ -1042,7 +1060,7 @@ export async function flushSuppOps(sheetId: string, fetchModel: () => Promise<Mo
   for (const op of box) {
     await sendSuppOp(sheetId, await fetchModel(), op);
     sent++;
-    await set(SUPP_OUTBOX_KEY, box.slice(sent));
+    await dequeue(SUPP_OUTBOX_KEY, op);
   }
   return sent;
 }
