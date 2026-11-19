@@ -24,6 +24,10 @@
   --sleep-ring: #2457c5;
   --sleep-light: #a9c0ee;
   --radius: 16px;
+  --stool: #8a6a4f;
+  --stool-light: #c9ae95;
+  --loose-ink: #4b3590;
+  --loose-soft: #f2effb;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -52,6 +56,10 @@
     --fast-light: #6b4a2c;
     --sleep-ring: #7ea2f0;
     --sleep-light: #34466e;
+    --stool: #b8977a;
+    --stool-light: #7d6450;
+    --loose-ink: #c4b4f5;
+    --loose-soft: #241d3a;
     color-scheme: dark;
   }
 }
@@ -564,6 +572,22 @@ ul.plan-lines li { display: grid; grid-template-columns: 28px minmax(0, 1fr); ga
 .check-item { display: flex; flex-direction: column; gap: 6px; }
 .check-scale { display: flex; gap: 6px; flex-wrap: wrap; }
 .check-scale .chip { min-width: 44px; min-height: 44px; padding: 0 10px; font-variant-numeric: tabular-nums; }
+.stool-pics-btn { min-height: 36px; padding: 0 12px; font-size: 13px; color: var(--accent); }
+.stool-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.stool-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 92px; padding: 8px 2px 6px; border-radius: 14px; border: 2px solid var(--line); background: var(--card); color: var(--ink); font: inherit; cursor: pointer; touch-action: manipulation; }
+.stool-tile b { font-size: 15px; }
+.stool-tile span { font-size: 11px; line-height: 13px; color: var(--ink-2); text-align: center; }
+.stool-tile[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); }
+.stool-none { justify-content: center; border-style: dashed; border-color: var(--input-line); font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.stool-bands { display: grid; grid-template-columns: 2fr 2fr 3fr; gap: 6px; font-size: 11px; font-weight: 600; text-align: center; }
+.stool-bands span { padding-top: 3px; border-top: 3px solid; }
+.stool-bands .hard { border-color: var(--goal); color: var(--warn-ink); }
+.stool-bands .normal { border-color: var(--good); color: var(--good); }
+.stool-bands .loose { border-color: var(--sleep); color: var(--loose-ink); }
+.stool-info { border-radius: 12px; padding: 10px 12px; background: var(--bg); color: var(--ink-2); }
+.stool-info.hard { background: var(--warn-bg); color: var(--warn-ink); }
+.stool-info.normal { background: var(--good-soft); color: var(--good); }
+.stool-info.loose { background: var(--loose-soft); color: var(--loose-ink); }
 .check-line { border: 1px solid var(--line); cursor: pointer; font: inherit; color: inherit; }
 /* Weekday and season patterns */
 .pat-bars { display: grid; gap: 6px; }
