@@ -175,3 +175,25 @@ describe('Plan tab and app tabs', () => {
     expect(withPendingSupps(log, [{ kind: 'untake', date: '2030-01-10', name: 'beta', slot: '' }])).toEqual([]);
   });
 });
+
+describe('supplement taps show straight away', () => {
+  it('applies status and amount changes to items before the sheet comes back', async () => {
+    const { withSuppChanges } = await import('../src/data/store');
+    const it = { name: 'Zinc', key: 'zinc', status: 'paused', usual: 10, unit: 'mg', pill: null } as unknown as import('../src/calc/supplements').SuppItem;
+    const [out] = withSuppChanges([it], [{ name: 'Zinc ', status: 'taking' }, { name: 'zinc', usual: 25 }]);
+    expect(out.status).toBe('taking');
+    expect(out.usual).toBe(25);
+    expect(withSuppChanges([it], [])[0]).toBe(it);
+  });
+  it('sets a Tracking x on the day without touching other days', async () => {
+    const { withXMarks } = await import('../src/data/store');
+    const a = { date: '2030-01-01', supps: { Alpha: false } } as unknown as import('../src/data/tracking').DayRow;
+    const b = { date: '2030-01-02', supps: { Alpha: false } } as unknown as import('../src/data/tracking').DayRow;
+    const m = { days: [a, b], byDate: new Map([[a.date, a], [b.date, b]]) };
+    const out = withXMarks(m, [{ date: '2030-01-02', column: 'Alpha', on: true }]);
+    expect(out.byDate.get('2030-01-02')!.supps.Alpha).toBe(true);
+    expect(out.days[1].supps.Alpha).toBe(true);
+    expect(out.days[0]).toBe(a);
+    expect(m.byDate.get('2030-01-02')!.supps.Alpha).toBe(false);
+  });
+});
