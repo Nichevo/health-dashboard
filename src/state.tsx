@@ -1,5 +1,6 @@
 import { createContext, type ComponentChildren } from 'preact';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { isQuotaError } from './google/sheets';
 import { NeedsSignIn, canGetToken, getToken, isSignedIn, signOut as gSignOut, warmUp } from './google/auth';
 import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local';
 import {
@@ -103,6 +104,11 @@ export function useApp(): AppCtx {
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** Shown instead of Google's quota message, which reads like something broke. */
+export const BUSY = 'Google asked the app to slow down for a moment. Showing the copy on this device; it will update again by itself in about a minute.';
+const AUTO_ON_SHOW_MS = 2 * 60_000;
+const AUTO_EVERY_MS = 5 * 60_000;
+
 export function AppProvider({ children }: { children: ComponentChildren }) {
   const [config, setConfigState] = useState<LocalConfig>(loadLocalConfig);
   const [model, setModel] = useState<Model>();
@@ -131,6 +137,10 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     cfg.current = c;
     setConfigState(c);
   };
+
+  // When the last refresh ran (or was tried), and when to try again after Google said "too busy".
+  const lastTry = useRef(0);
+  const retryAt = useRef(0);
 
   const loadOnce = useCallback(async (sheetId: string) => {
     setLoading(true);
@@ -162,8 +172,13 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       setSignedIn(true);
     } catch (e) {
       if (e instanceof NeedsSignIn) setSignedIn(false);
-      else setError(message(e));
+      else if (isQuotaError(e)) {
+        // Google's per-minute limit: keep showing the copy we have and try again shortly.
+        setError(BUSY);
+        retryAt.current = Date.now() + 60_000;
+      } else setError(message(e));
     } finally {
+      lastTry.current = Date.now();
       setLoading(false);
       setPending((await pendingEntries()).length);
       setFastOps(await pendingFastOps());
@@ -232,6 +247,32 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     };
     window.addEventListener('online', online);
     return () => window.removeEventListener('online', online);
+  }, [config.healthSheetId, load]);
+
+  // Refreshes by itself: when the app comes back into view with a copy more
+  // than 2 minutes old, every 5 minutes while it's open, and a minute after
+  // Google asked it to slow down. Only when a quiet sign-in works, so no
+  // Google window ever pops up on its own.
+  useEffect(() => {
+    const id = config.healthSheetId;
+    if (!id) return;
+    const maybe = (olderThan: number) => {
+      if (document.visibilityState !== 'visible' || !navigator.onLine || inFlight.current) return;
+      const now = Date.now();
+      const due = now - lastTry.current >= olderThan || (retryAt.current && now >= retryAt.current);
+      if (!due) return;
+      retryAt.current = 0;
+      void canGetToken().then((ok) => { if (ok) void load(id); });
+    };
+    const onShow = () => maybe(AUTO_ON_SHOW_MS);
+    document.addEventListener('visibilitychange', onShow);
+    window.addEventListener('focus', onShow);
+    const timer = setInterval(() => maybe(AUTO_EVERY_MS), 30_000);
+    return () => {
+      document.removeEventListener('visibilitychange', onShow);
+      window.removeEventListener('focus', onShow);
+      clearInterval(timer);
+    };
   }, [config.healthSheetId, load]);
 
   /** Called from a tap (Save, Add): signs in again only if the token ran out. */

@@ -11,12 +11,55 @@ export class SheetsError extends Error {
   }
 }
 
+// Google allows about 60 read requests and 60 write requests a minute per
+// user. The app paces itself under that (a sliding one-minute window per kind)
+// and, if Google still answers "too many requests", waits and tries again.
+export const LIMIT_PER_MINUTE = 45;
+const WINDOW_MS = 60_000;
+const sent: Record<'read' | 'write', number[]> = { read: [], write: [] };
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Waits until one more request of this kind fits in the last minute's budget. */
+async function pace(kind: 'read' | 'write'): Promise<void> {
+  for (;;) {
+    const t = Date.now();
+    const list = sent[kind];
+    while (list.length && t - list[0] >= WINDOW_MS) list.shift();
+    if (list.length < LIMIT_PER_MINUTE) {
+      list.push(t);
+      return;
+    }
+    await sleep(WINDOW_MS - (t - list[0]) + 50);
+  }
+}
+
+/** Requests made in the last minute, by kind (for tests and the status line). */
+export function recentRequests(kind: 'read' | 'write'): number {
+  const t = Date.now();
+  return sent[kind].filter((x) => t - x < WINDOW_MS).length;
+}
+
+/** Waits after a "too many requests" answer: Retry-After if given, else 5 s, 15 s, 40 s. */
+const BACKOFF_MS = [5_000, 15_000, 40_000];
+
+/** True for Google's per-minute quota answer, which a short wait fixes. */
+export const isQuotaError = (e: unknown) => e instanceof SheetsError && e.status === 429;
+
 async function call<T>(url: string, init: RequestInit = {}): Promise<T> {
-  const send = async () => fetch(url, {
-    ...init,
-    headers: { ...(init.headers ?? {}), Authorization: `Bearer ${await getToken(false)}`, 'Content-Type': 'application/json' },
-  });
+  const kind = (init.method ?? 'GET').toUpperCase() === 'GET' ? 'read' : 'write';
+  const send = async () => {
+    await pace(kind);
+    return fetch(url, {
+      ...init,
+      headers: { ...(init.headers ?? {}), Authorization: `Bearer ${await getToken(false)}`, 'Content-Type': 'application/json' },
+    });
+  };
   let res = await send();
+  for (let i = 0; (res.status === 429 || res.status === 503) && i < BACKOFF_MS.length; i++) {
+    const after = Number(res.headers.get('Retry-After'));
+    await sleep(after > 0 ? Math.min(after * 1000, 60_000) : BACKOFF_MS[i]);
+    res = await send();
+  }
   if (res.status === 401) {
     // Expired or revoked early: forget it and get a fresh one quietly if the
     // server can (getToken throws NeedsSignIn when a tap is needed).
@@ -84,6 +127,27 @@ export async function sheetTitles(id: string): Promise<string[]> {
     `${BASE}/${encodeURIComponent(id)}?${q({ fields: 'sheets.properties.title' })}`,
   );
   return r.sheets.map((s) => s.properties.title);
+}
+
+/**
+ * The tab names plus the shown text of one range, in a single request
+ * (spreadsheets.get with grid data trimmed to formatted values). Saves the
+ * separate titles call a refresh used to make.
+ */
+export async function titlesAndText(id: string, tabName: string, a1: string): Promise<{ titles: string[]; values: string[][] }> {
+  type Cell = { formattedValue?: string };
+  const r = await call<{ sheets: { properties: { title: string }; data?: { rowData?: { values?: Cell[] }[] }[] }[] }>(
+    `${BASE}/${encodeURIComponent(id)}?${q({ ranges: `${tab(tabName)}!${a1}`, includeGridData: 'true', fields: 'sheets(properties(title),data(rowData(values(formattedValue))))' })}`,
+  );
+  const titles = r.sheets.map((s) => s.properties.title);
+  const rows = r.sheets.find((s) => s.properties.title === tabName)?.data?.[0]?.rowData ?? [];
+  const values = rows.map((row) => {
+    const cells = (row.values ?? []).map((c) => c.formattedValue ?? '');
+    while (cells.length && cells[cells.length - 1] === '') cells.pop();
+    return cells;
+  });
+  while (values.length && !values[values.length - 1].length) values.pop();
+  return { titles, values };
 }
 
 export async function addTab(id: string, title: string): Promise<void> {

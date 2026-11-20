@@ -1,4 +1,4 @@
-import { useApp } from '../state';
+import { BUSY, useApp } from '../state';
 import { IconRefresh } from './icons';
 
 /** Sign-in prompt, sync state and errors, shown at the top of each page. */
@@ -13,7 +13,7 @@ export function StatusBar() {
           <button class="btn primary" onClick={signIn}>Sign in</button>
         </div>
       )}
-      {error && <div class="alert" role="alert"><b>Couldn't reach your sheet</b><p>{error}</p></div>}
+      {error === BUSY ? <div class="banner">{BUSY}</div> : error && <div class="alert" role="alert"><b>Couldn't reach your sheet</b><p>{error}</p></div>}
       {pending > 0 && <div class="banner">{pending} log {pending === 1 ? 'entry is' : 'entries are'} saved on this device and will sync when you're back online.</div>}
       {signedIn && (
         <div class="between small muted">
