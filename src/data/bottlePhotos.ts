@@ -28,8 +28,14 @@ export const devicePhotos: PhotoStore = {
 
 const onDriveKey = (id: string, side: PhotoSide) => `hd.bottlePhotoOnDrive.${side}.${id}`;
 const SIDES: PhotoSide[] = ['front', 'label'];
-/** Photos already looked for on Drive this session and not there. */
-const notOnDrive = new Set<string>();
+/**
+ * Photos looked for on Drive and not there, with when. Kept only a minute, and
+ * forgotten when the app comes back to the screen, so photos uploaded from
+ * another device show up without restarting the app.
+ */
+const notOnDrive = new Map<string, number>();
+const missingRecently = (k: string) => Date.now() - (notOnDrive.get(k) ?? 0) < 60_000;
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') notOnDrive.clear(); });
 
 /** Drive access state for the photos card: 'need' means a tap is needed to allow it. */
 export const driveState = { need: hasScope(DRIVE_FILE_SCOPE) === false };
@@ -49,16 +55,16 @@ async function upload(id: string, side: PhotoSide, dataUrl: string): Promise<boo
   }
 }
 
-export const drivePhotos: PhotoStore & { sync(ids: string[]): Promise<{ uploaded: number; waiting: number }> } = {
+export const drivePhotos: PhotoStore & { sync(ids: string[], progress?: (done: number, of: number) => void): Promise<{ uploaded: number; waiting: number }> } = {
   where: 'Saved in a private folder in your Google Drive',
   async get(id, side) {
     const local = await devicePhotos.get(id, side);
     if (local) return local;
     const k = onDriveKey(id, side);
-    if (notOnDrive.has(k)) return null;
+    if (missingRecently(k)) return null;
     try {
       const d = await driveGetPhoto(id, side);
-      if (!d) { notOnDrive.add(k); return null; }
+      if (!d) { notOnDrive.set(k, Date.now()); return null; }
       await devicePhotos.put(id, side, d);
       await set(k, 1);
       return d;
@@ -78,17 +84,27 @@ export const drivePhotos: PhotoStore & { sync(ids: string[]): Promise<{ uploaded
     await Promise.all(SIDES.map((s) => del(onDriveKey(id, s)))).catch(() => {});
     try { await driveRemovePhotos(id, SIDES); } catch { /* left in Drive; harmless */ }
   },
-  /** Uploads photos that are only on this device (older ones, or taken offline). */
-  async sync(ids) {
-    let uploaded = 0;
-    let waiting = 0;
+  /** Uploads photos that are only on this device (older ones, or taken offline), a few at a time. */
+  async sync(ids, progress) {
+    const todo: [string, PhotoSide][] = [];
     for (const id of ids) for (const side of SIDES) {
       if (await get(onDriveKey(id, side)).catch(() => 1)) continue;
-      const local = await devicePhotos.get(id, side);
-      if (!local) continue;
-      if (await upload(id, side, local)) uploaded++;
-      else waiting++;
+      if (await devicePhotos.get(id, side)) todo.push([id, side]);
     }
+    let uploaded = 0;
+    let waiting = 0;
+    progress?.(0, todo.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < todo.length) {
+        const [id, side] = todo[next++];
+        const local = await devicePhotos.get(id, side);
+        if (local && (await upload(id, side, local))) uploaded++;
+        else waiting++;
+        progress?.(uploaded + waiting, todo.length);
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
     return { uploaded, waiting };
   },
 };
