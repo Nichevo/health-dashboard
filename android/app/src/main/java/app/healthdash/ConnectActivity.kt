@@ -102,7 +102,7 @@ class ConnectActivity : Activity() {
         }
         Sync.soon(this)
         Widgets.update(this)
-        status.text = "All set.\n\nAdd the widgets: long-press your home screen, tap Widgets, find Health, and drag Fast and Water onto the screen.\n\nFor the pull-down tiles: pull down twice, tap the pencil (edit), and drag Fast and + Water up."
+        status.text = "All set.\n\nAdd the widgets: long-press your home screen, tap Widgets, find Health, and drag Fast and Water onto the screen.\n\nFor the pull-down tiles: pull down twice, tap the pencil (edit), and drag Fast and + Water up.\n\nReminders: long-press the Health app icon and tap Reminders."
         action.text = "Open the dashboard"
         action.setOnClickListener {
             startActivity(Intent(this, DashboardActivity::class.java))

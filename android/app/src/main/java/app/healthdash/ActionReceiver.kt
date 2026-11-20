@@ -20,6 +20,7 @@ class ActionReceiver : BroadcastReceiver() {
             ADD_WATER -> {
                 val ml = store.state.waterMl
                 repo.addDrink("Water", ml)
+                context.getSystemService(android.app.NotificationManager::class.java).cancel(Reminders.id(Reminders.WATER))
                 Toast.makeText(context, "Water $ml ml saved", Toast.LENGTH_SHORT).show()
             }
             START_FAST -> {

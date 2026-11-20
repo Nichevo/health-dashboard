@@ -41,6 +41,7 @@ object Widgets {
         for (id in m.getAppWidgetIds(ComponentName(context, WaterWidget::class.java))) m.updateAppWidget(id, waterViews(context, st, store.connected))
         Notifier.update(context)
         Tiles.refresh(context)
+        Reminders.schedule(context)
     }
 
     private fun color(c: Context, id: Int) = ContextCompat.getColor(c, id)

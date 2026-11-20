@@ -23,5 +23,13 @@ class DashboardActivity : Activity() {
  * the phone's setup, not from the code.
  */
 class TwaActivity : LauncherActivity() {
-    override fun getLaunchingUrl(): Uri = Uri.parse("https://${Store(this).host}/")
+    companion object {
+        /** Optional page to open, e.g. "/#/supplements". */
+        const val PATH = "path"
+    }
+
+    override fun getLaunchingUrl(): Uri {
+        val path = intent?.getStringExtra(PATH)?.takeIf { it.startsWith("/") && !it.startsWith("//") } ?: "/"
+        return Uri.parse("https://${Store(this).host}$path")
+    }
 }

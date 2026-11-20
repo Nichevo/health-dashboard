@@ -62,6 +62,19 @@ object Time {
         return null
     }
 
+    /** A cell holding a time of day (a fraction, a date-time serial or "hh:mm"), as minutes. */
+    fun minutesOf(v: Any?): Int? {
+        if (v is Number) {
+            val d = v.toDouble()
+            if (d < 0) return null
+            return (Math.round((d - Math.floor(d)) * 1440).toInt()).coerceAtMost(1439)
+        }
+        val m = Regex("""(\d{1,2}):(\d{2})""").find((v as? String) ?: return null) ?: return null
+        val h = m.groupValues[1].toInt()
+        val mi = m.groupValues[2].toInt()
+        return if (h > 23 || mi > 59) null else h * 60 + mi
+    }
+
     private fun of(y: Int, mo: Int, d: Int, h: Int, mi: Int): Double? =
         if (h > 23 || mi > 59) null else runCatching { toSerial(LocalDateTime.of(y, mo, d, h, mi)) }.getOrNull()
 
