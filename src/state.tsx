@@ -9,7 +9,7 @@ import {
   flushSleepOps, pendingSleepOps, saveSleepOp, withPendingSleep, saveSleepTap as storeSaveSleepTap, type SleepOp,
   saveBottle as storeSaveBottle, finishBottle as storeFinishBottle,
   addLevelRows as storeAddLevelRows, addExLog as storeAddExLog,
-  flushDrinkOps, pendingDrinkOps, saveDrinkOp, saveDrinkBackfill, withPendingDrinks,
+  flushDrinkOps, pendingDrinkOps, saveDrinkOp, saveDrinkBackfill, withPendingDrinks, importDrinks as storeImportDrinks,
   buildSupps, flushSuppOps, pendingSuppOps, saveSuppOp, saveSuppSettings as storeSaveSuppSettings, withPendingSupps, withSuppChanges, withXMarks, type SuppChange, type SuppOp,
 } from './data/store';
 import { buildNights } from './calc/day';
@@ -17,6 +17,7 @@ import { dailyFastHours } from './calc/fasts';
 import type { Fast } from './data/fasts';
 import type { Bottle } from './data/bottles';
 import type { DrinkOp } from './data/drinks';
+import type { DrinkMerge, ImportedDrink } from './data/drinkImport';
 import type { SleepTap } from './data/sleepTimes';
 import type { LogEntry, WritePlan } from './data/write';
 import type { FindingRecord } from './data/findings';
@@ -81,6 +82,8 @@ interface AppCtx {
   finishBottle: (b: Bottle, date: IsoDate | null) => Promise<void>;
   /** A drink added, changed or removed. Works offline: kept on this device first, then sent. */
   drink: (op: DrinkOp) => Promise<void>;
+  /** Adds drinks from a water-app export that aren't in the drinks tab yet, keeping the tab in date order. */
+  importDrinks: (drinks: ImportedDrink[]) => Promise<DrinkMerge>;
   /** Level changes for the Exercise levels tab; `quiet` skips the sign-in prompt. */
   saveLevels: (rows: LevelChange[], quiet?: boolean) => Promise<void>;
   /** Amounts for added moves, to the Exercise log tab. */
@@ -410,6 +413,14 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       await saveDrinkOp(op);
       setDrinkOps(await pendingDrinkOps());
       if (navigator.onLine && isSignedIn()) void load(config.healthSheetId);
+    },
+    importDrinks: async (drinks) => {
+      if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      await tapSignIn();
+      const r = await storeImportDrinks(config.healthSheetId, model, drinks);
+      setDrinkOps(await pendingDrinkOps());
+      await load(config.healthSheetId);
+      return r;
     },
     sleepOp: async (op) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');

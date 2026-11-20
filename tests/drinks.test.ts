@@ -4,6 +4,7 @@ import { addDays } from '../src/data/dates';
 import { buildModel, drinkBackfill, withPendingDrinks } from '../src/data/store';
 import { balanceOf, caffeineLeft, caffeineOf, drinkRow, drinkRules, paceShare, parseAmounts, parseButtons, stdDrinksOf } from '../src/data/drinks';
 import { parseDrinks } from '../src/data/food';
+import { mergeDrinks, parseWaterExport } from '../src/data/drinkImport';
 import { todayTodo } from '../src/calc/today';
 import { HEADER_ROWS, dataRow } from './fixtures';
 
@@ -106,5 +107,35 @@ describe('the drinks tab', () => {
     expect(row.label).toBe('Drinks 2.5 L of 2.5 L');
     expect(row.done).toBe(true);
     expect(row.detail).toContain('caffeine 200 mg');
+  });
+});
+
+describe('importing a water-app export', () => {
+  const csv = '﻿"Drink","Volume (ml)","Water Balance Volume (ml)","Day","Time"\n'
+    + '"Water","300","300","2020-01-02","09:00"\n'
+    + '"Coffee","500","400","2020-01-01","08:00"\n'
+    + '"Water","300","300","2020-01-02","09:00"\n'
+    + '"Wine","150","-240","2019-12-31","20:00"\n';
+
+  it('reads the export, and refuses other files', () => {
+    const d = parseWaterExport(csv);
+    expect(d.length).toBe(4);
+    expect(d[1]).toEqual({ date: '2020-01-01', time: '08:00', name: 'Coffee', ml: 500, balance: 400 });
+    expect(() => parseWaterExport('a,b\n1,2')).toThrow();
+  });
+
+  it('adds only drinks not there yet, keeps doubles the export has, and sorts by date', () => {
+    const sheet = [OLD_HEAD, ['2020-01-01', '08:00', 'Coffee', '500', '400'], ['', '', '', '', ''], ['2020-01-02', '09:00', 'Water', '300', '300']];
+    const m = mergeDrinks(sheet, parseWaterExport(csv), rules);
+    expect(m.already).toBe(2);
+    expect(m.added.map((x) => x.name)).toEqual(['Water', 'Wine']);
+    expect(m.rows.map((r) => [r[0], r[1], r[2], r[5], r[6]])).toEqual([
+      ['2019-12-31', '20:00', 'Wine', 0, 1.5],
+      ['2020-01-01', '08:00', 'Coffee', '', ''],
+      ['2020-01-02', '09:00', 'Water', '', ''],
+      ['2020-01-02', '09:00', 'Water', 0, 0],
+    ]);
+    // Running it again adds nothing.
+    expect(mergeDrinks([OLD_HEAD, ...m.rows], parseWaterExport(csv), rules).added).toEqual([]);
   });
 });

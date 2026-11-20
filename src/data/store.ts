@@ -28,6 +28,7 @@ import type { LevelChange } from '../calc/levels';
 import { parseDrinks, parseFoodDaily, parseFoodEntries, parsePlan, parsePortionFeed, parseScoreFeed, type Drink, type FoodDay, type FoodEntry, type PlanItem, type PortionDay, type PortionPattern, type ScoreGroupDay } from './food';
 import { CREAM_COFFEE, FULL_DAY_KCAL, containerByDay, drinksByDay, eveningMin, fastHours, toMin, usualPortions } from '../calc/food';
 import { groupOf } from './food';
+import { mergeDrinks, type DrinkMerge, type ImportedDrink } from './drinkImport';
 import { DRINK_COLUMNS, caffeineOf, drinkRow, keyOf as drinkKey, stdDrinksOf, type DrinkOp, type DrinkRules, type NewDrink } from './drinks';
 import { addDays } from './dates';
 import { TESTS_TAB, TEST_COLUMNS, parseTests, testToRow, type TestDef } from './tests';
@@ -1189,6 +1190,26 @@ export async function saveDrinkBackfill(sheetId: string, model: Model): Promise<
   await ensureColumns(sheetId, model.settings.tabs.drinks, DRINK_COLUMNS.length);
   await batchUpdateValues(sheetId, writes);
   return true;
+}
+
+/** Adds the drinks from a water-app export that aren't in the drinks tab yet, and puts the tab in date order. */
+export async function importDrinks(sheetId: string, model: Model, imported: ImportedDrink[]): Promise<DrinkMerge> {
+  const name = await ensureDrinkTab(sheetId, model);
+  const [cur] = await batchGet(sheetId, [`${tab(name)}!A1:H`]);
+  const old = cur.values ?? [];
+  const merged = mergeDrinks(old, imported, model.settings.drinks);
+  if (!merged.added.length) return merged;
+  const total = merged.rows.length + 1;
+  const height = Math.max(total, old.length);
+  await ensureColumns(sheetId, name, DRINK_COLUMNS.length, height + 10);
+  const blank = DRINK_COLUMNS.map(() => '');
+  const values = [[...DRINK_COLUMNS], ...merged.rows, ...Array.from({ length: height - total }, () => blank)];
+  // Written in blocks so one request stays a sensible size.
+  for (let i = 0; i < values.length; i += 5000) {
+    const part = values.slice(i, i + 5000);
+    await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${i + 1}:H${i + part.length}`, values: part }]);
+  }
+  return merged;
 }
 
 // ---- supplements ----

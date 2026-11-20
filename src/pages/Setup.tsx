@@ -10,6 +10,7 @@ import { TRACKING_FIELDS } from '../data/fields';
 import { clearLocalConfig } from '../data/local';
 import { todayIso } from '../data/dates';
 import { buildStatus } from '../calc/status';
+import { mergeDrinks, parseWaterExport, type ImportedDrink } from '../data/drinkImport';
 
 export function SetupPage() {
   const app = useApp();
@@ -107,6 +108,8 @@ export function SetupPage() {
         </div>
       )}
 
+      {model && <DrinkImport />}
+
       {model && (
         <div class="card stack">
           <h2>4. Column check</h2>
@@ -193,5 +196,58 @@ function StatusLink() {
       </div>
       <span class={`status-pill${st.toDo ? ' warn' : ' good'}`}>{st.toDo ? `${st.toDo} to do` : 'Up to date'} ›</span>
     </a>
+  );
+}
+
+/** Adds drinks from the old water app's CSV export: only ones not in the sheet yet. */
+function DrinkImport() {
+  const { model, importDrinks, toast } = useApp();
+  const [file, setFile] = useState<{ drinks: ImportedDrink[]; name: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!model) return null;
+  const preview = file ? mergeDrinks(model.snapshot.drinkRows ?? [], file.drinks, model.settings.drinks) : null;
+  const span = (list: ImportedDrink[]) => {
+    const ds = list.map((d) => d.date).sort();
+    return ds.length ? `${ds[0]} to ${ds[ds.length - 1]}` : '';
+  };
+
+  const pick = async (e: Event) => {
+    const f = (e.target as HTMLInputElement).files?.[0];
+    if (!f) return;
+    try {
+      const drinks = parseWaterExport(await f.text());
+      if (!drinks.length) return toast('No drinks found in that file.');
+      setFile({ drinks, name: f.name });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const add = async () => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const r = await importDrinks(file.drinks);
+      toast(r.added.length ? `Added ${r.added.length.toLocaleString()} drinks to your sheet.` : 'Nothing new: every drink was already there.');
+      setFile(null);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div class="card stack">
+      <h2>Import from water app</h2>
+      <div class="small muted">Choose the CSV the water app exports. Only drinks not already in your drinks tab are added, with caffeine and alcohol worked out, and the tab is kept in date order.</div>
+      <input type="file" accept=".csv,text/csv" onChange={pick} />
+      {preview && (
+        <div class="stack" style={{ gap: '6px' }}>
+          <div><b>{preview.added.length.toLocaleString()}</b> new drinks{preview.added.length ? ` (${span(preview.added)})` : ''}, <b>{preview.already.toLocaleString()}</b> already in the sheet.</div>
+          <button class="btn primary" onClick={add} disabled={busy || !preview.added.length}>{busy ? 'Adding…' : `Add ${preview.added.length.toLocaleString()} drinks`}</button>
+        </div>
+      )}
+    </div>
   );
 }
