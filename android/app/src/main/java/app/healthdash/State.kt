@@ -14,6 +14,8 @@ data class State(
     /** ISO date the drink totals belong to. */
     val day: String = "",
     val drinksMl: Int = 0,
+    /** Today's ml by ring colour group (water, coffee, tea, other). */
+    val drinkParts: Map<String, Int> = emptyMap(),
     val goalMl: Int = 3300,
     val waterMl: Int = 300,
     /** ISO date of `suppTimes`: when supplements were ticked that day (minutes of the day). */
@@ -35,6 +37,7 @@ data class State(
         .put("lastEnd", lastEnd ?: JSONObject.NULL)
         .put("day", day)
         .put("drinksMl", drinksMl)
+        .put("drinkParts", JSONObject(drinkParts))
         .put("goalMl", goalMl)
         .put("waterMl", waterMl)
         .put("suppDay", suppDay)
@@ -52,6 +55,7 @@ data class State(
             lastEnd = o.dbl("lastEnd"),
             day = o.optString("day"),
             drinksMl = o.optInt("drinksMl"),
+            drinkParts = o.optJSONObject("drinkParts")?.let { p -> p.keys().asSequence().associateWith { p.optInt(it) } } ?: emptyMap(),
             goalMl = o.optInt("goalMl", 3300),
             waterMl = o.optInt("waterMl", 300),
             suppDay = o.optString("suppDay"),

@@ -82,6 +82,19 @@ object Drinks {
     fun row(date: String, time: String, name: String, ml: Int, r: Rules): List<Any> =
         listOf(date, time, name, ml, balance(name, ml), caffeine(name, ml, r), stdDrinks(name, ml, r), "App")
 
+    /** Colour group on the water ring: water, coffee, tea or other. */
+    fun ringGroup(name: String): String {
+        val k = key(name)
+        return when {
+            "coffee" in k -> "coffee"
+            "tea" in k -> "tea"
+            k == "water" || "sparkling" in k || "electrolyte" in k -> "water"
+            else -> "other"
+        }
+    }
+
+    val RING_ORDER = listOf("water", "coffee", "tea", "other")
+
     /** How far through the day's goal you'd usually be by now (07:00 to 21:00). */
     fun paceShare(minutes: Int, from: Int = 7 * 60, to: Int = 21 * 60): Double =
         ((minutes - from).toDouble() / (to - from)).coerceIn(0.0, 1.0)

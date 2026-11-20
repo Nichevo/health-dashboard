@@ -43,13 +43,22 @@ class Repo(private val context: Context) {
             }.sortedBy { it.start }
         }
 
-        fun drinksOn(rows: List<List<Any?>>, day: LocalDate): Int {
+        fun drinksOn(rows: List<List<Any?>>, day: LocalDate): Int = drinkPartsOn(rows, day).values.sum()
+
+        /** Today's ml by ring colour group (water, coffee, tea, other). */
+        fun drinkPartsOn(rows: List<List<Any?>>, day: LocalDate): Map<String, Int> {
             val h = header(rows)
             val di = h["date"]
             val vi = h["volume (ml)"]
-            return rows.drop(1).sumOf { r ->
-                if (Time.parseDate(cell(r, di)) != day) 0 else (cell(r, vi) as? Number)?.toInt() ?: cell(r, vi)?.toString()?.toDoubleOrNull()?.toInt() ?: 0
+            val ni = h["drink"]
+            val out = mutableMapOf<String, Int>()
+            for (r in rows.drop(1)) {
+                if (Time.parseDate(cell(r, di)) != day) continue
+                val ml = (cell(r, vi) as? Number)?.toInt() ?: cell(r, vi)?.toString()?.toDoubleOrNull()?.toInt() ?: 0
+                val g = Drinks.ringGroup(cell(r, ni)?.toString() ?: "")
+                out[g] = (out[g] ?: 0) + ml
             }
+            return out
         }
 
         /** Minutes of the day of each supplement tick on `day` (the Supplement log tab). */
@@ -114,7 +123,8 @@ class Repo(private val context: Context) {
         var k = 0
         val fasts = if (fastsTab in titles) parseFasts(got[k++]) else emptyList()
         val today = LocalDate.now()
-        val drinks = if (drinksTab in titles) drinksOn(got[k++], today) else 0
+        val parts = if (drinksTab in titles) drinkPartsOn(got[k++], today) else emptyMap()
+        val drinks = parts.values.sum()
         val suppTimes = if (suppTab in titles) suppTimesOn(got[k++], today) else emptyList()
 
         val goal = settings["fast_goal_hours"]?.toDoubleOrNull()?.takeIf { it > 0 } ?: 18.0
@@ -128,6 +138,7 @@ class Repo(private val context: Context) {
             lastEnd = last?.end,
             day = Time.isoDate(today),
             drinksMl = drinks,
+            drinkParts = parts,
             goalMl = rules.goalMl,
             waterMl = rules.waterMl,
             suppDay = Time.isoDate(today),
@@ -244,7 +255,10 @@ class Repo(private val context: Context) {
         val st = store.state
         if (at.toLocalDate() == LocalDate.now()) {
             val today = Time.isoDate(LocalDate.now())
-            store.state = st.copy(day = today, drinksMl = (if (st.day == today) st.drinksMl else 0) + ml)
+            val parts = (if (st.day == today) st.drinkParts else emptyMap()).toMutableMap()
+            val g = Drinks.ringGroup(name)
+            parts[g] = (parts[g] ?: 0) + ml
+            store.state = st.copy(day = today, drinksMl = (if (st.day == today) st.drinksMl else 0) + ml, drinkParts = parts)
         }
     }
 
