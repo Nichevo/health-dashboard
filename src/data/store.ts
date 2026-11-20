@@ -29,7 +29,7 @@ import { parseDrinks, parseFoodDaily, parseFoodEntries, parsePlan, parsePortionF
 import { CREAM_COFFEE, FULL_DAY_KCAL, containerByDay, drinksByDay, eveningMin, fastHours, toMin, usualPortions } from '../calc/food';
 import { groupOf } from './food';
 import { mergeDrinks, type DrinkMerge, type ImportedDrink } from './drinkImport';
-import { DRINK_COLUMNS, caffeineOf, drinkRow, keyOf as drinkKey, stdDrinksOf, type DrinkOp, type DrinkRules, type NewDrink } from './drinks';
+import { DRINK_COLUMNS, caffeineLeft, caffeineOf, drinkRow, keyOf as drinkKey, stdDrinksOf, type DrinkOp, type DrinkRules, type NewDrink } from './drinks';
 import { addDays } from './dates';
 import { TESTS_TAB, TEST_COLUMNS, parseTests, testToRow, type TestDef } from './tests';
 import { FINDINGS_TAB, FINDING_COLUMNS, findingToRow, parseFindings, type FindingRecord } from './findings';
@@ -408,6 +408,10 @@ function mergeFood(days: DayRow[], food: FoodModel, bigDayKcal: number, rules?: 
   const overUsual = new Set(food.portions.filter((p) => groupOf(p.food, food.patterns) !== CREAM_COFFEE && usual.has(p.food) && p.kcal > 1.5 * usual.get(p.food)!).map((p) => p.date));
   const lateTea = new Map<IsoDate, number>();
   for (const x of food.drinks) if (x.kind === 'Tea' && (toMin(x.time) ?? 0) >= 19 * 60) lateTea.set(x.date, (lateTea.get(x.date) ?? 0) + x.ml);
+  // Caffeine still active at bedtime, from each drink's time and a 5 h half-life.
+  const bedMin = rules ? toMin(rules.bedtime) : null;
+  const caffeineBed = new Map<IsoDate, { time: string | null; caffeine: number }[]>();
+  for (const x of food.drinks) if (x.caffeine) caffeineBed.set(x.date, [...(caffeineBed.get(x.date) ?? []), { time: x.time, caffeine: x.caffeine }]);
   for (const d of days) {
     const fh = fastHours(d);
     if (fh != null) d.f['fast.hours'] = fh;
@@ -432,6 +436,7 @@ function mergeFood(days: DayRow[], food: FoodModel, bigDayKcal: number, rules?: 
     if (dr) {
       Object.assign(d.f, { 'drink.totalMl': dr.total, 'drink.coffeeMl': dr.coffee, 'drink.lateMl': dr.after20, 'drink.lastCoffee': dr.lastCoffee, 'drink.lateTeaMl': lateTea.get(d.date) ?? 0 });
       Object.assign(d.f, { 'drink.caffeineMg': dr.caffeine, 'drink.alcohol': dr.alcohol, 'drink.alcoholDay': dr.alcohol > 0 ? 1 : 0 });
+      if (bedMin != null) d.f['drink.caffeineBed'] = caffeineLeft(caffeineBed.get(d.date) ?? [], bedMin);
       // Goal days count only once the day is over.
       if (rules && d.date < todayIso()) d.f['drink.goal'] = dr.total >= rules.goalMl ? 1 : 0;
     }

@@ -1,4 +1,4 @@
-import { addDays, todayIso, type IsoDate } from '../data/dates';
+import { addDays, todayIso, weekStart, type IsoDate } from '../data/dates';
 import type { OuraDay } from '../data/oura';
 import { nightAfter, type DrinkDay } from './food';
 import type { Model } from '../data/store';
@@ -91,4 +91,42 @@ export function lastDays(days: Map<IsoDate, DrinkDay>, today: IsoDate, n: number
     out.push({ date, total: d ? d.total : null, caffeine: d ? d.caffeine : null, alcohol: d ? d.alcohol : null });
   }
   return out;
+}
+
+export interface DrinkTrendPoint {
+  /** The day, or the Monday of the week. */
+  date: IsoDate;
+  /** Logged days in it (1 for a day). */
+  days: number;
+  /** Caffeine a logged day, mg. */
+  caffeine: number;
+  /** Caffeine still active at bedtime a logged day, mg (null with no times). */
+  atBed: number | null;
+  /** Standard drinks in all, and how many days had any. */
+  alcohol: number;
+  alcoholDays: number;
+}
+
+/**
+ * Caffeine and alcohol over time, by day or by week, from `from` on ('' for
+ * all). Only days with drinks logged count.
+ */
+export function drinkTrend(days: Map<IsoDate, DrinkDay>, byDate: Map<IsoDate, { f: Record<string, unknown> }>, from: IsoDate | '', weekly: boolean): DrinkTrendPoint[] {
+  const by = new Map<IsoDate, DrinkDay[]>();
+  for (const d of days.values()) {
+    if (from && d.date < from) continue;
+    const k = weekly ? weekStart(d.date) : d.date;
+    by.set(k, [...(by.get(k) ?? []), d]);
+  }
+  return [...by.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([date, ds]) => {
+    const beds = ds.map((d) => byDate.get(d.date)?.f['drink.caffeineBed']).filter((v): v is number => typeof v === 'number');
+    return {
+      date,
+      days: ds.length,
+      caffeine: Math.round(ds.reduce((a, d) => a + d.caffeine, 0) / ds.length),
+      atBed: beds.length ? Math.round(beds.reduce((a, b) => a + b, 0) / beds.length) : null,
+      alcohol: Math.round(ds.reduce((a, d) => a + d.alcohol, 0) * 10) / 10,
+      alcoholDays: ds.filter((d) => d.alcohol > 0).length,
+    };
+  });
 }

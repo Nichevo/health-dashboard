@@ -6,6 +6,9 @@ import { balanceOf, caffeineLeft, caffeineOf, drinkRow, drinkRules, paceShare, p
 import { parseDrinks } from '../src/data/food';
 import { mergeDrinks, parseWaterExport } from '../src/data/drinkImport';
 import { todayTodo } from '../src/calc/today';
+import { drinkTrend } from '../src/calc/drinks';
+import { drinksByDay } from '../src/calc/food';
+import { habits, withDrinks } from '../src/calc/journeys';
 import { HEADER_ROWS, dataRow } from './fixtures';
 
 const START = '2020-01-01';
@@ -137,5 +140,38 @@ describe('importing a water-app export', () => {
     ]);
     // Running it again adds nothing.
     expect(mergeDrinks([OLD_HEAD, ...m.rows], parseWaterExport(csv), rules).added).toEqual([]);
+  });
+});
+
+describe('caffeine and alcohol over time', () => {
+  const rows = [OLD_HEAD,
+    [START, '08:00', 'Coffee', '500', '400'], [START, '20:00', 'Wine', '150', '-240'],
+    [addDays(START, 1), '17:30', 'Coffee', '250', '200'],
+    [addDays(START, 7), '08:00', 'Water', '300', '300']];
+
+  it('works out caffeine still active at bedtime for each day', () => {
+    const m = model(rows, [['caffeine_bedtime', '22:30']]);
+    // 200 mg at 08:00 is 14.5 h before 22:30: about 27 mg left.
+    expect(m.byDate.get(START)!.f['drink.caffeineBed']).toBe(27);
+    expect(m.byDate.get(addDays(START, 1))!.f['drink.caffeineBed']).toBe(50);
+  });
+
+  it('groups by day or week, counting only logged days', () => {
+    const m = model(rows);
+    const days = drinksByDay(m.food.drinks);
+    const daily = drinkTrend(days, m.byDate, '', false);
+    expect(daily.map((p) => [p.date, p.caffeine, p.alcohol, p.alcoholDays])).toEqual([[START, 200, 1.5, 1], [addDays(START, 1), 100, 0, 0], [addDays(START, 7), 0, 0, 0]]);
+    const weekly = drinkTrend(days, m.byDate, '', true);
+    expect(weekly[0]).toMatchObject({ days: 2, caffeine: 150, alcohol: 1.5, alcoholDays: 1 });
+    expect(drinkTrend(days, m.byDate, addDays(START, 2), false).length).toBe(1);
+  });
+
+  it('adds drinks to journey summaries', () => {
+    const m = model(rows);
+    const j = withDrinks({ name: 'Now', start: START, current: true, days: [0, 1, 2].map((i) => ({ date: addDays(START, i), weight: null, calories: null, carbs: null, ketosis: null, fastHours: null })) }, drinksByDay(m.food.drinks));
+    const h = habits(j.days);
+    expect(h.caffeine).toBe(150);
+    expect(h.drinksMl).toBe(450);
+    expect(h.alcoholDays).toBeNull(); // under 7 logged days
   });
 });

@@ -4,9 +4,9 @@ import { clock, coffeeNights, drinksByDay, drinksHeadline, drinksWeekly } from '
 import { SeriesChart, Legend, type Series } from '../../ui/SeriesChart';
 import { Tile } from '../../ui/Tile';
 import { fmt, shortDate, signed, tone } from '../../ui/format';
-import { Card, dayX, xDate } from './common';
+import { Card, RangePicker, dayX, useChartRange, xDate } from './common';
 import { NoTab } from './foodCommon';
-import { alcoholNights, caffeineNights, lastDays, type DrinkNightRow } from '../../calc/drinks';
+import { alcoholNights, caffeineNights, drinkTrend, lastDays, type DrinkNightRow } from '../../calc/drinks';
 
 function NightTable({ first, rows }: { first: string; rows: DrinkNightRow[] }) {
   return (
@@ -21,6 +21,40 @@ function NightTable({ first, rows }: { first: string; rows: DrinkNightRow[] }) {
 
 const L = (ml: number | null) => (ml == null ? '–' : ml >= 1000 ? `${(ml / 1000).toFixed(1)} L` : `${Math.round(ml)} ml`);
 const minShift = (a: number | null, b: number | null) => (a != null && b != null ? Math.round(a - b) : null);
+
+/** Caffeine and alcohol over any range: by day up to a month, by week beyond. */
+function CaffeineAlcohol({ days }: { days: ReturnType<typeof drinksByDay> }) {
+  const { model } = useApp();
+  const range = useChartRange('1Y');
+  if (!model) return null;
+  const today = todayIso();
+  const weekly = !range.daily;
+  const pts = drinkTrend(days, model.byDate, range.from(today), weekly).filter((p) => !weekly || p.days >= 3);
+  const gap = weekly ? 14 : 2;
+  const bedLabel = model.settings.drinks.bedtime;
+  const caf: Series[] = [
+    { name: 'Caffeine a day', tone: 's2', kind: 'line', points: pts.map((p) => ({ x: dayX(p.date), y: p.caffeine })), gap, withDots: range.daily },
+    { name: `Still active at ${bedLabel}`, tone: 's3', kind: 'line', dashed: true, points: pts.filter((p) => p.atBed != null).map((p) => ({ x: dayX(p.date), y: p.atBed as number })), gap },
+  ];
+  const anyAlc = pts.some((p) => p.alcohol > 0);
+  const alc: Series[] = [{ name: weekly ? 'Standard drinks a week' : 'Standard drinks', tone: 's4', kind: 'bars', points: pts.map((p) => ({ x: dayX(p.date), y: weekly ? Math.round((p.alcohol / p.days) * 7 * 10) / 10 : p.alcohol })) }];
+  const aDays = pts.reduce((a, p) => a + p.alcoholDays, 0);
+  const logged = pts.reduce((a, p) => a + p.days, 0);
+  return (
+    <>
+      <Card title="Caffeine over time" right={<RangePicker id={range.id} setId={range.setId} />}
+        note={weekly ? 'Weekly average of logged days (weeks with 3+ days). Dashed: caffeine still active at bedtime, with a 5 h half-life.' : 'Each logged day. Dashed: caffeine still active at bedtime, with a 5 h half-life.'}>
+        <SeriesChart label="Caffeine per day over time" series={caf} xFormat={xDate} xDates yFormat={(n) => n.toFixed(0)} unit="mg" zero height={190} />
+        <Legend items={caf.map((x) => ({ name: x.name, tone: x.tone }))} />
+      </Card>
+      <Card title="Alcohol over time" note={`${aDays} alcohol days out of ${logged} logged days in this range.${weekly ? ' Weekly totals, scaled to 7 days when a week has gaps.' : ''} A standard drink is 10 g of alcohol.`}>
+        {anyAlc
+          ? <SeriesChart label="Standard drinks of alcohol over time" series={alc} xFormat={xDate} xDates yFormat={(n) => n.toFixed(1)} unit="std" zero height={160} />
+          : <div class="small muted">No alcohol logged in this range.</div>}
+      </Card>
+    </>
+  );
+}
 
 export function DrinksTopic() {
   const { model } = useApp();
@@ -76,6 +110,8 @@ export function DrinksTopic() {
           series={[{ name: 'Drinks', tone: 's1', kind: 'bars', points: recent.filter((d) => d.total != null).map((d) => ({ x: dayX(d.date), y: d.total as number, faded: (d.total as number) < goal })) }]}
           yLines={[{ y: goal, label: 'goal' }]} xFormat={xDate} xDates yFormat={(n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}L` : n.toFixed(0))} unit="ml" zero height={170} />
       </Card>
+
+      <CaffeineAlcohol days={days} />
 
       <Card title="What you drink a day" note={`Weekly, per logged day, from the ${s.tabs.drinks} tab. Faded weeks have under 4 logged days. Times are when drinks were logged.`}>
         <SeriesChart label="Drinks per day each week, by type" series={series} stack xFormat={xDate}

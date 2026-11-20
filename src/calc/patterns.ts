@@ -45,6 +45,8 @@ export const MEASURES: Measure[] = [
   fromOutcome('steps_same', 'Steps'),
   fromOutcome('walk_same', 'Walking minutes'),
   fromOutcome('net_carbs_same', 'Net carbs', 0),
+  fromOutcome('caffeine_same', 'Caffeine'),
+  fromOutcome('alcohol_same', 'Alcohol (standard drinks)', 1),
   fromOutcome('kcal_same', 'Calories'),
   fromOutcome('fast_hours_same', 'Fast length', 1),
   fromOutcome('weight_change_next', 'Weight change to next morning', 2),
