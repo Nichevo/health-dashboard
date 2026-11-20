@@ -7,6 +7,7 @@ import type { LogEntry } from '../data/write';
 import { StatusBar } from '../ui/StatusBar';
 import { LifeEventsCard } from './LifeEvents';
 import { FastTodayCard } from './Fast';
+import { DrinksCard } from './DrinksCard';
 
 const str = (v: unknown) => (v == null ? '' : String(v));
 
@@ -169,6 +170,7 @@ export function LogPage({ date: param }: { date?: string }) {
             <a class="btn small-btn" href="#/fast/history">Fast history</a>
             <a class="btn small-btn" href="#/fast/days">Your days</a>
           </div>
+          <DrinksCard model={model} />
         </>
       )}
       <div class="between">

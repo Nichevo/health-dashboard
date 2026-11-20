@@ -491,15 +491,21 @@ export interface DrinkDay {
   last: string | null;
   lastCoffee: string | null;
   lastTea: string | null;
+  /** Caffeine, mg. */
+  caffeine: number;
+  /** Alcohol, standard drinks. */
+  alcohol: number;
 }
 
 export function drinksByDay(drinks: Drink[]): Map<IsoDate, DrinkDay> {
   const by = new Map<IsoDate, DrinkDay>();
   const later = (a: string | null, b: string | null) => (!a ? b : !b ? a : a > b ? a : b);
   for (const d of drinks) {
-    const x = by.get(d.date) ?? { date: d.date, total: 0, water: 0, coffee: 0, tea: 0, other: 0, count: 0, after20: 0, first: null, last: null, lastCoffee: null, lastTea: null };
+    const x = by.get(d.date) ?? { date: d.date, total: 0, water: 0, coffee: 0, tea: 0, other: 0, count: 0, after20: 0, first: null, last: null, lastCoffee: null, lastTea: null, caffeine: 0, alcohol: 0 };
     x.total += d.ml;
     x.count++;
+    x.caffeine += d.caffeine ?? 0;
+    x.alcohol = Math.round((x.alcohol + (d.alcohol ?? 0)) * 10) / 10;
     if (d.kind === 'Water') x.water += d.ml;
     else if (d.kind === 'Coffee') x.coffee += d.ml;
     else if (d.kind === 'Tea') x.tea += d.ml;

@@ -9,6 +9,8 @@ import { evaluateAlert } from './testKinds';
 import { todayView, SLOT_LABEL, type Slot } from './supplements';
 import { summaryWeek } from './week';
 import { chosenGoals } from './goals';
+import { coffeeNudge, dayDrinks } from './drinks';
+import { paceShare } from '../data/drinks';
 
 // What Today shows first: a short heads-up list and one "To do today" list.
 // Pure, so Today and the wide-screen side menu read the same thing.
@@ -28,7 +30,7 @@ export interface TodoItem {
   /** Where the row's button goes. */
   href?: string;
   /** A row that opens something in place on Today instead of a link. */
-  action?: 'checkin' | 'supps' | 'review';
+  action?: 'checkin' | 'supps' | 'review' | 'water';
   /** Button text when not done. */
   cta?: string;
   /** Left out of the "x of y done" count (reminders like going to bed). */
@@ -78,7 +80,7 @@ export function suppNow(model: Model, today: IsoDate, hour: number) {
 }
 
 /** One list of what's left to do today, each thing once. */
-export function todayTodo(model: Model, today: IsoDate, hour: number): TodoItem[] {
+export function todayTodo(model: Model, today: IsoDate, hour: number, minute?: number): TodoItem[] {
   const s = { ...model.settings, ...activityTargets(model.exercise, model.settings) };
   const f = model.cols.fields;
   const row = model.byDate.get(today);
@@ -120,6 +122,18 @@ export function todayTodo(model: Model, today: IsoDate, hour: number): TodoItem[
     const { done, due } = sn.view;
     const where = sn.slot ? `${SLOT_LABEL[sn.slot].toLowerCase()}: ${sn.left ? `${sn.left} left` : 'done'}` : '';
     out.push({ key: 'supps', label: 'Supplements', detail: `${done} of ${due}${where && done < due ? ` · ${where}` : done === due ? ' · all taken' : ''}`, done: done >= due, action: 'supps', href: '#/supplements' });
+  }
+
+  // Drinks, once there is a drinks tab or any drink logged.
+  if (model.food.drinks.length || model.snapshot.tabs?.includes(s.tabs.drinks)) {
+    const dd = dayDrinks(model, today);
+    const L = (ml: number) => `${(ml / 1000).toFixed(1)} L`;
+    const nowMin = minute ?? hour * 60 + 30;
+    const behind = Math.round(paceShare(nowMin) * dd.goal - dd.total);
+    const nudge = coffeeNudge(model, nowMin);
+    const pace = dd.total >= dd.goal ? 'goal reached' : behind > 150 ? `about ${behind} ml behind` : 'on pace';
+    const caf = dd.caffeine > 0 ? ` · caffeine ${Math.round(dd.caffeine / 10) * 10} mg` : '';
+    out.push({ key: 'drinks', label: `Drinks ${L(dd.total)} of ${L(dd.goal)}`, detail: nudge ?? `${pace}${caf}`, done: dd.total >= dd.goal, action: 'water', href: '#/track' });
   }
 
   const strength = strengthLevels(model.exercise, today).filter((x) => x.target != null);

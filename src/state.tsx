@@ -9,12 +9,14 @@ import {
   flushSleepOps, pendingSleepOps, saveSleepOp, withPendingSleep, saveSleepTap as storeSaveSleepTap, type SleepOp,
   saveBottle as storeSaveBottle, finishBottle as storeFinishBottle,
   addLevelRows as storeAddLevelRows, addExLog as storeAddExLog,
+  flushDrinkOps, pendingDrinkOps, saveDrinkOp, saveDrinkBackfill, withPendingDrinks,
   buildSupps, flushSuppOps, pendingSuppOps, saveSuppOp, saveSuppSettings as storeSaveSuppSettings, withPendingSupps, withSuppChanges, withXMarks, type SuppChange, type SuppOp,
 } from './data/store';
 import { buildNights } from './calc/day';
 import { dailyFastHours } from './calc/fasts';
 import type { Fast } from './data/fasts';
 import type { Bottle } from './data/bottles';
+import type { DrinkOp } from './data/drinks';
 import type { SleepTap } from './data/sleepTimes';
 import type { LogEntry, WritePlan } from './data/write';
 import type { FindingRecord } from './data/findings';
@@ -77,6 +79,8 @@ interface AppCtx {
   saveBottle: (b: Omit<Bottle, 'id' | 'rows'>, old?: Bottle) => Promise<void>;
   /** Marks a bottle finished (or open again with null). */
   finishBottle: (b: Bottle, date: IsoDate | null) => Promise<void>;
+  /** A drink added, changed or removed. Works offline: kept on this device first, then sent. */
+  drink: (op: DrinkOp) => Promise<void>;
   /** Level changes for the Exercise levels tab; `quiet` skips the sign-in prompt. */
   saveLevels: (rows: LevelChange[], quiet?: boolean) => Promise<void>;
   /** Amounts for added moves, to the Exercise log tab. */
@@ -107,6 +111,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
   const [fastOps, setFastOps] = useState<FastOp[]>([]);
   const [sleepOps, setSleepOps] = useState<SleepOp[]>([]);
   const [suppOps, setSuppOps] = useState<SuppOp[]>([]);
+  const [drinkOps, setDrinkOps] = useState<DrinkOp[]>([]);
   // Supplement taps shown at once while they're being saved (the save then reloads the sheet).
   type XMark = { date: IsoDate; column: string; on: boolean };
   const [live, setLive] = useState<{ ops: SuppOp[]; x: XMark[]; changes: SuppChange[] }>({ ops: [], x: [], changes: [] });
@@ -143,7 +148,10 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       const fastSent = await flushFastOps(sheetId, fresh);
       const sleepSent = await flushSleepOps(sheetId, fresh);
       const suppSent = await flushSuppOps(sheetId, fresh);
-      if (sent || fastSent || sleepSent || suppSent) {
+      const drinkSent = await flushDrinkOps(sheetId, fresh);
+      // Caffeine and alcohol for drinks imported before the app logged them, written once.
+      const filled = await saveDrinkBackfill(sheetId, stale ? await fresh() : m).catch(() => false);
+      if (sent || fastSent || sleepSent || suppSent || drinkSent || filled) {
         if (sent) toast(`Synced ${sent} saved ${sent === 1 ? 'entry' : 'entries'}`);
         m = buildModel(await fetchSnapshot(sheetId));
       }
@@ -158,6 +166,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       setFastOps(await pendingFastOps());
       setSleepOps(await pendingSleepOps());
       setSuppOps(await pendingSuppOps());
+      setDrinkOps(await pendingDrinkOps());
     }
   }, [toast]);
 
@@ -191,6 +200,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       setFastOps(await pendingFastOps());
       setSleepOps(await pendingSleepOps());
       setSuppOps(await pendingSuppOps());
+      setDrinkOps(await pendingDrinkOps());
       // Refresh when a sign-in from earlier is still valid or the server can
       // renew it quietly. Otherwise the cached copy shows with a Sign in
       // button; no window pops up on load.
@@ -231,8 +241,12 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
   // Fasts started or ended offline show straight away.
   const shown = useMemo<Model | undefined>(() => {
     const anyLive = live.ops.length || live.x.length || live.changes.length;
-    if (!model || (!fastOps.length && !sleepOps.length && !suppOps.length && !anyLive)) return model;
+    if (!model || (!fastOps.length && !sleepOps.length && !suppOps.length && !drinkOps.length && !anyLive)) return model;
     let m = model;
+    if (drinkOps.length) {
+      const drinks = withPendingDrinks(m.food.drinks, drinkOps, m.settings.drinks);
+      m = { ...m, food: { ...m.food, drinks } };
+    }
     if (fastOps.length) {
       const fasts = withPendingFasts(m.fasts, fastOps);
       m = { ...m, fasts, fastDaily: dailyFastHours(fasts) };
@@ -246,7 +260,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     if (ops.length || live.x.length) m = { ...m, supps: buildSupps(m, m.supps.list, withPendingSupps(m.supps.log, ops), m.supps.bottles) };
     if (live.changes.length) m = { ...m, supps: { ...m.supps, items: withSuppChanges(m.supps.items, live.changes) } };
     return m;
-  }, [model, fastOps, sleepOps, suppOps, live]);
+  }, [model, fastOps, sleepOps, suppOps, drinkOps, live]);
 
   const value = useMemo<AppCtx>(() => ({
     config,
@@ -386,6 +400,15 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       // sheet in the background (straight away when online and signed in).
       await saveFastOp(config.healthSheetId, model, op, true);
       setFastOps(await pendingFastOps());
+      if (navigator.onLine && isSignedIn()) void load(config.healthSheetId);
+    },
+    drink: async (op) => {
+      if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      if (navigator.onLine && !isSignedIn()) {
+        try { await tapSignIn(); } catch { /* no sign-in now: keep it on this device */ }
+      }
+      await saveDrinkOp(op);
+      setDrinkOps(await pendingDrinkOps());
       if (navigator.onLine && isSignedIn()) void load(config.healthSheetId);
     },
     sleepOp: async (op) => {

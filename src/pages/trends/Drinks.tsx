@@ -6,6 +6,18 @@ import { Tile } from '../../ui/Tile';
 import { fmt, shortDate, signed, tone } from '../../ui/format';
 import { Card, dayX, xDate } from './common';
 import { NoTab } from './foodCommon';
+import { alcoholNights, caffeineNights, lastDays, type DrinkNightRow } from '../../calc/drinks';
+
+function NightTable({ first, rows }: { first: string; rows: DrinkNightRow[] }) {
+  return (
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>{first}</th><th class="num">Sleep</th><th class="num">Latency</th><th class="num">HRV</th><th class="num">Nights</th></tr></thead>
+        <tbody>{rows.map((n) => <tr key={n.label}><td>{n.label}</td><td class="num">{fmt(n.sleep, 0)}</td><td class="num">{fmt(n.latency, 0)}</td><td class="num">{fmt(n.hrv, 0)}</td><td class="num">{n.nights}</td></tr>)}</tbody>
+      </table>
+    </div>
+  );
+}
 
 const L = (ml: number | null) => (ml == null ? '–' : ml >= 1000 ? `${(ml / 1000).toFixed(1)} L` : `${Math.round(ml)} ml`);
 const minShift = (a: number | null, b: number | null) => (a != null && b != null ? Math.round(a - b) : null);
@@ -20,6 +32,18 @@ export function DrinksTopic() {
   const h = drinksHeadline(days, today);
   const weeks = drinksWeekly(days, addDays(today, -26 * 7));
   const nights = coffeeNights(days, model.oura.byDate, addDays(today, -180));
+  const goal = s.drinks.goalMl;
+  const recent = lastDays(days, today, 14);
+  const past = recent.filter((d) => d.date < today && d.total != null);
+  const hit = past.filter((d) => (d.total as number) >= goal).length;
+  const week = lastDays(days, addDays(today, -1), 7).filter((d) => d.caffeine != null);
+  const cafWeek = week.length ? week.reduce((a, d) => a + (d.caffeine as number), 0) / week.length : null;
+  const month = lastDays(days, today, 30).filter((d) => d.alcohol != null);
+  const alcDays = month.filter((d) => (d.alcohol as number) > 0);
+  const alcTotal = Math.round(alcDays.reduce((a, d) => a + (d.alcohol as number), 0) * 10) / 10;
+  const cafRows = caffeineNights(days, model.oura.byDate, addDays(today, -180));
+  const alcRows = alcoholNights(days, model.oura.byDate, addDays(today, -365));
+  const anyAlcohol = alcRows.slice(1).some((r) => r.nights > 0);
   const kinds: { k: 'water' | 'coffee' | 'tea' | 'other'; name: string; tone: Series['tone'] }[] = [
     { k: 'water', name: 'Water', tone: 's1' },
     { k: 'coffee', name: 'Coffee', tone: 's2' },
@@ -41,6 +65,18 @@ export function DrinksTopic() {
         <Tile label="After 20:00" value={L(h.after20)} sub={`last drink ${clock(h.lastDrink)}${ds ? `, ${Math.abs(ds)} min ${ds < 0 ? 'earlier' : 'later'}` : ''}`} />
       </div>
 
+      <div class="tiles wide">
+        <Tile label="Goal reached, last 14" value={`${hit} of ${past.length}`} sub={`days at ${(goal / 1000).toFixed(1)} L or more`} />
+        <Tile label="Caffeine a day, last 7" value={cafWeek == null ? '–' : `${Math.round(cafWeek / 10) * 10} mg`} sub={`from the mg per drink in Settings`} />
+        <Tile label="Alcohol days, last 30" value={`${alcDays.length}`} sub={alcDays.length ? `${alcTotal} standard drinks in all` : 'none logged'} />
+      </div>
+
+      <Card title="Last 14 days" note={`Each day's drinks against your ${(goal / 1000).toFixed(1)} L goal (the line). Today is still filling.`}>
+        <SeriesChart label="Drinks per day for the last 14 days with the goal line"
+          series={[{ name: 'Drinks', tone: 's1', kind: 'bars', points: recent.filter((d) => d.total != null).map((d) => ({ x: dayX(d.date), y: d.total as number, faded: (d.total as number) < goal })) }]}
+          yLines={[{ y: goal, label: 'goal' }]} xFormat={xDate} xDates yFormat={(n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}L` : n.toFixed(0))} unit="ml" zero height={170} />
+      </Card>
+
       <Card title="What you drink a day" note={`Weekly, per logged day, from the ${s.tabs.drinks} tab. Faded weeks have under 4 logged days. Times are when drinks were logged.`}>
         <SeriesChart label="Drinks per day each week, by type" series={series} stack xFormat={xDate}
             xDates yFormat={(n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}L` : n.toFixed(0))} unit="ml" height={200} />
@@ -60,6 +96,14 @@ export function DrinksTopic() {
             height={170}
           />
         </Card>
+        <Card title="Caffeine and that night" note="Last 6 months, by caffeine that day. Latency is minutes to fall asleep.">
+          <NightTable first="Caffeine that day" rows={cafRows} />
+        </Card>
+        {anyAlcohol && (
+          <Card title="Alcohol and that night" note="Last 12 months. Standard drinks are 10 g of alcohol each.">
+            <NightTable first="That day" rows={alcRows} />
+          </Card>
+        )}
         <Card title="Last coffee and that night" note="Last 6 months. Latency is minutes to fall asleep.">
           <div class="table-wrap">
             <table class="data">

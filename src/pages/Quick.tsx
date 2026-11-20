@@ -6,9 +6,39 @@ import type { Model } from '../data/store';
 import { strengthLevels } from '../calc/exerciseModel';
 import { BUILT_IN } from '../calc/exercises';
 import { CheckInForm } from './CheckIn';
+import { keyOf } from '../data/drinks';
+
+/** Adds your usual glass of water or coffee straight away, with an Undo. */
+function QuickDrink({ model, name }: { model: Model; name: string }) {
+  const { drink, toast } = useApp();
+  const b = model.settings.drinks.buttons.find((x) => keyOf(x.name) === keyOf(name)) ?? { name, ml: name === 'Coffee' ? 500 : 300 };
+  const [state, setState] = useState<'saving' | 'done' | 'undone'>('saving');
+  const sent = useRef<{ date: string; time: string; name: string; ml: number } | null>(null);
+  useEffect(() => {
+    if (sent.current) return;
+    const d = new Date();
+    const one = { date: todayIso(), time: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, name: b.name, ml: b.ml };
+    sent.current = one;
+    drink({ kind: 'add', drink: one }).then(() => setState('done')).catch((e) => toast(e instanceof Error ? e.message : String(e)));
+  }, []);
+  const undo = async () => {
+    if (!sent.current) return;
+    await drink({ kind: 'remove', drink: sent.current });
+    setState('undone');
+  };
+  return (
+    <div class="card stack" style={{ gap: '12px' }}>
+      <div style={{ fontSize: '22px', fontWeight: 700 }}>{b.name}, {b.ml} ml</div>
+      {state === 'saving' && <div class="muted">Saving…</div>}
+      {state === 'done' && <><div class="good" style={{ fontWeight: 600 }}>Added at {sent.current?.time}.</div><div class="grid2"><button class="btn" type="button" onClick={undo}>Undo</button><a class="btn primary" href="#/track">Open Track</a></div></>}
+      {state === 'undone' && <><div class="muted">Taken off again.</div><a class="btn block" href="#/today">Go to Today</a></>}
+    </div>
+  );
+}
 
 // Quick add, opened from the home-screen shortcuts (long-press the app icon):
-// #/quick/fast-start, #/quick/fast-end, #/quick/strength, #/quick/meal, #/quick/checkin.
+// #/quick/fast-start, #/quick/fast-end, #/quick/strength, #/quick/meal, #/quick/checkin,
+// #/quick/water, #/quick/coffee.
 
 const WAIT_S = 4;
 
@@ -180,6 +210,8 @@ export function QuickPage({ sub }: { sub?: string }) {
         : sub === 'fast-end' ? <QuickFast model={model} end />
         : sub === 'strength' ? <QuickStrength model={model} />
         : sub === 'meal' ? <QuickMeal model={model} />
+        : sub === 'water' ? <QuickDrink model={model} name="Water" />
+        : sub === 'coffee' ? <QuickDrink model={model} name="Coffee" />
         : sub === 'checkin' ? <div class="card"><CheckInForm model={model} date={todayIso()} onSaved={() => { location.hash = '#/today'; }} /></div>
         : (
           <div class="card stack">
@@ -188,6 +220,8 @@ export function QuickPage({ sub }: { sub?: string }) {
             <a class="btn block" href="#/quick/strength">Log strength</a>
             <a class="btn block" href="#/quick/meal">Meal note</a>
             <a class="btn block" href="#/quick/checkin">Morning check-in</a>
+            <a class="btn block" href="#/quick/water">Add water</a>
+            <a class="btn block" href="#/quick/coffee">Add coffee</a>
             <div class="small muted">Tip: long-press the app icon on your home screen for these.</div>
           </div>
         )}

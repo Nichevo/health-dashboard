@@ -12,6 +12,7 @@ import { findingHref } from './Findings';
 import { findingNews } from './useFindings';
 import { WarningRow } from './Warnings';
 import { MiniFast } from './Fast';
+import { quickWater } from './DrinksCard';
 
 // The blocks of the reorganised Today page, plus the "Right now" block that
 // sits in the side menu on wide screens. Heads-up and To do read calc/today.
@@ -41,8 +42,11 @@ export function HeadsUpCard({ model, compact }: { model: Model; compact?: boolea
 
 /** One "To do today" list: each thing once, with a tick or a button. */
 export function TodoCard({ model }: { model: Model }) {
+  const app = useApp();
   const today = todayIso();
-  const items = todayTodo(model, today, new Date().getHours());
+  const now = new Date();
+  const items = todayTodo(model, today, now.getHours(), now.getHours() * 60 + now.getMinutes());
+  const water = quickWater(model, app);
   const [open, setOpen] = useState<'checkin' | 'supps' | null>(() => {
     // Supplements start open while something is left for this time of day.
     const s = items.find((i) => i.key === 'supps');
@@ -54,6 +58,7 @@ export function TodoCard({ model }: { model: Model }) {
   const button = (it: TodoItem) => {
     if (it.action === 'checkin') return <button type="button" class={`btn small-btn${it.done || open === 'checkin' ? ' soft' : ' primary'}`} aria-expanded={open === 'checkin'} onClick={() => toggle('checkin')}>{open === 'checkin' ? 'Close' : it.done ? 'Edit' : it.cta}</button>;
     if (it.action === 'supps') return <button type="button" class="btn small-btn" aria-expanded={open === 'supps'} onClick={() => toggle('supps')}>{open === 'supps' ? 'Hide' : 'Show'}</button>;
+    if (it.action === 'water') return <button type="button" class="btn small-btn" aria-label={`Add ${water.button.name.toLowerCase()} ${water.button.ml} ml`} onClick={water.add}>+ {water.button.label}</button>;
     if (it.action === 'review') return it.done ? null : <button type="button" class="btn small-btn primary" onClick={() => document.getElementById('your-week')?.scrollIntoView({ behavior: 'smooth' })}>{it.cta}</button>;
     if (it.done || !it.href || !it.cta) return null;
     return <a class="btn small-btn" href={it.href}>{it.cta}</a>;
@@ -67,7 +72,7 @@ export function TodoCard({ model }: { model: Model }) {
           <li key={it.key}>
             <div class="todo-row">
               <Tick on={it.done} />
-              {it.href && !it.action && it.done ? (
+              {it.href && (!it.action || it.action === 'water') && (it.done || it.action === 'water') ? (
                 <a href={it.href} class="todo-text" style={{ color: 'inherit' }}><div class="todo-label">{it.label}</div><div class="small muted">{it.detail}</div></a>
               ) : (
                 <div class="todo-text"><div class="todo-label">{it.label}</div><div class="small muted">{it.detail}</div></div>
@@ -135,11 +140,15 @@ export function LearnCard({ model }: { model: Model }) {
 
 /** Wide screens: heads-up, the fast, to-dos and supplements in the side menu, on every page. */
 export function RightNow() {
-  const { model } = useApp();
+  const app = useApp();
+  const { model } = app;
   if (!model) return null;
   const today = todayIso();
-  const items = todayTodo(model, today, new Date().getHours()).filter((i) => !i.uncounted && i.key !== 'supps');
-  const supps = todayTodo(model, today, new Date().getHours()).find((i) => i.key === 'supps');
+  const now = new Date();
+  const all0 = todayTodo(model, today, now.getHours(), now.getHours() * 60 + now.getMinutes());
+  const items = all0.filter((i) => !i.uncounted && i.key !== 'supps');
+  const supps = all0.find((i) => i.key === 'supps');
+  const water = quickWater(model, app);
   const all = [...items, ...(supps ? [supps] : [])];
   const { done, total } = doneCount(all);
   return (
@@ -150,9 +159,12 @@ export function RightNow() {
       <div class="rn-box">
         <div class="between small" style={{ fontWeight: 600 }}><span>To do today</span><span class="muted">{done} of {total}</span></div>
         {items.map((it) => (
-          <a key={it.key} class="rn-row" href={it.action === 'review' ? '#/today' : it.href ?? '#/today'} style={{ color: 'inherit' }}>
-            <Tick on={it.done} /><span class={it.done ? 'muted' : ''}>{it.label}</span>
-          </a>
+          <div key={it.key} class="between" style={{ gap: '6px' }}>
+            <a class="rn-row" href={it.action === 'review' ? '#/today' : it.href ?? '#/today'} style={{ color: 'inherit', flex: 1, minWidth: 0 }}>
+              <Tick on={it.done} /><span class={it.done ? 'muted' : ''}>{it.label}</span>
+            </a>
+            {it.action === 'water' && <button type="button" class="btn small-btn" aria-label={`Add ${water.button.name.toLowerCase()} ${water.button.ml} ml`} onClick={water.add}>+{water.button.ml}</button>}
+          </div>
         ))}
       </div>
       {supps && (

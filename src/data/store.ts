@@ -28,6 +28,7 @@ import type { LevelChange } from '../calc/levels';
 import { parseDrinks, parseFoodDaily, parseFoodEntries, parsePlan, parsePortionFeed, parseScoreFeed, type Drink, type FoodDay, type FoodEntry, type PlanItem, type PortionDay, type PortionPattern, type ScoreGroupDay } from './food';
 import { CREAM_COFFEE, FULL_DAY_KCAL, containerByDay, drinksByDay, eveningMin, fastHours, toMin, usualPortions } from '../calc/food';
 import { groupOf } from './food';
+import { DRINK_COLUMNS, caffeineOf, drinkRow, keyOf as drinkKey, stdDrinksOf, type DrinkOp, type DrinkRules, type NewDrink } from './drinks';
 import { addDays } from './dates';
 import { TESTS_TAB, TEST_COLUMNS, parseTests, testToRow, type TestDef } from './tests';
 import { FINDINGS_TAB, FINDING_COLUMNS, findingToRow, parseFindings, type FindingRecord } from './findings';
@@ -168,7 +169,8 @@ export function buildModel(snapshot: Snapshot): Model {
   const oura = buildOura(snapshot);
   mergeOura(days, oura);
   const food = buildFood(snapshot);
-  mergeFood(days, food, settings.bigDayKcal);
+  food.drinks = withDrinkFigures(food.drinks, settings.drinks);
+  mergeFood(days, food, settings.bigDayKcal, settings.drinks);
   const glucose = parseGlucose(snapshot.glucoseRows ?? []);
   mergeGlucose(days, glucose);
   const fasts = parseFasts(snapshot.fastRows ?? []);
@@ -398,7 +400,7 @@ function buildFood(snapshot: Snapshot): FoodModel {
  * Copies each day's food and drink figures onto its Tracking row as food.* and
  * drink.* fields, so tests can use them. They are never written back.
  */
-function mergeFood(days: DayRow[], food: FoodModel, bigDayKcal: number): void {
+function mergeFood(days: DayRow[], food: FoodModel, bigDayKcal: number, rules?: DrinkRules): void {
   const container = containerByDay(food.portions, food.patterns);
   const drinks = drinksByDay(food.drinks);
   const usual = usualPortions(food.portions, food.patterns);
@@ -428,6 +430,9 @@ function mergeFood(days: DayRow[], food: FoodModel, bigDayKcal: number): void {
     const dr = drinks.get(d.date);
     if (dr) {
       Object.assign(d.f, { 'drink.totalMl': dr.total, 'drink.coffeeMl': dr.coffee, 'drink.lateMl': dr.after20, 'drink.lastCoffee': dr.lastCoffee, 'drink.lateTeaMl': lateTea.get(d.date) ?? 0 });
+      Object.assign(d.f, { 'drink.caffeineMg': dr.caffeine, 'drink.alcohol': dr.alcohol, 'drink.alcoholDay': dr.alcohol > 0 ? 1 : 0 });
+      // Goal days count only once the day is over.
+      if (rules && d.date < todayIso()) d.f['drink.goal'] = dr.total >= rules.goalMl ? 1 : 0;
     }
   }
 }
@@ -467,7 +472,7 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
   const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments, names.exerciseLevels, names.exerciseLog];
   const present = [...new Set(extra.filter((t) => tabs.includes(t)))];
   // Narrow ranges for the food tabs keep the download small.
-  const width: Record<string, string> = { [names.suppList]: 'A1:I', [names.suppLog]: 'A1:K', [names.suppBottles]: 'A1:N', [names.fasts]: 'A1:I', [names.sleepTimes]: 'A1:E', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:E', [names.plan]: 'A1:Z120' };
+  const width: Record<string, string> = { [names.suppList]: 'A1:I', [names.suppLog]: 'A1:K', [names.suppBottles]: 'A1:N', [names.fasts]: 'A1:I', [names.sleepTimes]: 'A1:E', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:H', [names.plan]: 'A1:Z120' };
   const got = await batchGet(sheetId, present.map((t) => `${tab(t)}!${width[t] ?? 'A1:AZ'}`));
   const rowsOf = (t: string) => got[present.indexOf(t)]?.values ?? [];
   const snapshot: Snapshot = {
@@ -1043,6 +1048,144 @@ export async function saveSleepTap(sheetId: string, model: Model, t: Omit<SleepT
   const last = String.fromCharCode(64 + SLEEP_COLUMNS.length);
   if (old && old.row > 0) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [sleepToRow(t)] }]);
   else await append(sheetId, `${tab(name)}!A:${last}`, [sleepToRow(t)]);
+}
+
+// ---- drinks ----
+
+/** Fills in caffeine and alcohol for rows that don't have them yet, from the numbers in Settings. */
+export function withDrinkFigures(drinks: Drink[], rules: DrinkRules): Drink[] {
+  return drinks.map((d) => (d.caffeine != null && d.alcohol != null ? d : {
+    ...d,
+    caffeine: d.caffeine ?? caffeineOf(d.name, d.ml, rules),
+    alcohol: d.alcohol ?? stdDrinksOf(d.name, d.ml, rules),
+  }));
+}
+
+const DRINK_OUTBOX_KEY = 'hd.drinkOutbox';
+
+export async function pendingDrinkOps(): Promise<DrinkOp[]> {
+  return (await get<DrinkOp[]>(DRINK_OUTBOX_KEY).catch(() => undefined)) ?? [];
+}
+
+const sameDrink = (x: Pick<Drink, 'date' | 'time' | 'name' | 'ml'>, d: NewDrink) =>
+  x.date === d.date && (x.time ?? '') === d.time && drinkKey(x.name) === drinkKey(d.name) && x.ml === d.ml;
+
+function asDrink(d: NewDrink, rules: DrinkRules): Drink {
+  const kind = d.name === 'Water' || d.name === 'Coffee' || d.name === 'Tea' ? d.name : 'Other';
+  return { date: d.date, time: d.time, kind, ml: d.ml, name: d.name, row: 0, caffeine: caffeineOf(d.name, d.ml, rules), alcohol: stdDrinksOf(d.name, d.ml, rules), source: 'App' };
+}
+
+/** Drinks with this device's queued changes applied, so they show at once and offline. */
+export function withPendingDrinks(drinks: Drink[], ops: DrinkOp[], rules: DrinkRules): Drink[] {
+  let out = [...drinks];
+  const drop = (d: NewDrink) => {
+    // The latest matching row goes (an app row first), never more than one.
+    let i = -1;
+    for (let j = out.length - 1; j >= 0; j--) if (sameDrink(out[j], d) && (i < 0 || (out[j].source === 'App' && out[i].source !== 'App'))) i = j;
+    if (i >= 0) out = [...out.slice(0, i), ...out.slice(i + 1)];
+  };
+  for (const op of ops) {
+    if (op.kind === 'add') out.push(asDrink(op.drink, rules));
+    else if (op.kind === 'remove') drop(op.drink);
+    else { drop(op.old); out.push(asDrink(op.drink, rules)); }
+  }
+  return out.sort((a, b) => (a.date + (a.time ?? '') < b.date + (b.time ?? '') ? -1 : a.date + (a.time ?? '') > b.date + (b.time ?? '') ? 1 : 0));
+}
+
+/** Adds the Caffeine, Alcohol and Source headers when the tab only has the import's five. */
+async function ensureDrinkTab(sheetId: string, model: Model): Promise<string> {
+  const name = model.settings.tabs.drinks;
+  const created = await ensureTab(sheetId, model, name, DRINK_COLUMNS);
+  if (created) return name;
+  const head = (model.snapshot.drinkRows?.[0] ?? []).map((h) => String(h ?? '').trim().toLowerCase());
+  const missing = DRINK_COLUMNS.map((h, i) => [h, i] as const).filter(([h]) => !head.includes(h.toLowerCase()));
+  if (missing.length) {
+    await batchUpdateValues(sheetId, missing.map(([h, i]) => ({ range: `${tab(name)}!${columnLetter(i)}1`, values: [[h]] })));
+  }
+  return name;
+}
+
+async function sendDrinkOp(sheetId: string, model: Model, op: DrinkOp): Promise<void> {
+  const name = await ensureDrinkTab(sheetId, model);
+  const last = columnLetter(DRINK_COLUMNS.length - 1);
+  const rules = model.settings.drinks;
+  const find = (d: NewDrink) => {
+    const rows = model.food.drinks.filter((x) => x.row > 0 && sameDrink(x, d));
+    return rows.find((x) => x.source === 'App') ?? rows[rows.length - 1];
+  };
+  if (op.kind === 'add') {
+    await append(sheetId, `${tab(name)}!A:${last}`, [drinkRow(op.drink, rules)]);
+    return;
+  }
+  const old = find(op.kind === 'edit' ? op.old : op.drink);
+  if (op.kind === 'remove') {
+    if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [DRINK_COLUMNS.map(() => '')] }]);
+    return;
+  }
+  if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [drinkRow(op.drink, rules)] }]);
+  else await append(sheetId, `${tab(name)}!A:${last}`, [drinkRow(op.drink, rules)]);
+}
+
+/** Queues a drink change on this device (it is sent by flushDrinkOps). */
+export async function saveDrinkOp(op: DrinkOp): Promise<void> {
+  await enqueue(DRINK_OUTBOX_KEY, op);
+}
+
+/** Sends queued drink changes in order; returns how many were sent. */
+export async function flushDrinkOps(sheetId: string, fetchModel: () => Promise<Model>): Promise<number> {
+  const box = await pendingDrinkOps();
+  let sent = 0;
+  for (const op of box) {
+    await sendDrinkOp(sheetId, await fetchModel(), op);
+    sent++;
+    await dequeue(DRINK_OUTBOX_KEY, op);
+  }
+  return sent;
+}
+
+/**
+ * Caffeine and alcohol for drinks that have none written yet (imported rows),
+ * as whole-column writes. Empty when every row already has both.
+ */
+export function drinkBackfill(model: Model): { range: string; values: unknown[][] }[] {
+  const rows = model.snapshot.drinkRows ?? [];
+  if (rows.length < 2) return [];
+  const head = (rows[0] ?? []).map((h) => String(h ?? '').trim().toLowerCase());
+  const at = (h: string) => head.indexOf(h.toLowerCase());
+  const iDrink = at('Drink');
+  const iMl = at('Volume (ml)');
+  if (iDrink < 0 || iMl < 0) return [];
+  // Header cells may still be missing; the new columns then go where DRINK_COLUMNS puts them.
+  const iCaf = at('Caffeine (mg)') >= 0 ? at('Caffeine (mg)') : 5;
+  const iAlc = at('Alcohol (std drinks)') >= 0 ? at('Alcohol (std drinks)') : 6;
+  if (iCaf !== 5 || iAlc !== 6) return []; // moved by hand: leave it alone
+  const rules = model.settings.drinks;
+  const cell = (r: unknown[], i: number) => (r?.[i] == null ? '' : String(r[i]).trim());
+  let any = head[5] !== 'caffeine (mg)' || head[6] !== 'alcohol (std drinks)';
+  const values: unknown[][] = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i] ?? [];
+    const drink = cell(r, iDrink);
+    const ml = Number(cell(r, iMl));
+    if (!drink || !Number.isFinite(ml) || cell(r, iMl) === '') {
+      values.push([cell(r, iCaf), cell(r, iAlc)]);
+      continue;
+    }
+    const caf = cell(r, iCaf);
+    const alc = cell(r, iAlc);
+    if (caf === '' || alc === '') any = true;
+    values.push([caf === '' ? caffeineOf(drink, ml, rules) : caf, alc === '' ? stdDrinksOf(drink, ml, rules) : alc]);
+  }
+  if (!any) return [];
+  const name = model.settings.tabs.drinks;
+  return [{ range: `${tab(name)}!F1:G${rows.length}`, values: [['Caffeine (mg)', 'Alcohol (std drinks)'], ...values] }];
+}
+
+export async function saveDrinkBackfill(sheetId: string, model: Model): Promise<boolean> {
+  const writes = drinkBackfill(model);
+  if (!writes.length) return false;
+  await batchUpdateValues(sheetId, writes);
+  return true;
 }
 
 // ---- supplements ----
