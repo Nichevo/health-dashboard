@@ -16,7 +16,8 @@ vi.mock('../src/google/auth', () => ({
   NeedsSignIn: class extends Error {},
 }));
 
-const TABS = ['Tracking', 'Settings', 'Tests', 'Oura Daily', 'Fasts'];
+let TABS: string[] = [];
+const ALL = ['Tracking', 'Settings', 'Tests', 'Oura Daily', 'Fasts'];
 
 function fakeApi(opts: { busy?: number } = {}) {
   const urls: string[] = [];
@@ -31,22 +32,20 @@ function fakeApi(opts: { busy?: number } = {}) {
     const u = new URL(url);
     if (u.pathname.endsWith('values:batchGet')) {
       const ranges = u.searchParams.getAll('ranges');
+      const tabOf = (r: string) => r.slice(1, r.indexOf("'!")).replace(/''/g, "'");
+      if (ranges.some((r) => !TABS.includes(tabOf(r)))) return json({ error: { message: 'Unable to parse range' } }, 400);
       return json({
         valueRanges: ranges.map((range) => ({
           range,
-          values: range.startsWith("'Tracking'") ? [['Date', 'Weight (Kg)'], [46000, 80]]
+          values: range.startsWith("'Tracking'!1:") ? [['Date', 'Weight (Kg)']]
+            : range.startsWith("'Tracking'") ? [['Date', 'Weight (Kg)'], [46000, 80]]
             : range.startsWith("'Settings'") ? [['key', 'value', 'note']]
             : [['Date']],
         })),
       });
     }
-    // spreadsheets.get: titles plus the header text.
-    return json({
-      sheets: TABS.map((title) => ({
-        properties: { title },
-        ...(title === 'Tracking' ? { data: [{ rowData: [{ values: [{ formattedValue: 'Date' }, { formattedValue: 'Weight (Kg)' }, {}] }, {}] }] } : {}),
-      })),
-    });
+    // spreadsheets.get for the tab names.
+    return json({ sheets: TABS.map((title) => ({ properties: { title } })) });
   }));
   return urls;
 }
@@ -55,31 +54,54 @@ describe('reading the sheet', () => {
   beforeEach(() => {
     vi.resetModules();
     idb.clear();
+    TABS = [...ALL];
   });
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
-  it('refreshes with two requests and keeps the header text', async () => {
+  it('reads the tab list, the header and one batch, then reuses the tab list', async () => {
     const urls = fakeApi();
     const { fetchSnapshot } = await import('../src/data/store');
     const snap = await fetchSnapshot('sheet-id-00000000000000000000');
-    expect(urls).toHaveLength(2);
+    expect(urls).toHaveLength(3);
     expect(snap.header).toEqual([['Date', 'Weight (Kg)']]);
     expect(snap.tracking[1]).toEqual([46000, 80]);
-    expect(snap.tabs).toEqual(TABS);
-    // The default tab names were read in the same batch.
-    const ranges = new URL(urls[1]).searchParams.getAll('ranges');
+    expect(snap.tabs).toEqual(ALL);
+    const ranges = new URL(urls[2]).searchParams.getAll('ranges');
     expect(ranges).toContain("'Oura Daily'!A1:AZ");
     expect(ranges).toContain("'Fasts'!A1:I");
+    // A refresh a moment later reuses the tab list: two requests.
+    urls.length = 0;
+    const again = await fetchSnapshot('sheet-id-00000000000000000000');
+    expect(urls).toHaveLength(2);
+    expect(again.tabs).toEqual(ALL);
+  });
+
+  it('never tries to add tabs that already exist', async () => {
+    const urls = fakeApi();
+    const { fetchSnapshot } = await import('../src/data/store');
+    await fetchSnapshot('sheet-id-00000000000000000000');
+    expect(urls.some((u) => u.includes(':batchUpdate'))).toBe(false);
+  });
+
+  it('reads the tab list again when a remembered tab has gone', async () => {
+    const urls = fakeApi();
+    const { fetchSnapshot } = await import('../src/data/store');
+    await fetchSnapshot('sheet-id-00000000000000000000');
+    TABS = ALL.filter((t) => t !== 'Fasts');
+    urls.length = 0;
+    const snap = await fetchSnapshot('sheet-id-00000000000000000000');
+    expect(snap.tabs).not.toContain('Fasts');
+    expect(urls).toHaveLength(5); // header + failed batch, then titles + header + batch
   });
 
   it('reads a tab Settings newly names with one extra request', async () => {
     const urls = fakeApi();
     const { fetchSnapshot } = await import('../src/data/store');
     // Last time Settings named no Fasts tab (pointed it elsewhere), so the first batch skips it.
-    idb.set('hd.snapshot', { settingsRows: [['key', 'value'], ['tab.fasts', 'Elsewhere']] });
+    idb.set('hd.snapshot', { settingsRows: [['key', 'value'], ['tab.fasts', 'Elsewhere']], tabs: ALL, tabsReadAt: Date.now() });
     await fetchSnapshot('sheet-id-00000000000000000000');
     expect(urls).toHaveLength(3);
     expect(new URL(urls[2]).searchParams.getAll('ranges')).toEqual(["'Fasts'!A1:I"]);

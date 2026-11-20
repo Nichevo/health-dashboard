@@ -129,27 +129,6 @@ export async function sheetTitles(id: string): Promise<string[]> {
   return r.sheets.map((s) => s.properties.title);
 }
 
-/**
- * The tab names plus the shown text of one range, in a single request
- * (spreadsheets.get with grid data trimmed to formatted values). Saves the
- * separate titles call a refresh used to make.
- */
-export async function titlesAndText(id: string, tabName: string, a1: string): Promise<{ titles: string[]; values: string[][] }> {
-  type Cell = { formattedValue?: string };
-  const r = await call<{ sheets: { properties: { title: string }; data?: { rowData?: { values?: Cell[] }[] }[] }[] }>(
-    `${BASE}/${encodeURIComponent(id)}?${q({ ranges: `${tab(tabName)}!${a1}`, includeGridData: 'true', fields: 'sheets(properties(title),data(rowData(values(formattedValue))))' })}`,
-  );
-  const titles = r.sheets.map((s) => s.properties.title);
-  const rows = r.sheets.find((s) => s.properties.title === tabName)?.data?.[0]?.rowData ?? [];
-  const values = rows.map((row) => {
-    const cells = (row.values ?? []).map((c) => c.formattedValue ?? '');
-    while (cells.length && cells[cells.length - 1] === '') cells.pop();
-    return cells;
-  });
-  while (values.length && !values[values.length - 1].length) values.pop();
-  return { titles, values };
-}
-
 export async function addTab(id: string, title: string): Promise<void> {
   await call(`${BASE}/${encodeURIComponent(id)}:batchUpdate`, {
     method: 'POST',
