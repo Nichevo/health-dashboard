@@ -71,8 +71,9 @@ export function spans(fasts: Fast[], nights: Night[], from: number, to: number, 
     // A bed tap with no wake-up runs to now, but never more than 16 h.
     const up = n.up ?? Math.min(now, n.bed + 16 / 24);
     add('bed', n.bed, up);
-    // Oura knows when you fell asleep; for a tapped night, bed to up counts as asleep.
-    add('sleep', n.bed + (n.from === 'Oura' ? (n.latencyMin ?? 0) / 1440 : 0), up);
+    // Oura knows when you fell asleep; for a tapped night, lights out (else bed) to up counts as asleep.
+    const lights = n.from === 'You' && n.tap?.lights != null && n.tap.lights >= n.bed ? n.tap.lights : null;
+    add('sleep', n.from === 'Oura' ? n.bed + (n.latencyMin ?? 0) / 1440 : lights ?? n.bed, up);
   }
   return out;
 }
@@ -101,6 +102,18 @@ export function biteToBed(fasts: Fast[], nights: Night[], now: number): Map<IsoD
     if (!f) continue;
     const h = (n.bed - f.start) * 24;
     if (h >= 0 && h <= 12) out.set(addDays(n.wake, -1), Math.round(h * 100) / 100);
+  }
+  return out;
+}
+
+/** Minutes in bed before lights out, by the evening's date, from your taps. */
+export function bedToLightsByEvening(nights: Night[]): Map<IsoDate, number> {
+  const out = new Map<IsoDate, number>();
+  for (const n of nights) {
+    const t = n.tap;
+    if (!t || t.bed == null || t.lights == null || t.lights < t.bed) continue;
+    const m = Math.round((t.lights - t.bed) * 1440);
+    if (m <= 6 * 60) out.set(addDays(n.wake, -1), m);
   }
   return out;
 }

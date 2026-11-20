@@ -37,7 +37,13 @@ export function buildExercise(x: Inputs): ExerciseModel {
   }
   for (const l of x.log) {
     const m = amounts.get(l.exercise);
-    if (!m || l.amount <= 0) continue;
+    if (!m) continue;
+    if (l.amount <= 0) {
+      // A weight-only row: the kg used that day for reps logged in Tracking.
+      const p = m.get(l.date);
+      if (l.kg != null && p) m.set(l.date, { ...p, kg: l.kg });
+      continue;
+    }
     const prev = m.get(l.date);
     m.set(l.date, { v: (prev?.v ?? 0) + l.amount, kg: l.kg ?? prev?.kg ?? null });
   }

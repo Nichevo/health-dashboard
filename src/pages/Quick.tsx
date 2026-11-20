@@ -219,7 +219,7 @@ export function QuickPage({ sub }: { sub?: string }) {
             <a class="btn block" href="#/quick/fast-end">End fast</a>
             <a class="btn block" href="#/quick/strength">Log strength</a>
             <a class="btn block" href="#/quick/meal">Meal note</a>
-            <a class="btn block" href="#/quick/checkin">Morning check-in</a>
+            <a class="btn block" href="#/quick/checkin">Check-in</a>
             <a class="btn block" href="#/quick/water">Add water</a>
             <a class="btn block" href="#/quick/coffee">Add coffee</a>
             <div class="small muted">Tip: long-press the app icon on your home screen for these.</div>

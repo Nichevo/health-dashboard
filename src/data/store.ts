@@ -8,18 +8,18 @@ import { parseHistory, parseOuraDaily, parseWorkouts, toDate, type HistoryDay, t
 import { parseRoadmap, type RoadmapItem } from './roadmap';
 import { REVIEW_COLUMNS, parseReviews, reviewToRow, type Review } from './reviews';
 import { LAB_COLUMNS, labToRow, parseLabs, type LabResult } from './labs';
-import { CHECK_ITEMS, checkHeader, checkInToRow, checkItemsFrom, parseCheckIns, scoreOf, type CheckIn } from './checkins';
+import { CHECK_ITEMS, checkHeader, checkInToRow, checkItemsFrom, parseCheckIns, parseWhen, scoreOf, splitKey, type CheckIn } from './checkins';
 import { EXPERIMENT_COLUMNS, experimentToRow, parseExperiments, type Experiment } from './experiments';
 import { LIFE_EVENT_COLUMNS, eventToRow, leftOutDays, parseLifeEvents, type LifeEvent } from './lifeEvents';
 import { parseGlucose, type GlucoseDay } from './glucose';
 import { FAST_COLUMNS, fastToRow, parseFasts, trackingCells, type Fast } from './fasts';
 import { dailyFastHours } from '../calc/fasts';
 import { SLEEP_COLUMNS, openBed, parseSleepTimes, sleepToRow, type SleepTap } from './sleepTimes';
-import { biteToBed, buildNights, type Night } from '../calc/day';
+import { bedToLightsByEvening, biteToBed, buildNights, type Night } from '../calc/day';
 import { nowSerial } from './fasts';
 import { todayIso } from './dates';
 import { BLANK_LOG_ROW, SUPP_LIST_COLUMNS, SUPP_LOG_COLUMNS, parseSuppList, parseSuppLog, settingToRow, takeToRow, type SuppSetting, type SuppTake } from './supplements';
-import { buildSuppItems, keyOf, type SuppItem } from '../calc/supplements';
+import { buildSuppItems, keyOf, parseSlots, type SuppItem } from '../calc/supplements';
 import { BOTTLE_COLUMNS, bottleToRows, parseBottles, type Bottle } from './bottles';
 import { columnLetter } from './headers';
 import { EX_LOG_COLUMNS, LEVEL_COLUMNS, exLogToRow, levelToRow, parseExLog, parseLevels, type ExLogRow } from './exercise';
@@ -188,6 +188,7 @@ export function buildModel(snapshot: Snapshot): Model {
   mergeSuppLog(days, suppLog);
   const supps = buildSupps({ food, cols, days }, parseSuppList(snapshot.suppListRows ?? []), suppLog, parseBottles(snapshot.bottleRows ?? []));
   fillBottleDays(days, supps);
+  markCarefulSupps(days, settings.suppCarefulFrom);
   const checkins = parseCheckIns(snapshot.checkinRows ?? []);
   mergeCheckIns(days, checkins);
   const byDate = new Map(days.map((d) => [d.date, d]));
@@ -241,21 +242,45 @@ export function mergeCheckIns(days: DayRow[], checkins: CheckIn[]): void {
   if (!checkins.length) return;
   const by = new Map(days.map((d) => [d.date, d]));
   const allTags = [...new Set(checkins.flatMap((c) => c.tags.map(tagKey)))];
+  const stool = CHECK_ITEMS.find((x) => x.key === 'stool')!;
+  // checkFor.* holds each answer on the day it is about: a morning answer is about the
+  // day and night before, a midday or evening answer about that same day. Later parts win.
+  const forDay = new Map<IsoDate, Map<string, { v: number; rank: number }>>();
+  const put = (date: IsoDate, key: string, v: number, rank: number) => {
+    if (!forDay.has(date)) forDay.set(date, new Map());
+    const m = forDay.get(date)!;
+    const had = m.get(key);
+    if (!had || rank >= had.rank) m.set(key, { v, rank });
+  };
   for (const c of checkins) {
     const d = by.get(c.date);
-    if (!d) continue;
     for (const [k, v] of Object.entries(c.values)) {
-      if (k === 'stool') {
-        if (v <= 0) continue;
-        const it = CHECK_ITEMS.find((x) => x.key === 'stool')!;
-        d.f['check.stoolOff'] = -scoreOf(it, v);
-      }
+      const { key, part } = splitKey(k);
+      const about = part === 'morning' ? addDays(c.date, -1) : c.date;
+      const rank = part === 'morning' ? 0 : part === 'midday' ? 1 : 2;
+      if (key === 'stool') {
+        if (v > 0) {
+          const off = -scoreOf(stool, v);
+          if (d) {
+            d.f[`check.stoolOff${part === 'morning' ? '' : `_${part}`}`] = off;
+            if (part !== 'morning' && c.values.stool == null) d.f['check.stoolOff'] = off;
+          }
+          put(about, 'stoolOff', off, rank);
+        }
+      } else put(about, key, v, rank);
+      if (!d) continue;
       d.f[`check.${k}`] = v;
+      // Charts read check.<item>: a midday or evening answer stands in when there's no morning one.
+      if (part !== 'morning' && c.values[key] == null && d.f[`check.${key}`] == null) d.f[`check.${key}`] = v;
     }
-    if (c.tags.length) {
+    if (d && c.tags.length) {
       const mine = new Set(c.tags.map(tagKey));
       for (const t of allTags) d.f[t] = mine.has(t) ? 1 : 0;
     }
+  }
+  for (const [date, m] of forDay) {
+    const d = by.get(date);
+    if (d) for (const [k, x] of m) d.f[`checkFor.${k}`] = x.v;
   }
 }
 
@@ -290,6 +315,19 @@ export function fillBottleDays(days: DayRow[], supps: SuppModel, today: IsoDate 
   }
 }
 
+/**
+ * Before the "logged carefully from" date, supplement ticks were patchier: a
+ * blank may just be a missed tick. Those days are marked so Findings reads a
+ * blank as "don't know" rather than "not taken" (ticks still count as taken).
+ */
+export function markCarefulSupps(days: DayRow[], from: IsoDate | undefined): void {
+  if (!from) return;
+  for (const d of days) {
+    if (d.date < from) d.f['supps.unsure'] = 1;
+    else delete d.f['supps.unsure'];
+  }
+}
+
 /** Last bite to bed (hours) on the evening's Tracking row, as day.biteToBed. */
 export function mergeBiteToBed(days: DayRow[], fasts: Fast[], nights: Night[]): void {
   const gaps = biteToBed(fasts, nights, nowSerial());
@@ -297,6 +335,13 @@ export function mergeBiteToBed(days: DayRow[], fasts: Fast[], nights: Night[]): 
     const h = gaps.get(d.date);
     if (h != null) d.f['day.biteToBed'] = h;
     else delete d.f['day.biteToBed'];
+  }
+  // Minutes in bed before lights out, when you tapped both.
+  const lights = bedToLightsByEvening(nights);
+  for (const d of days) {
+    const m = lights.get(d.date);
+    if (m != null) d.f['day.bedToLights'] = m;
+    else delete d.f['day.bedToLights'];
   }
 }
 
@@ -733,7 +778,8 @@ export async function saveFindings(sheetId: string, model: Model, recs: Omit<Fin
   const last = String.fromCharCode(64 + FINDING_COLUMNS.length);
   // The header is rewritten each time, so columns added later get their names.
   const header = { range: `${tab(FINDINGS_TAB)}!A1:${last}1`, values: [[...FINDING_COLUMNS] as (string | number)[]] };
-  const rows = recs.filter((r) => byKey.has(r.key)).map((r) => ({ range: `${tab(FINDINGS_TAB)}!A${byKey.get(r.key)!.row}:${last}${byKey.get(r.key)!.row}`, values: [findingToRow(r)] }));
+  // Your own importance stays unless this save sets it ('' clears it).
+  const rows = recs.filter((r) => byKey.has(r.key)).map((r) => ({ range: `${tab(FINDINGS_TAB)}!A${byKey.get(r.key)!.row}:${last}${byKey.get(r.key)!.row}`, values: [findingToRow({ ...r, importance: r.importance ?? byKey.get(r.key)!.importance })] }));
   const updates = [header, ...rows];
   const fresh = recs.filter((r) => !byKey.has(r.key)).map(findingToRow);
   await batchUpdateValues(sheetId, updates);
@@ -805,7 +851,7 @@ export async function saveCheckIn(sheetId: string, model: Model, c: Omit<CheckIn
   const name = model.settings.tabs.checkins;
   const items = checkItemsFrom(model.settings.checkinItems);
   const existing = (model.snapshot.checkinRows?.[0] ?? []).map((x) => String(x ?? '').trim());
-  const header = checkHeader(existing, items);
+  const header = checkHeader(existing, items, parseWhen(model.settings.checkinWhen));
   const created = await ensureTab(sheetId, model, name, header);
   if (!created && header.join('|') !== existing.join('|')) {
     await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A1:${columnLetter(header.length - 1)}1`, values: [header] }]);
@@ -999,6 +1045,8 @@ export async function saveFast(sheetId: string, model: Model, f: Omit<Fast, 'row
 /** A bed or wake-up tap made on this device, queued until it reaches the sheet. */
 export type SleepOp =
   | { kind: 'bed'; at: number }
+  /** Lights out for the open bed tap `bed`; with no bed tap it counts as going to bed too. */
+  | { kind: 'lights'; bed: number | null; at: number }
   /** `bed` is the open bed tap this wake-up closes, or null for a wake-up on its own. */
   | { kind: 'up'; bed: number | null; at: number };
 
@@ -1014,6 +1062,12 @@ export function withPendingSleep(taps: SleepTap[], ops: SleepOp[]): SleepTap[] {
   for (const op of ops) {
     if (op.kind === 'bed') {
       if (!out.some((t) => t.bed != null && sameStart(t.bed, op.at))) out.push({ bed: op.at, up: null, source: 'App', note: '', row: 0 });
+      continue;
+    }
+    if (op.kind === 'lights') {
+      const t = op.bed != null ? out.find((x) => x.bed != null && sameStart(x.bed, op.bed!)) : undefined;
+      if (t) t.lights = op.at;
+      else if (!out.some((x) => x.bed != null && sameStart(x.bed, op.at))) out.push({ bed: op.at, up: null, lights: op.at, source: 'App', note: '', row: 0 });
       continue;
     }
     const t = op.bed != null ? out.find((x) => x.bed != null && sameStart(x.bed, op.bed!)) : undefined;
@@ -1033,14 +1087,34 @@ async function sendSleepOp(sheetId: string, model: Model, op: SleepOp): Promise<
     }
   }
   const last = String.fromCharCode(64 + SLEEP_COLUMNS.length);
+  await ensureSleepHeader(sheetId, model);
   if (op.kind === 'bed') {
     if (model.sleepTaps.some((t) => t.row > 0 && t.bed != null && sameStart(t.bed, op.at))) return;
     await append(sheetId, `${tab(name)}!A:${last}`, [sleepToRow({ bed: op.at, up: null, source: 'App', note: '' })]);
     return;
   }
+  if (op.kind === 'lights') {
+    const bedTap = op.bed != null ? model.sleepTaps.find((t) => t.row > 0 && t.bed != null && sameStart(t.bed, op.bed!)) : undefined;
+    if (bedTap) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${bedTap.row}:${last}${bedTap.row}`, values: [sleepToRow({ ...bedTap, lights: op.at })] }]);
+    else if (!model.sleepTaps.some((t) => t.row > 0 && t.bed != null && sameStart(t.bed, op.at))) await append(sheetId, `${tab(name)}!A:${last}`, [sleepToRow({ bed: op.at, up: null, lights: op.at, source: 'App', note: '' })]);
+    return;
+  }
   const open = op.bed != null ? model.sleepTaps.find((t) => t.row > 0 && t.bed != null && sameStart(t.bed, op.bed!)) : undefined;
   if (open) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${open.row}:${last}${open.row}`, values: [sleepToRow({ ...open, up: op.at })] }]);
   else await append(sheetId, `${tab(name)}!A:${last}`, [sleepToRow({ bed: op.bed, up: op.at, source: 'App', note: '' })]);
+}
+
+/** Tabs made before Lights out get its header once (columns are only ever added at the end). */
+async function ensureSleepHeader(sheetId: string, model: Model): Promise<void> {
+  const head = (model.snapshot.sleepRows?.[0] ?? []).map((h) => String(h ?? '').trim());
+  if (!head.length || head.includes('Lights out')) return;
+  const col = String.fromCharCode(65 + Math.max(head.length, SLEEP_COLUMNS.length - 1));
+  if (head.length !== SLEEP_COLUMNS.length - 1) {
+    // Someone added their own columns: only write the header if F is free.
+    if (head.length > SLEEP_COLUMNS.length - 1) return;
+  }
+  await batchUpdateValues(sheetId, [{ range: `${tab(model.settings.tabs.sleepTimes)}!${col}1`, values: [['Lights out']] }]);
+  model.snapshot.sleepRows![0] = [...head, 'Lights out'];
 }
 
 /** Saves a bed or wake-up tap; queues it on this device when offline. Returns true when queued. */
@@ -1088,6 +1162,7 @@ export async function saveSleepTap(sheetId: string, model: Model, t: Omit<SleepT
     }
   }
   const last = String.fromCharCode(64 + SLEEP_COLUMNS.length);
+  await ensureSleepHeader(sheetId, model);
   if (old && old.row > 0) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [sleepToRow(t)] }]);
   else await append(sheetId, `${tab(name)}!A:${last}`, [sleepToRow(t)]);
 }
@@ -1407,6 +1482,7 @@ export function withSuppChanges(items: SuppItem[], changes: SuppChange[]): SuppI
       usual: c.usual !== undefined ? c.usual : it.usual,
       unit: c.unit ?? it.unit,
       pill: c.pill !== undefined ? c.pill : it.pill,
+      ...(c.timing ? parseSlots(c.timing) : {}),
     };
   });
 }

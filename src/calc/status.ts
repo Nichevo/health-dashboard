@@ -92,7 +92,7 @@ export function buildStatus(model: Model, today: IsoDate): Status {
     updates.push(feedRow('weight', 'Weigh-in', `${every(s.due.weight)} · Log`, last, today, manualLevel(ageOf(last), s.due.weight), '#/log'));
   }
 
-  const bp = bpPage(days, today, { limits: { sys: s.bpLimitSys, dia: s.bpLimitDia }, morningsPerWeek: s.bpMorningsPerWeek });
+  const bp = bpPage(days, today, { limits: { sys: s.bpLimitSys, dia: s.bpLimitDia }, morningsPerWeek: s.bpMorningsPerWeek, schedule: s.bpSchedule });
   if (f.bpAmSys) {
     const last = lastWith(days, today, (d) => d.f.bpAmSys != null || d.f.bpPmSys != null);
     const age = last ? daysBetween(last, today) : null;

@@ -42,7 +42,7 @@ export function TodayPage() {
   const fast = fastSummary(model.days, today, s.fastGoalHours);
   const food = foodSummary(model.days, today);
   const limits = { sys: s.bpLimitSys, dia: s.bpLimitDia };
-  const bp = bpPage(model.days, today, { limits, morningsPerWeek: s.bpMorningsPerWeek }).last7;
+  const bp = bpPage(model.days, today, { limits, morningsPerWeek: s.bpMorningsPerWeek, schedule: s.bpSchedule }).last7;
   const bpOver = overLabel(bp);
   const mood = checkinAverage(model, 'mood', today);
   const energy = checkinAverage(model, 'energy', today);

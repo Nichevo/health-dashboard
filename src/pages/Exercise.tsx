@@ -77,6 +77,11 @@ function Session({ model }: { model: Model }) {
           kg: Object.fromEntries(builtIn.filter((c) => kgs[c.key] != null && (vals[c.key] ?? 0) > 0).map((c) => [c.key, kgs[c.key] as number])),
         });
         queued = r.queued;
+        // Tracking only has a weight column for dumbbells: other moves keep the day's kg in the Exercise log.
+        const kgRows = builtIn
+          .filter((c) => kgs[c.key] != null && (vals[c.key] ?? 0) > 0 && !model.cols.exercises.find((e) => e.def.key === c.key)?.weight)
+          .map((c) => ({ date: today, exercise: c.key, amount: 0, unit: c.unit, kg: kgs[c.key] as number }));
+        if (kgRows.length) await addExLog(kgRows);
       }
       const extraRows = extra.map((c) => ({ date: today, exercise: c.key, amount: r2((vals[c.key] ?? 0) - had(c.key)), unit: c.unit, kg: kgs[c.key] ?? null })).filter((r) => r.amount > 0);
       if (extraRows.length) await addExLog(extraRows);
@@ -107,21 +112,28 @@ function Session({ model }: { model: Model }) {
           const info = moveInfo(c.key);
           return (
             <div key={c.key} class="ex-row">
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <a href={`#/exercise/move/${c.key}`} class="ex-name">{c.name}</a>
-                <div class="small muted">level {lv ? levelText(lv.level, c, lv.kg) : '–'}</div>
-                {c.weights.length > 1 && (
-                  <div class="seg" role="group" aria-label={`${c.name} weight`} style={{ marginTop: '4px' }}>
-                    {c.weights.map((w) => <button key={w} type="button" aria-pressed={kgs[c.key] === w ? 'true' : 'false'} onClick={() => setKgs({ ...kgs, [c.key]: w })}>{w} kg</button>)}
-                  </div>
-                )}
+              <div class="ex-row-top">
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <a href={`#/exercise/move/${c.key}`} class="ex-name">{c.name}</a>
+                  <div class="small muted">level {lv ? levelText(lv.level, c, lv.kg) : '–'}</div>
+                </div>
+                {info?.timed && <a class="btn small-btn" href={`#/exercise/timer/${c.key}`}>Timer</a>}
+                <div class="quick-row">
+                  <button class="btn" type="button" aria-label={`Less ${c.name}`} onClick={() => setVals({ ...vals, [c.key]: Math.max(0, r2(v - step)) })}>−</button>
+                  <div class={`quick-val${hit ? ' good' : ''}`}>{v}</div>
+                  <button class="btn" type="button" aria-label={`More ${c.name}`} onClick={() => setVals({ ...vals, [c.key]: v === 0 && lv ? lv.level : r2(v + step) })}>+</button>
+                </div>
               </div>
-              {info?.timed && <a class="btn small-btn" href={`#/exercise/timer/${c.key}`}>Timer</a>}
-              <div class="quick-row">
-                <button class="btn" type="button" aria-label={`Less ${c.name}`} onClick={() => setVals({ ...vals, [c.key]: Math.max(0, r2(v - step)) })}>−</button>
-                <div class={`quick-val${hit ? ' good' : ''}`}>{v}</div>
-                <button class="btn" type="button" aria-label={`More ${c.name}`} onClick={() => setVals({ ...vals, [c.key]: v === 0 && lv ? lv.level : r2(v + step) })}>+</button>
-              </div>
+              {c.weights.length > 0 ? (
+                <div class="ex-kg" role="group" aria-label={`${c.name} weight`}>
+                  <span class="small muted">Weight</span>
+                  <button type="button" class="chip" aria-pressed={kgs[c.key] == null ? 'true' : 'false'} onClick={() => setKgs({ ...kgs, [c.key]: null })}>None</button>
+                  {c.weights.map((w) => <button key={w} type="button" class="chip" aria-pressed={kgs[c.key] === w ? 'true' : 'false'} onClick={() => setKgs({ ...kgs, [c.key]: w })}>{w} kg</button>)}
+                  <a class="chip ex-kg-add" href={`#/exercise/level/${c.key}`} aria-label={`Add a weight for ${c.name}`}>+</a>
+                </div>
+              ) : !info?.timed && (
+                <a class="small ex-kg-link" href={`#/exercise/level/${c.key}`}>+ Use a weight</a>
+              )}
             </div>
           );
         })}
@@ -262,10 +274,8 @@ function LevelDetail({ model, k }: { model: Model; k: string }) {
     setBusy(true);
     try {
       const out: Record<string, string> = { [levelKey(k, 'step')]: rules.step.trim(), [levelKey(k, 'max')]: rules.max.trim() };
-      if (info?.weighted) {
-        out[levelKey(k, 'weights')] = parseWeights(rules.weights).join(', ');
-        out[levelKey(k, 'reset')] = rules.reset.trim();
-      }
+      out[levelKey(k, 'weights')] = parseWeights(rules.weights).join(', ');
+      if (info?.weighted || parseWeights(rules.weights).length) out[levelKey(k, 'reset')] = rules.reset.trim();
       await saveSettings(out);
       toast('Rules saved');
     } catch (e) { toast(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
@@ -298,14 +308,14 @@ function LevelDetail({ model, k }: { model: Model; k: string }) {
           <button class="btn small-btn" type="button" disabled={busy || !(Number(setTo) > 0)} onClick={() => write(Number(setTo), l.kg)}>Set</button>
         </div>
       </Card>
-      <Card title="Rules for this one" note={info?.weighted ? 'With weights listed, reaching the max reps moves you up to the next weight and the reps go back to the reset number.' : 'At the max the level stops going up.'}>
+      <Card title="Rules for this one" note={info?.weighted || c.weights.length ? 'With weights listed, reaching the max reps moves you up to the next weight and the reps go back to the reset number.' : 'At the max the level stops going up. Add weights (kg) if you hold a dumbbell or plate for this one.'}>
         <div class="form-grid">
           <label class="field">Step<input type="text" inputMode="decimal" placeholder={String(c.step)} value={rules.step} onInput={(e) => setRules({ ...rules, step: (e.target as HTMLInputElement).value })} /></label>
           <label class="field">Max<input type="text" inputMode="decimal" placeholder={String(c.max)} value={rules.max} onInput={(e) => setRules({ ...rules, max: (e.target as HTMLInputElement).value })} /></label>
-          {info?.weighted && <label class="field">Weights (kg)<input type="text" placeholder={kgSeen.length ? kgSeen.join(', ') : 'e.g. 12, 17'} value={rules.weights} onInput={(e) => setRules({ ...rules, weights: (e.target as HTMLInputElement).value })} /></label>}
-          {info?.weighted && <label class="field">Reps after a heavier weight<input type="text" inputMode="numeric" placeholder={String(c.resetReps)} value={rules.reset} onInput={(e) => setRules({ ...rules, reset: (e.target as HTMLInputElement).value })} /></label>}
+          {<label class="field">Weights (kg){!info?.weighted && <span class="small muted"> · optional</span>}<input type="text" placeholder={kgSeen.length ? kgSeen.join(', ') : 'e.g. 12, 17'} value={rules.weights} onInput={(e) => setRules({ ...rules, weights: (e.target as HTMLInputElement).value })} /></label>}
+          {(info?.weighted || !!rules.weights.trim()) && <label class="field">Reps after a heavier weight<input type="text" inputMode="numeric" placeholder={String(c.resetReps)} value={rules.reset} onInput={(e) => setRules({ ...rules, reset: (e.target as HTMLInputElement).value })} /></label>}
         </div>
-        {info?.weighted && kgSeen.length > 0 && !rules.weights && <div class="small muted" style={{ marginTop: '6px' }}>Weights you've logged: {kgSeen.join(', ')} kg.</div>}
+        {kgSeen.length > 0 && !rules.weights && <div class="small muted" style={{ marginTop: '6px' }}>Weights you've logged: {kgSeen.join(', ')} kg.</div>}
         <button class="btn primary" type="button" disabled={busy} onClick={saveRules} style={{ marginTop: '10px' }}>Save rules</button>
       </Card>
     </div>

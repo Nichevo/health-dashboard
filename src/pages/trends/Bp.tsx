@@ -24,7 +24,7 @@ export function BpTopic() {
   const s = model.settings;
   const today = todayIso();
   const limits = { sys: s.bpLimitSys, dia: s.bpLimitDia };
-  const p = bpPage(model.days, today, { limits, baselineStart: s.bpBaselineStart, baselineEnd: s.bpBaselineEnd, morningsPerWeek: s.bpMorningsPerWeek });
+  const p = bpPage(model.days, today, { limits, baselineStart: s.bpBaselineStart, baselineEnd: s.bpBaselineEnd, morningsPerWeek: s.bpMorningsPerWeek, schedule: s.bpSchedule });
   if (!p.latest) return <div class="card muted">No blood pressure readings yet. Add them in the Log, or in the BP columns of the Tracking tab.</div>;
   const over = overLabel(p.last7);
   const from = addDays(today, -90);
@@ -44,8 +44,11 @@ export function BpTopic() {
         <div>
           {p.schedule.dueToday
             ? <b>Due this morning.</b>
-            : p.schedule.mornings >= p.schedule.target ? <b class="good">Done for this week.</b> : <b>Done today.</b>}
-          {' '}This week: {p.schedule.mornings} of {p.schedule.target} mornings.
+            : p.schedule.target > 0 && p.schedule.mornings >= p.schedule.target ? <b class="good">Done for this week.</b>
+            : p.schedule.nextDue ? <b>Next: {dayDate(p.schedule.nextDue)}.</b> : <b>Not due today.</b>}
+          {' '}{p.schedule.target > 0 ? `This week: ${p.schedule.mornings} of ${p.schedule.target} planned mornings.` : ''}
+        </div>
+        <div class="small" style={{ marginTop: '4px' }}>Plan: {p.schedule.plan}.
         </div>
         <div class="small muted" style={{ marginTop: '4px' }}>Before coffee, seated, two readings averaged. The schedule and limits are in Settings.</div>
       </Card>

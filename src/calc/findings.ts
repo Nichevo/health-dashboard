@@ -130,6 +130,8 @@ const suppsLogged = (d: DayRow | undefined) => !!d && Object.values(d.supps).som
 /** One condition on one day: true, false, or null for unknown. */
 export function habitOn(day: DayRow | undefined, source: string, rule: Rule | '', value: string): boolean | null {
   if (source.startsWith('supp:') && !suppsLogged(day)) return null;
+  // Before careful logging began, a blank supplement is "don't know", not "no".
+  if (source.startsWith('supp:') && day?.f['supps.unsure'] === 1 && !day.supps[source.slice(5)]) return null;
   return matches(day, source, rule, value);
 }
 
@@ -455,6 +457,8 @@ export function moreHabits(byDate: Map<IsoDate, DayRow>, today: IsoDate, exercis
   const late = q(bed, 2 / 3, 15);
   if (early != null) add('field:oura.bedEve', 'below', early, `In bed before ${eveClock(early)}`, `went to bed before ${eveClock(early)}`);
   if (late != null && late !== early) add('field:oura.bedEve', 'at_least', late, `In bed ${eveClock(late)} or later`, `went to bed at ${eveClock(late)} or later`);
+  // In bed a while before lights out (reading, phone), once there are 20+ evenings with both taps.
+  if (vals('day.bedToLights').length >= 20) add('field:day.bedToLights', 'at_least', 45, '45+ min in bed before lights out', 'spent 45 minutes or more in bed before lights out');
   if (vals('oura.wakeOffMin').length >= 60) add('field:oura.wakeOffMin', 'below', 30, 'Up within 30 min of usual', 'woke within 30 minutes of your usual time');
   add('field:fastEnd', 'after_time', '12:00', 'First meal after 12:00', 'had your first meal after 12:00');
   const win = q(vals('day.eatHours'), 1 / 3, 0.5);

@@ -7,9 +7,7 @@ import { TOPICS } from './Trends';
 import { IconPlus } from '../ui/icons';
 import { endOf, progress } from '../calc/experiments';
 import { evaluate, VERDICT_LABEL, type Verdict } from '../calc/testEngine';
-import { evaluateAlert } from '../calc/testKinds';
-import { findingHref } from './Findings';
-import { findingNews } from './useFindings';
+import { LearnList, learnRows } from './learnRows';
 import { topicSummary } from '../calc/insightSummary';
 
 // The Insights tab: what's new first (new findings and warnings on the rise),
@@ -22,21 +20,20 @@ const VERDICT_ORDER: Record<Verdict, number> = { clear: 0, leaning: 1, early: 2,
 
 interface Row { key: string; kind: string; what: string; pill: string; tone?: 'good' | 'warn'; href: string }
 
-function NewForYou({ model, today }: { model: Model; today: string }) {
-  const rows: Row[] = findingNews(model, today).map((r) => ({
-    key: `find-${r.key}`, kind: 'New finding', what: r.name, pill: r.group === 'confirmed' ? 'Worth acting on' : 'Faded', tone: r.group === 'confirmed' ? 'good' : undefined, href: findingHref(r.key),
-  }));
-  for (const t of model.tests) {
-    if (t.kind !== 'alert' || /done|off/i.test(t.status)) continue;
-    const a = evaluateAlert(t, model.testByDate, today);
-    if (a.state === 'rising' || a.state === 'maybe') rows.push({ key: `warn-${t.id}`, kind: 'Early warning', what: t.name, pill: a.state === 'rising' ? 'Rising' : 'Maybe rising', tone: 'warn', href: `#/tests/${t.id}` });
-  }
+const WORTH_SHOWN = 3;
+
+/** The few things most worth knowing, highest importance first. */
+function WorthKnowing({ model, today }: { model: Model; today: string }) {
+  const rows = learnRows(model, today, { allFindings: true });
   if (!rows.length) return null;
+  const top = rows.slice(0, WORTH_SHOWN);
+  const more = rows.length - top.length;
   return (
-    <>
-      <div class="section-label">New for you</div>
-      <div class="card learn"><Rows rows={rows} /></div>
-    </>
+    <div class="card learn">
+      <div class="between" style={{ padding: '6px 0 2px' }}><b>Worth knowing</b><span class="small muted">top {top.length} by importance</span></div>
+      <LearnList rows={top} />
+      {more > 0 && <a class="small" href="#/tests" style={{ fontWeight: 600, padding: '10px 0 2px', display: 'block' }}>{more} more, lower importance ›</a>}
+    </div>
   );
 }
 
@@ -95,13 +92,21 @@ export function InsightsPage() {
   const { model } = useApp();
   const today = todayIso();
   const groups = ['Body', 'Food'] as const;
+  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const running = model ? model.experiments.filter((e) => !/done|stopped/i.test(e.status) && e.start <= today && endOf(e) >= today).length + model.tests.filter((t) => t.kind === 'compare' && t.start && t.start <= today && !(t.end && t.end < today)).length : 0;
+  const findings = model ? model.findings.filter((r) => !r.archivedOn && r.group === 'confirmed').length : 0;
   return (
     <div class="page" style={{ maxWidth: '900px' }}>
       <h1>Insights</h1>
       <StatusBar />
-      {model && <NewForYou model={model} today={today} />}
+      <nav class="insights-top" aria-label="Insights sections">
+        <a href="#/insights" onClick={(e) => { e.preventDefault(); jump('ins-body'); }}><b>Body</b><span>weight, sleep, heart…</span></a>
+        <a href="#/insights" onClick={(e) => { e.preventDefault(); jump('ins-food'); }}><b>Food</b><span>carbs, fasting, drinks…</span></a>
+        <a href="#/tests"><b>Tests</b><span>{running ? `${running} running · ` : ''}{findings} worth acting on</span></a>
+      </nav>
+      {model && <WorthKnowing model={model} today={today} />}
       {groups.map((g) => (
-        <div key={g} class="stack" style={{ gap: '8px' }}>
+        <div key={g} id={g === 'Body' ? 'ins-body' : 'ins-food'} class="stack" style={{ gap: '8px', scrollMarginTop: '16px' }}>
           <div class="section-label">{g}</div>
           <div class="insight-grid">
             {TOPICS.filter((t) => t.group === g).map((t) => {

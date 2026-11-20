@@ -2,7 +2,9 @@ import { useMemo, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { todayIso } from '../data/dates';
 import { isArchived, newTestId, type TestDef } from '../data/tests';
-import type { FindingRecord } from '../data/findings';
+import type { FindingRecord, OwnImportance } from '../data/findings';
+import { IMPORTANCE_LABEL, findingImportance, type Importance } from '../calc/importance';
+import { ImpBars } from '../ui/ImpBars';
 import { KIND_LABEL, MAX_ACTIVE_PAIRS, bestCutoff, buildUpWeeks, cutoffs, type Cutoff, chanceCount, confounder, doseCurve, habitEffects, habitKey, kindOfKey, mostGainBy, prepare, readPair, starterPairs, suggestPairs, type Effect, type Finding, type FindingKind, type FindingsResult, type Habit } from '../calc/findings';
 import { amountText, atLeast, pct, sizeText } from '../calc/effect';
 import { thenAndNow } from '../calc/answers';
@@ -107,9 +109,9 @@ function FindingCard({ f, onArchive, also = [] }: { f: Finding; onArchive: (f: F
 }
 
 const FILTER_KEY = 'hd.findings.filter';
-interface Filter { measure: string; habit: string; kind: FindingKind | ''; way: 'all' | 'helps' | 'hurts' }
+interface Filter { measure: string; habit: string; kind: FindingKind | ''; way: 'all' | 'helps' | 'hurts'; imp?: Importance | '' }
 function loadFilter(): Filter {
-  try { const v = JSON.parse(localStorage.getItem(FILTER_KEY) ?? 'null'); if (v && typeof v === 'object') return { measure: v.measure ?? '', habit: v.habit ?? '', kind: v.kind ?? '', way: v.way ?? 'all' }; } catch { /* none saved */ }
+  try { const v = JSON.parse(localStorage.getItem(FILTER_KEY) ?? 'null'); if (v && typeof v === 'object') return { measure: v.measure ?? '', habit: v.habit ?? '', kind: v.kind ?? '', way: v.way ?? 'all', imp: v.imp ?? '' }; } catch { /* none saved */ }
   return { measure: '', habit: '', kind: '', way: 'all' };
 }
 
@@ -117,19 +119,20 @@ function loadFilter(): Filter {
 function FilterBar({ flt, setFlt, findings, pairs, shown }: { flt: Filter; setFlt: (f: Filter) => void; findings: Finding[]; pairs: TestDef[]; shown: number }) {
   const measures = MEASURE_CATS.filter((c) => findings.some((f) => measureCat(f.outcome) === c) || pairs.some((t) => measureCat(t.outcome) === c));
   const habits = HABIT_CATS.filter((c) => findings.some((f) => habitCat(f.habit.source) === c) || pairs.some((t) => habitCat(t.testSource) === c || habitCat(t.andSource ?? '') === c));
-  const on = !!(flt.measure || flt.habit || flt.kind || flt.way !== 'all');
+  const on = !!(flt.measure || flt.habit || flt.kind || flt.imp || flt.way !== 'all');
   const kinds = (Object.keys(KIND_LABEL) as FindingKind[]).filter((k) => findings.some((f) => f.kind === k));
   const chip = (label: string, pressed: boolean, click: () => void) => <button key={label} class="chip" aria-pressed={pressed ? 'true' : 'false'} onClick={click}>{label}</button>;
   return (
     <div class="card stack filter-bar" style={{ gap: '8px' }}>
       {kinds.length > 1 && <div class="filter-row"><span class="filter-label">Kind</span><div class="chips">{kinds.map((k) => chip(KIND_LABEL[k], flt.kind === k, () => setFlt({ ...flt, kind: flt.kind === k ? '' : k })))}</div></div>}
+      <div class="filter-row"><span class="filter-label">Importance</span><div class="chips">{(['high', 'medium', 'low'] as Importance[]).map((k) => chip(IMPORTANCE_LABEL[k], flt.imp === k, () => setFlt({ ...flt, imp: flt.imp === k ? '' : k })))}</div></div>
       <div class="filter-row"><span class="filter-label">Measure</span><div class="chips">{measures.map((c) => chip(c, flt.measure === c, () => setFlt({ ...flt, measure: flt.measure === c ? '' : c })))}</div></div>
       <div class="filter-row"><span class="filter-label">Habit</span><div class="chips">{habits.map((c) => chip(c, flt.habit === c, () => setFlt({ ...flt, habit: flt.habit === c ? '' : c })))}</div></div>
       <div class="between" style={{ gap: '8px', flexWrap: 'wrap' }}>
         <div class="seg" role="group" aria-label="Direction">
           {([['all', 'All'], ['helps', 'Helps'], ['hurts', 'Worse']] as const).map(([k, l]) => <button key={k} aria-pressed={flt.way === k ? 'true' : 'false'} onClick={() => setFlt({ ...flt, way: k })}>{l}</button>)}
         </div>
-        {on && <span class="small muted">{shown} shown · <button class="link-btn" onClick={() => setFlt({ measure: '', habit: '', kind: '', way: 'all' })}>Clear</button></span>}
+        {on && <span class="small muted">{shown} shown · <button class="link-btn" onClick={() => setFlt({ measure: '', habit: '', kind: '', way: 'all', imp: '' })}>Clear</button></span>}
       </div>
     </div>
   );
@@ -151,7 +154,9 @@ export function FindingsTab() {
   const archivedAll = model.findings.filter((r) => r.archivedOn);
   const keyOk = (sources: string[], outcome: string) =>
     (!flt.measure || measureCat(outcome) === flt.measure) && (!flt.habit || sources.some((x) => habitCat(x) === flt.habit));
-  const fOk = (f: Finding) => (!flt.kind || f.kind === flt.kind) && keyOk([f.habit.source, ...(f.habit.and ? [f.habit.and.source] : [])], f.outcome) && (flt.way === 'all' || (f.group !== 'focus' && f.helps === (flt.way === 'helps')));
+  const recBy = new Map(model.findings.map((r) => [r.key, r]));
+  const impOf = (f: Finding) => findingImportance(f.key, f.group === 'focus' ? '' : f.group, recBy.get(f.key)?.importance, model.settings).level;
+  const fOk = (f: Finding) => (!flt.imp || impOf(f) === flt.imp) && (!flt.kind || f.kind === flt.kind) && keyOk([f.habit.source, ...(f.habit.and ? [f.habit.and.source] : [])], f.outcome) && (flt.way === 'all' || (f.group !== 'focus' && f.helps === (flt.way === 'helps')));
   const archived = new Map(archivedAll.filter((r) => { const k = keyParts(r.key.replace('~build>', '>')); return keyOk(k.sources, k.outcome) && flt.way === 'all' && (!flt.kind || kindOfKey(r.key) === flt.kind); }).map((r) => [r.key, r]));
   const archivedKeys = new Set(archivedAll.map((r) => r.key));
   const liveAll = result.findings.filter((f) => !archivedKeys.has(f.key));
@@ -162,7 +167,7 @@ export function FindingsTab() {
   for (const f of liveAll) if (f.group === 'confirmed' || f.group === 'building' || f.group === 'small') byHabit.set(hk(f), [...(byHabit.get(hk(f)) ?? []), f]);
   const alsoFor = (f: Finding) => (byHabit.get(hk(f)) ?? []).filter((x) => x.key !== f.key);
   const by = (g: Finding['group']) => live.filter((f) => f.group === g);
-  const filtered = !!(flt.measure || flt.habit || flt.kind || flt.way !== 'all');
+  const filtered = !!(flt.measure || flt.habit || flt.kind || flt.imp || flt.way !== 'all');
   const building = by('building');
   const shownBuilding = more ? building : building.slice(0, 8);
   const history = model.tests.filter((t) => t.kind === 'history' && !isArchived(t));
@@ -213,7 +218,7 @@ export function FindingsTab() {
   return (
     <>
       <Glance result={result} live={liveAll} model={model} kind={flt.kind} onKind={(k) => setFlt({ ...flt, kind: flt.kind === k ? '' : k })} />
-      {filtered && <div class="banner small between" style={{ gap: '8px' }}><span>Filters on: showing {live.length} of {liveAll.length} findings.</span><button class="link-btn" onClick={() => setFlt({ measure: '', habit: '', kind: '', way: 'all' })}>Show all</button></div>}
+      {filtered && <div class="banner small between" style={{ gap: '8px' }}><span>Filters on: showing {live.length} of {liveAll.length} findings.</span><button class="link-btn" onClick={() => setFlt({ measure: '', habit: '', kind: '', way: 'all', imp: '' })}>Show all</button></div>}
       <MovedNote records={model.findings} />
       <div class="small muted">Natural tests, checked by the app every day over all your years, in three kinds: <b>Day to day</b> (a habit on a day vs days without it), <b>Your body</b> (starting from last night's sleep, HRV or a stressful day) and <b>Build-up</b> (weeks of doing something regularly, read around each time you started or stopped). Each card leads with <b>how big</b> the change is, then two chances: that there's <b>any effect</b>, and that it's at least the <b>smallest change you'd notice</b> (set per measure in Settings). <b>Worth acting on</b> needs 80%+ on the second, holding in two separate periods.</div>
       <FilterBar flt={flt} setFlt={setFlt} findings={liveAll} pairs={pairsAll} shown={live.length} />
@@ -435,6 +440,36 @@ export function PairView({ t }: { t: TestDef }) {
   );
 }
 
+/** How much this matters, worked out, with your own say (saved in the Findings tab). */
+function ImportanceCard({ model, f, rec }: { model: Model; f: Finding; rec: FindingRecord | undefined }) {
+  const { saveFindings, toast } = useApp();
+  const [busy, setBusy] = useState(false);
+  const own = rec?.importance ?? '';
+  const imp = findingImportance(f.key, f.group, own, model.settings);
+  const auto = findingImportance(f.key, f.group, '', model.settings);
+  const set = async (v: OwnImportance) => {
+    setBusy(true);
+    try {
+      await saveFindings([{ key: f.key, name: rec?.name || findingName(f), group: rec?.group ?? f.group, since: rec?.since, sure: rec?.sure ?? f.sure, archivedOn: rec?.archivedOn, method: rec?.method, before: rec?.before, movedOn: rec?.movedOn, importance: v }]);
+      toast(v === 'mine' ? 'Marked as mattering to you' : v === 'low' ? 'Marked not important' : 'Back to automatic');
+    } catch (e) { toast((e as Error).message); }
+    setBusy(false);
+  };
+  const chip = (v: OwnImportance, label: string) => <button type="button" class="chip" disabled={busy} aria-pressed={own === v ? 'true' : 'false'} onClick={() => set(v)}>{label}</button>;
+  return (
+    <div class="card stack" style={{ gap: '8px' }}>
+      <div class="between"><h2 style={{ margin: 0 }}>Importance</h2><span class="row" style={{ gap: '8px' }}><ImpBars level={imp.level} /><b>{IMPORTANCE_LABEL[imp.level]}</b></span></div>
+      <div class="imp-why small">
+        <span>How sure and how big</span><b>{auto.why.sureBig}</b>
+        <span>About a goal or a main measure</span><b>{auto.why.main ? 'Yes' : 'No'}</b>
+        <span>Something you can change</span><b>{auto.why.change ? 'Yes' : 'No'}</b>
+      </div>
+      <div class="chips" role="group" aria-label="Your say">{chip('', `Automatic (${IMPORTANCE_LABEL[auto.level].toLowerCase()})`)}{chip('mine', 'Matters to me')}{chip('low', 'Not important')}</div>
+      <div class="small muted">High ones show on Today and at the top of Insights. "Not important" keeps it here, just off Today and the top of Insights.</div>
+    </div>
+  );
+}
+
 export function FindingDetail({ k }: { k: string }) {
   const { model, saveFindings, toast } = useApp();
   const result = useFindings();
@@ -480,6 +515,7 @@ export function FindingDetail({ k }: { k: string }) {
         <div class="title">{focus ? 'Natural days can’t tell' : `${sizeText(f.gap, f.unit)} ${lc(f.outcomeLabel)}`}</div>
         <div class="line"><AnswerText text={findingLine(f)} />{!focus && <> Most likely between <b>{sizeText(f.lo, f.unit)}</b> and <b>{sizeText(f.hi, f.unit)}</b>.</>}</div>
       </div>
+      <ImportanceCard model={model} f={f} rec={rec} />
       {!focus && (
         <div class="card stack">
           <h2 style={{ margin: 0 }}>How sure, by size</h2>

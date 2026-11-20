@@ -242,6 +242,8 @@ export interface TodayRow {
   from?: string[];
   /** Ticked in Tracking but no log row: the usual amount is assumed. */
   xOnly: boolean;
+  /** An extra dose at a time of day this supplement isn't usually taken. */
+  extra?: boolean;
 }
 
 export interface TodayView {
@@ -278,14 +280,18 @@ export function todayView(items: SuppItem[], log: SuppTake[], day: DayRow | unde
       later.push({ item, next: d.next });
       continue;
     }
-    for (const slot of item.slots) {
-      const inSlot = mine.filter((t) => slotOf(t.slot) === slot);
-      const owns = inSlot.length ? inSlot : item.slots.length === 1 ? mine : [];
+    // Extra doses at other times of day get a row of their own in that slot.
+    const extraSlots = [...new Set(mine.filter((t) => knownSlot(t.slot) && !item.slots.includes(slotOf(t.slot))).map((t) => slotOf(t.slot)))];
+    for (const slot of [...item.slots, ...extraSlots]) {
+      const inSlot = mine.filter((t) => knownSlot(t.slot) && slotOf(t.slot) === slot);
+      // Takes with no recognisable time of day belong to a once-a-day supplement's one slot.
+      const owns = inSlot.length ? inSlot : item.slots.length === 1 && !extraSlots.includes(slot) ? mine.filter((t) => !knownSlot(t.slot)) : [];
       // Several takes in one slot (say, two bottles that both hold it) add up when the units match.
       const own = owns[0];
       const sum = owns.length > 1 && owns.every((t) => t.amount != null && t.unit === own.unit) ? Math.round(owns.reduce((s, t) => s + (t.amount ?? 0), 0) * 1000) / 1000 : null;
       const taken = !!own || (x && !mine.length);
       const row: TodayRow = { item, slot, taken, amount: sum ?? own?.amount ?? item.usual, unit: own?.unit || item.unit, take: own, xOnly: taken && !own };
+      if (!item.slots.includes(slot)) row.extra = true;
       const from = [...new Set(owns.map((t) => t.bottle ?? '').filter(Boolean))];
       if (from.length > 1) row.from = from;
       if (!slots.has(slot)) slots.set(slot, []);
@@ -303,6 +309,12 @@ export function todayView(items: SuppItem[], log: SuppTake[], day: DayRow | unde
     warnings: pairWarnings(items, takenNames),
   };
 }
+
+/** Whether a log row's Slot text names one of the slots (Morning, Lunch, Bed…). */
+export const knownSlot = (s: string) => {
+  const t = s.trim().toLowerCase();
+  return !!t && SLOT_ORDER.some((k) => SLOT_LABEL[k].toLowerCase() === t || k === t);
+};
 
 /** The slot a log row's Slot text names. */
 export function slotOf(s: string): Slot {
