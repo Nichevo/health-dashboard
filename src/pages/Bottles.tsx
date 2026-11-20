@@ -37,13 +37,15 @@ export function BottlesPage({ model }: { model: Model }) {
   const [waiting, setWaiting] = useState(0);
   const [round, setRound] = useState(0);
   const [asking, setAsking] = useState(false);
+  const [moving, setMoving] = useState<{ done: number; of: number } | null>(null);
   useEffect(() => onDriveState(() => setNeed(driveState.need)), []);
   // Photos only on this device (taken before Drive, or offline) upload here.
   const ids = model.supps.bottles.map((b) => b.id);
   useEffect(() => {
     let live = true;
-    void photoStore.sync(ids).then((r) => {
+    void photoStore.sync(ids, (done, of) => { if (live) setMoving(of > 0 && done < of ? { done, of } : null); }).then((r) => {
       if (!live) return;
+      setMoving(null);
       setWaiting(r.waiting);
       if (r.uploaded) toast(`${r.uploaded} photo${r.uploaded === 1 ? '' : 's'} saved to your Google Drive`);
     });
@@ -67,6 +69,7 @@ export function BottlesPage({ model }: { model: Model }) {
           <button class="btn primary" disabled={asking} onClick={allow}>{asking ? 'Opening Google…' : need ? 'Allow Google Drive' : 'Upload now'}</button>
         </div>
       )}
+      {moving && <div class="banner small">Saving photos to your Google Drive: {moving.done} of {moving.of}. Keep this screen open until it's done.</div>}
       <a class="btn primary" href="#/supplements/bottles/new" style={{ textAlign: 'center' }}>New bottle</a>
       {!model.supps.bottles.length && (
         <div class="card small muted">
