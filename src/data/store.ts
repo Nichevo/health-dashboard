@@ -1,5 +1,5 @@
 import { del, get, set, update } from 'idb-keyval';
-import { SheetsError, addTab, append, batchGet, batchUpdateValues, ensureColumns, rowFromRange, sheetTitles, tab, titlesAndText } from '../google/sheets';
+import { SheetsError, addTab, append, batchGet, batchUpdateValues, ensureColumns, rowFromRange, sheetTitles, tab } from '../google/sheets';
 import type { IsoDate } from './dates';
 import { buildHeaderMap, type HeaderMap } from './headers';
 import { SETTINGS_TAB, defaultSettingsRows, parseSettings, type Settings } from './settings';
@@ -83,6 +83,8 @@ export interface Snapshot {
   levelRows?: unknown[][];
   exLogRows?: unknown[][];
   tabs: string[];
+  /** When the tab list was last read from Google (it is reused for 10 minutes). */
+  tabsReadAt?: number;
 }
 
 export interface OuraModel {
@@ -473,25 +475,31 @@ function extraRanges(names: ReturnType<typeof parseSettings>['tabs'], tabs: stri
 }
 
 /**
- * Downloads everything the app shows. Two requests in the usual case: the tab
- * names with the Tracking header text, then every tab's values in one batch.
+ * Downloads everything the app shows. Usually two requests: the Tracking
+ * header text, then every tab's values in one batch. The tab list is read
+ * again (a third request) when it is over 10 minutes old or a tab has gone.
  * The batch uses the tab names Settings held last time; if Settings now names
- * a tab that wasn't read, a third request fetches just those.
+ * a tab that wasn't read, one more request fetches just those.
  */
 export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
-  let first: { titles: string[]; values: string[][] };
-  try {
-    first = await titlesAndText(sheetId, TRACKING_TAB, `1:${HEADER_ROWS}`);
-  } catch (e) {
-    // A range on a missing tab is a 400: say which tab is missing.
-    if (e instanceof SheetsError && e.status === 400 && !(await sheetTitles(sheetId)).includes(TRACKING_TAB)) {
-      throw new Error(`The sheet has no "${TRACKING_TAB}" tab.`);
-    }
-    throw e;
-  }
-  const tabs = await ensureAppTabs(sheetId, first.titles);
-  const header = { values: first.values };
   const prev = await cachedSnapshot();
+  // The tab list rarely changes, so a recent one is reused. If a tab it names
+  // has gone, Google answers 400 and the list is read again.
+  const recent = !!prev?.tabs?.length && Date.now() - (prev.tabsReadAt ?? 0) < TABS_FRESH_MS;
+  try {
+    if (recent) return await readAll(sheetId, prev, prev!.tabs, prev!.tabsReadAt!);
+  } catch (e) {
+    if (!(e instanceof SheetsError && e.status === 400)) throw e;
+  }
+  return readAll(sheetId, prev, await ensureAppTabs(sheetId), Date.now());
+}
+
+/** How long a tab list read from Google is trusted before it is read again. */
+const TABS_FRESH_MS = 10 * 60_000;
+
+async function readAll(sheetId: string, prev: Snapshot | undefined, tabs: string[], tabsReadAt: number): Promise<Snapshot> {
+  if (!tabs.includes(TRACKING_TAB)) throw new Error(`The sheet has no "${TRACKING_TAB}" tab.`);
+  const [header] = await batchGet(sheetId, [`${tab(TRACKING_TAB)}!1:${HEADER_ROWS}`], 'FORMATTED_VALUE');
   const guessed = extraRanges(parseSettings(prev?.settingsRows ?? []).tabs, tabs);
   const [tracking, settings, tests, ...guessedGot] = await batchGet(sheetId, [
     `${tab(TRACKING_TAB)}!A1:ZZ`,
@@ -539,6 +547,7 @@ export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
     levelRows: present.includes(names.exerciseLevels) ? rowsOf(names.exerciseLevels) : [],
     exLogRows: present.includes(names.exerciseLog) ? rowsOf(names.exerciseLog) : [],
     tabs,
+    tabsReadAt,
   };
   await set(CACHE_KEY, snapshot).catch(() => {});
   return snapshot;
