@@ -133,12 +133,24 @@ export function SetupPage() {
         <div class="card stack">
           <h2>This device</h2>
           <div class="small muted">Install: in Chrome on Android choose "Add to Home screen"; on iPad use Share › Add to Home Screen.</div>
+          {/android/i.test(navigator.userAgent) && (
+            <div class="stack" style={{ gap: '6px' }}>
+              <a class="btn primary" href={androidConnectLink(config.healthSheetId)}>Connect Android app</a>
+              <div class="small muted">For the home-screen widgets and pull-down tiles. Install the Health Android app first; this sends it your dashboard's address and sheet, nothing else.</div>
+            </div>
+          )}
           <button class="btn" onClick={forget}>Sign out and remove data from this device</button>
           <div class="small muted">App version: built {BUILT}</div>
         </div>
       )}
     </div>
   );
+}
+
+/** Opens the Android app's setup with this dashboard's address and sheet (never typed, never built into the app). */
+export function androidConnectLink(sheetId: string): string {
+  const q = `host=${encodeURIComponent(location.host)}&sheet=${encodeURIComponent(sheetId)}`;
+  return `intent://connect?${q}#Intent;scheme=healthdash;package=app.healthdash;end`;
 }
 
 function SheetPicker({ onPick }: { onPick: (id: string) => void }) {

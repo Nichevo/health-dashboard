@@ -1,0 +1,100 @@
+package app.healthdash
+
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * What the phone keeps between runs, in the app's private storage:
+ * the dashboard address, the sheet ID, the last state read from the sheet,
+ * the Settings values the widgets use, and taps waiting to be sent.
+ * No health history is kept here, only today's totals and the current fast.
+ */
+class Store(context: Context) {
+    private val p: SharedPreferences = context.getSharedPreferences("healthdash", Context.MODE_PRIVATE)
+
+    var host: String?
+        get() = p.getString("host", null)
+        set(v) = p.edit().putString("host", v).apply()
+
+    var sheetId: String?
+        get() = p.getString("sheet", null)
+        set(v) = p.edit().putString("sheet", v).apply()
+
+    val connected: Boolean get() = !host.isNullOrBlank() && !sheetId.isNullOrBlank()
+
+    var state: State
+        get() = p.getString("state", null)?.let { runCatching { State.fromJson(JSONObject(it)) }.getOrNull() } ?: State()
+        set(v) = p.edit().putString("state", v.toJson().toString()).apply()
+
+    var settings: Map<String, String>
+        get() {
+            val o = p.getString("settings", null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return emptyMap()
+            return o.keys().asSequence().associateWith { o.optString(it) }
+        }
+        set(v) = p.edit().putString("settings", JSONObject(v).toString()).apply()
+
+    /** Ongoing fast notification while fasting (on by default). */
+    var ongoingFast: Boolean
+        get() = p.getBoolean("ongoing_fast", true)
+        set(v) = p.edit().putBoolean("ongoing_fast", v).apply()
+
+    // ---------- taps waiting to reach the sheet ----------
+
+    @Synchronized
+    fun pending(): List<Op> {
+        val a = p.getString("ops", null)?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return emptyList()
+        return (0 until a.length()).mapNotNull { Op.fromJson(a.getJSONObject(it)) }
+    }
+
+    @Synchronized
+    fun enqueue(op: Op) {
+        val a = p.getString("ops", null)?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
+        a.put(op.toJson())
+        p.edit().putString("ops", a.toString()).commit()
+    }
+
+    /** Removes the first queued op if it is still `op` (it was sent). */
+    @Synchronized
+    fun dequeue(op: Op) {
+        val list = pending().toMutableList()
+        val i = list.indexOfFirst { it.id == op.id }
+        if (i >= 0) list.removeAt(i)
+        p.edit().putString("ops", JSONArray(list.map { it.toJson() }).toString()).commit()
+    }
+
+    fun forget() {
+        p.edit().clear().apply()
+    }
+}
+
+/** A tap made on the phone, kept until it is written to the sheet. Times are sheet serials. */
+sealed class Op(val id: String) {
+    class Drink(id: String, val at: Double, val name: String, val ml: Int) : Op(id)
+    class FastStart(id: String, val at: Double, val target: Double?) : Op(id)
+    class FastEnd(id: String, val start: Double, val at: Double, val brokeWith: String, val target: Double?) : Op(id)
+
+    fun toJson(): JSONObject = JSONObject().put("id", id).apply {
+        when (val o = this@Op) {
+            is Drink -> put("kind", "drink").put("at", o.at).put("name", o.name).put("ml", o.ml)
+            is FastStart -> put("kind", "fastStart").put("at", o.at).put("target", o.target ?: JSONObject.NULL)
+            is FastEnd -> put("kind", "fastEnd").put("start", o.start).put("at", o.at).put("brokeWith", o.brokeWith).put("target", o.target ?: JSONObject.NULL)
+        }
+    }
+
+    companion object {
+        fun newId(): String = java.util.UUID.randomUUID().toString()
+
+        fun fromJson(o: JSONObject): Op? {
+            val id = o.optString("id")
+            val target = if (o.isNull("target")) null else o.optDouble("target")
+            return when (o.optString("kind")) {
+                "drink" -> Drink(id, o.getDouble("at"), o.getString("name"), o.getInt("ml"))
+                "fastStart" -> FastStart(id, o.getDouble("at"), target)
+                "fastEnd" -> FastEnd(id, o.getDouble("start"), o.getDouble("at"), o.optString("brokeWith", "Food"), target)
+                else -> null
+            }
+        }
+    }
+}

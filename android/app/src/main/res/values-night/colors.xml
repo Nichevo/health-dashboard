@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_bg">#1F2735</color>
+    <color name="widget_fg">#E7EBF2</color>
+    <color name="widget_muted">#9AA5B6</color>
+    <color name="fast">#F0A060</color>
+    <color name="fast_soft">#3A2614</color>
+    <color name="water">#5FC0EA</color>
+    <color name="water_soft">#132E3B</color>
+    <color name="good">#6BCB97</color>
+    <color name="chip_bg">#1E2B45</color>
+    <color name="chip_fg">#7FA5F2</color>
+</resources>
