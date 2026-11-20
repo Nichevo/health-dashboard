@@ -242,7 +242,7 @@ export const LAGS = [2, 3];
 /** What the weeks after a life event are read against (plain values). */
 export const EVENT_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'readiness_next', 'stress_same', 'steps_same'];
 /** What a body state is read against: the rest of that day, that night and next morning. */
-export const BODY_OUTCOMES = ['stress_same', 'daytime_hr_same', 'steps_same', 'walk_same', 'net_carbs_same', 'kcal_same', 'sleep_score_night', 'sleep_hours_night', 'hrv_night', 'weight_change_next', 'ketosis_next'];
+export const BODY_OUTCOMES = ['stress_same', 'daytime_hr_same', 'steps_same', 'walk_same', 'net_carbs_same', 'kcal_same', 'caffeine_same', 'caffeine_next', 'alcohol_same', 'sleep_score_night', 'sleep_hours_night', 'hrv_night', 'weight_change_next', 'ketosis_next'];
 /** What build-ups are read against: slow-moving measures, as plain values (not trend-adjusted). */
 export const BUILDUP_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'awake_night', 'stress_same', 'readiness_next', 'ketosis_next', 'check_eczema_next'];
 export const FINDING_OUTCOMES = [...new Set([...DAILY_OUTCOMES, ...BODY_OUTCOMES, ...BUILDUP_OUTCOMES, ...LATER_OUTCOMES, ...EVENT_OUTCOMES])];
@@ -384,6 +384,9 @@ const BODY_SKIP: Record<string, string[]> = {
   'field:fast.hours': ['fast_hours_same'],
   'field:day.eatHours': ['fast_hours_same'],
   'field:ketosis': ['ketosis_same', 'ketosis_next', 'ketosis_2'],
+  'field:drink.caffeineMg': ['caffeine_same', 'caffeine_next', 'caffeine_bed_same'],
+  'field:drink.caffeineBed': ['caffeine_same', 'caffeine_next', 'caffeine_bed_same'],
+  'field:drink.alcoholDay': ['alcohol_same'],
 };
 /** Outcomes a habit isn't read against. Glucose habits skip every glucose outcome. */
 export const skipFor = (source: string): string[] => (source.startsWith('field:glucose.') ? ['glucose_avg_same', 'glucose_in_range_same', 'glucose_high_same', 'glucose_low_same'] : BODY_SKIP[source] ?? []);
@@ -474,6 +477,8 @@ export function moreHabits(byDate: Map<IsoDate, DayRow>, today: IsoDate, exercis
   // Drinks: a high-caffeine day (your top third), an alcohol day, reaching the drinks goal.
   const caf = q(vals('drink.caffeineMg'), 2 / 3, 50);
   if (caf != null && caf > 0) add('field:drink.caffeineMg', 'at_least', caf, `Caffeine ${caf} mg+`, `had ${caf} mg of caffeine or more`);
+  const bedCaf = q(vals('drink.caffeineBed'), 2 / 3, 10);
+  if (bedCaf != null && bedCaf > 0) add('field:drink.caffeineBed', 'at_least', bedCaf, `Caffeine at bedtime ${bedCaf} mg+`, `still had ${bedCaf} mg of caffeine active at bedtime`);
   if (days.filter((d) => d.date >= from && d.f['drink.alcoholDay'] === 1).length >= 5) add('field:drink.alcoholDay', 'marked', '', 'Alcohol day', 'had alcohol');
   if (vals('drink.goal').length >= 30) add('field:drink.goal', 'marked', '', 'Reached drinks goal', 'reached your drinks goal');
   add('dow:weekend', 'marked', '', 'Weekend', 'it was a weekend');

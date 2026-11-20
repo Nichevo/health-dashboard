@@ -93,18 +93,20 @@ export async function addTab(id: string, title: string): Promise<void> {
   });
 }
 
-/** Makes a tab at least `columns` wide, so writes past its last column don't fail. */
-export async function ensureColumns(id: string, title: string, columns: number): Promise<void> {
-  const r = await call<{ sheets: { properties: { sheetId: number; title: string; gridProperties?: { columnCount?: number } } }[] }>(
-    `${BASE}/${encodeURIComponent(id)}?${q({ fields: 'sheets.properties(sheetId,title,gridProperties.columnCount)' })}`,
+/** Makes a tab at least `columns` wide (and `rows` tall), so writes past its edge don't fail. */
+export async function ensureColumns(id: string, title: string, columns: number, rows = 0): Promise<void> {
+  const r = await call<{ sheets: { properties: { sheetId: number; title: string; gridProperties?: { columnCount?: number; rowCount?: number } } }[] }>(
+    `${BASE}/${encodeURIComponent(id)}?${q({ fields: 'sheets.properties(sheetId,title,gridProperties(columnCount,rowCount))' })}`,
   );
   const p = r.sheets.find((s) => s.properties.title === title)?.properties;
-  const have = p?.gridProperties?.columnCount ?? 0;
-  if (!p || have >= columns) return;
-  await call(`${BASE}/${encodeURIComponent(id)}:batchUpdate`, {
-    method: 'POST',
-    body: JSON.stringify({ requests: [{ appendDimension: { sheetId: p.sheetId, dimension: 'COLUMNS', length: columns - have } }] }),
-  });
+  if (!p) return;
+  const haveC = p.gridProperties?.columnCount ?? 0;
+  const haveR = p.gridProperties?.rowCount ?? 0;
+  const requests: unknown[] = [];
+  if (haveC < columns) requests.push({ appendDimension: { sheetId: p.sheetId, dimension: 'COLUMNS', length: columns - haveC } });
+  if (haveR < rows) requests.push({ appendDimension: { sheetId: p.sheetId, dimension: 'ROWS', length: rows - haveR } });
+  if (!requests.length) return;
+  await call(`${BASE}/${encodeURIComponent(id)}:batchUpdate`, { method: 'POST', body: JSON.stringify({ requests }) });
 }
 
 /** Pulls the spreadsheet ID out of a pasted Google Sheets link (or returns a bare ID). */

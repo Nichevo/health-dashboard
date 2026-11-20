@@ -58,6 +58,10 @@ export const OUTCOMES: OutcomeDef[] = [
   { id: 'walk_same', label: 'Walking minutes that day', better: 'higher', unit: 'min', value: (b, d) => numAt(b, d, 'oura.walkMin') },
   // From the food tabs (merged into each day as food.* and drink.*).
   { id: 'net_carbs_same', label: 'Net carbs that day', better: 'lower', unit: 'g', value: (b, d) => numAt(b, d, 'food.netCarbs') },
+  { id: 'caffeine_same', label: 'Caffeine that day', better: 'lower', unit: 'mg', value: (b, d) => numAt(b, d, 'drink.caffeineMg') },
+  { id: 'caffeine_next', label: 'Caffeine next day', better: 'lower', unit: 'mg', value: (b, d) => numAt(b, addDays(d, 1), 'drink.caffeineMg') },
+  { id: 'caffeine_bed_same', label: 'Caffeine still active at bedtime', better: 'lower', unit: 'mg', value: (b, d) => numAt(b, d, 'drink.caffeineBed') },
+  { id: 'alcohol_same', label: 'Alcohol that day (standard drinks)', better: 'lower', value: (b, d) => numAt(b, d, 'drink.alcohol') },
   { id: 'histamine_same', label: 'Histamine points that day', better: 'lower', value: (b, d) => numAt(b, d, 'histamine') },
   { id: 'fodmap_same', label: 'FODMAP points that day', better: 'lower', value: (b, d) => numAt(b, d, 'fodmap') },
   { id: 'kcal_same', label: 'Calories that day (FatSecret)', better: 'lower', unit: 'kcal', value: (b, d) => numAt(b, d, 'food.kcal') },
@@ -110,6 +114,7 @@ export const FOOD_SOURCES: { key: string; label: string; kind: 'flag' | 'number'
   { key: 'drink.lastCoffee', label: 'Last coffee time (My Water)', kind: 'time' },
   { key: 'drink.lateTeaMl', label: 'Tea from 7 pm, ml (My Water)', kind: 'number' },
   { key: 'drink.caffeineMg', label: 'Caffeine, mg (drinks)', kind: 'number' },
+  { key: 'drink.caffeineBed', label: 'Caffeine still active at bedtime, mg', kind: 'number' },
   { key: 'drink.alcohol', label: 'Alcohol, standard drinks', kind: 'number' },
   { key: 'drink.alcoholDay', label: 'Alcohol day', kind: 'flag' },
   { key: 'drink.goal', label: 'Reached drinks goal', kind: 'flag' },

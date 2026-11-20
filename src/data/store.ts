@@ -28,7 +28,8 @@ import type { LevelChange } from '../calc/levels';
 import { parseDrinks, parseFoodDaily, parseFoodEntries, parsePlan, parsePortionFeed, parseScoreFeed, type Drink, type FoodDay, type FoodEntry, type PlanItem, type PortionDay, type PortionPattern, type ScoreGroupDay } from './food';
 import { CREAM_COFFEE, FULL_DAY_KCAL, containerByDay, drinksByDay, eveningMin, fastHours, toMin, usualPortions } from '../calc/food';
 import { groupOf } from './food';
-import { DRINK_COLUMNS, caffeineOf, drinkRow, keyOf as drinkKey, stdDrinksOf, type DrinkOp, type DrinkRules, type NewDrink } from './drinks';
+import { mergeDrinks, type DrinkMerge, type ImportedDrink } from './drinkImport';
+import { DRINK_COLUMNS, caffeineLeft, caffeineOf, drinkRow, keyOf as drinkKey, stdDrinksOf, type DrinkOp, type DrinkRules, type NewDrink } from './drinks';
 import { addDays } from './dates';
 import { TESTS_TAB, TEST_COLUMNS, parseTests, testToRow, type TestDef } from './tests';
 import { FINDINGS_TAB, FINDING_COLUMNS, findingToRow, parseFindings, type FindingRecord } from './findings';
@@ -407,6 +408,10 @@ function mergeFood(days: DayRow[], food: FoodModel, bigDayKcal: number, rules?: 
   const overUsual = new Set(food.portions.filter((p) => groupOf(p.food, food.patterns) !== CREAM_COFFEE && usual.has(p.food) && p.kcal > 1.5 * usual.get(p.food)!).map((p) => p.date));
   const lateTea = new Map<IsoDate, number>();
   for (const x of food.drinks) if (x.kind === 'Tea' && (toMin(x.time) ?? 0) >= 19 * 60) lateTea.set(x.date, (lateTea.get(x.date) ?? 0) + x.ml);
+  // Caffeine still active at bedtime, from each drink's time and a 5 h half-life.
+  const bedMin = rules ? toMin(rules.bedtime) : null;
+  const caffeineBed = new Map<IsoDate, { time: string | null; caffeine: number }[]>();
+  for (const x of food.drinks) if (x.caffeine) caffeineBed.set(x.date, [...(caffeineBed.get(x.date) ?? []), { time: x.time, caffeine: x.caffeine }]);
   for (const d of days) {
     const fh = fastHours(d);
     if (fh != null) d.f['fast.hours'] = fh;
@@ -431,6 +436,7 @@ function mergeFood(days: DayRow[], food: FoodModel, bigDayKcal: number, rules?: 
     if (dr) {
       Object.assign(d.f, { 'drink.totalMl': dr.total, 'drink.coffeeMl': dr.coffee, 'drink.lateMl': dr.after20, 'drink.lastCoffee': dr.lastCoffee, 'drink.lateTeaMl': lateTea.get(d.date) ?? 0 });
       Object.assign(d.f, { 'drink.caffeineMg': dr.caffeine, 'drink.alcohol': dr.alcohol, 'drink.alcoholDay': dr.alcohol > 0 ? 1 : 0 });
+      if (bedMin != null) d.f['drink.caffeineBed'] = caffeineLeft(caffeineBed.get(d.date) ?? [], bedMin);
       // Goal days count only once the day is over.
       if (rules && d.date < todayIso()) d.f['drink.goal'] = dr.total >= rules.goalMl ? 1 : 0;
     }
@@ -1189,6 +1195,26 @@ export async function saveDrinkBackfill(sheetId: string, model: Model): Promise<
   await ensureColumns(sheetId, model.settings.tabs.drinks, DRINK_COLUMNS.length);
   await batchUpdateValues(sheetId, writes);
   return true;
+}
+
+/** Adds the drinks from a water-app export that aren't in the drinks tab yet, and puts the tab in date order. */
+export async function importDrinks(sheetId: string, model: Model, imported: ImportedDrink[]): Promise<DrinkMerge> {
+  const name = await ensureDrinkTab(sheetId, model);
+  const [cur] = await batchGet(sheetId, [`${tab(name)}!A1:H`]);
+  const old = cur.values ?? [];
+  const merged = mergeDrinks(old, imported, model.settings.drinks);
+  if (!merged.added.length) return merged;
+  const total = merged.rows.length + 1;
+  const height = Math.max(total, old.length);
+  await ensureColumns(sheetId, name, DRINK_COLUMNS.length, height + 10);
+  const blank = DRINK_COLUMNS.map(() => '');
+  const values = [[...DRINK_COLUMNS], ...merged.rows, ...Array.from({ length: height - total }, () => blank)];
+  // Written in blocks so one request stays a sensible size.
+  for (let i = 0; i < values.length; i += 5000) {
+    const part = values.slice(i, i + 5000);
+    await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${i + 1}:H${i + part.length}`, values: part }]);
+  }
+  return merged;
 }
 
 // ---- supplements ----

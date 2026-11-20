@@ -2,8 +2,9 @@ import { useState } from 'preact/hooks';
 import { useApp } from '../../state';
 import { daysBetween, todayIso } from '../../data/dates';
 import { HISTORY_COLUMNS } from '../../data/oura';
-import { atDay, byDay, byWeek, firstMonths, firstWeeks, fromHistory, fromTracking, habits, lastDays, nightSummary, nightWeeks, type Habits, type Journey, type NightLookup, type NightSummary } from '../../calc/journeys';
+import { atDay, byDay, byWeek, firstMonths, firstWeeks, fromHistory, fromTracking, habits, lastDays, nightSummary, withDrinks, nightWeeks, type Habits, type Journey, type NightLookup, type NightSummary } from '../../calc/journeys';
 import { sleepHours } from '../../calc/oura';
+import { drinksByDay } from '../../calc/food';
 import { SeriesChart, Legend, type Series } from '../../ui/SeriesChart';
 import { fmt, monthYear, shortDate, signed, tone } from '../../ui/format';
 import { Card } from './common';
@@ -16,6 +17,9 @@ const HABIT_ROWS: { label: string; get: (h: Habits) => number | null; dp: number
   { label: 'Median fast', get: (h) => h.medianFast, dp: 1, unit: 'h' },
   { label: 'Calories logged', get: (h) => h.calories, dp: 0 },
   { label: 'Weekly change', get: (h) => h.weeklyChange, dp: 2, unit: 'kg', signed: true },
+  { label: 'Drinks a day', get: (h) => (h.drinksMl == null ? null : h.drinksMl / 1000), dp: 1, unit: 'L' },
+  { label: 'Caffeine a day', get: (h) => h.caffeine, dp: 0, unit: 'mg' },
+  { label: 'Alcohol days a week', get: (h) => h.alcoholDays, dp: 1 },
 ];
 
 export function JourneysTopic() {
@@ -110,8 +114,9 @@ function WeightJourneys() {
   if (!start) {
     return <div class="card muted">Set your {view === 'restart' ? 'latest restart' : 'journey start'} date in Settings to compare journeys.</div>;
   }
-  const now = fromTracking(model.days, start, 'Now');
-  const past = fromHistory(model.history);
+  const drinks = drinksByDay(model.food.drinks);
+  const now = withDrinks(fromTracking(model.days, start, 'Now'), drinks);
+  const past = fromHistory(model.history).map((j) => withDrinks(j, drinks));
   const all: Journey[] = [now, ...past];
   const n = Math.max(0, daysBetween(start, today));
   const series: Series[] = all.map((j, i) => ({
@@ -156,7 +161,7 @@ function WeightJourneys() {
       </Card>
 
       {past.length ? (
-        <Card title="What was different" note="Each earlier journey's first 6 months against your last 28 days. Food figures use days with 500+ kcal logged.">
+        <Card title="What was different" note="Each earlier journey's first 6 months against your last 28 days. Food figures use days with 500+ kcal logged; drink figures use days with drinks logged.">
           <div class="table-wrap">
             <table class="data">
               <thead><tr><th /> {past.map((j) => <th class="num" key={j.name}>{j.name}</th>)}<th class="num">Last 28 days</th></tr></thead>

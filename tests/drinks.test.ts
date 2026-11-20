@@ -4,7 +4,11 @@ import { addDays } from '../src/data/dates';
 import { buildModel, drinkBackfill, withPendingDrinks } from '../src/data/store';
 import { balanceOf, caffeineLeft, caffeineOf, drinkRow, drinkRules, paceShare, parseAmounts, parseButtons, stdDrinksOf } from '../src/data/drinks';
 import { parseDrinks } from '../src/data/food';
+import { mergeDrinks, parseWaterExport } from '../src/data/drinkImport';
 import { todayTodo } from '../src/calc/today';
+import { drinkTrend } from '../src/calc/drinks';
+import { drinksByDay } from '../src/calc/food';
+import { habits, withDrinks } from '../src/calc/journeys';
 import { HEADER_ROWS, dataRow } from './fixtures';
 
 const START = '2020-01-01';
@@ -106,5 +110,68 @@ describe('the drinks tab', () => {
     expect(row.label).toBe('Drinks 2.5 L of 2.5 L');
     expect(row.done).toBe(true);
     expect(row.detail).toContain('caffeine 200 mg');
+  });
+});
+
+describe('importing a water-app export', () => {
+  const csv = '﻿"Drink","Volume (ml)","Water Balance Volume (ml)","Day","Time"\n'
+    + '"Water","300","300","2020-01-02","09:00"\n'
+    + '"Coffee","500","400","2020-01-01","08:00"\n'
+    + '"Water","300","300","2020-01-02","09:00"\n'
+    + '"Wine","150","-240","2019-12-31","20:00"\n';
+
+  it('reads the export, and refuses other files', () => {
+    const d = parseWaterExport(csv);
+    expect(d.length).toBe(4);
+    expect(d[1]).toEqual({ date: '2020-01-01', time: '08:00', name: 'Coffee', ml: 500, balance: 400 });
+    expect(() => parseWaterExport('a,b\n1,2')).toThrow();
+  });
+
+  it('adds only drinks not there yet, keeps doubles the export has, and sorts by date', () => {
+    const sheet = [OLD_HEAD, ['2020-01-01', '08:00', 'Coffee', '500', '400'], ['', '', '', '', ''], ['2020-01-02', '09:00', 'Water', '300', '300']];
+    const m = mergeDrinks(sheet, parseWaterExport(csv), rules);
+    expect(m.already).toBe(2);
+    expect(m.added.map((x) => x.name)).toEqual(['Water', 'Wine']);
+    expect(m.rows.map((r) => [r[0], r[1], r[2], r[5], r[6]])).toEqual([
+      ['2019-12-31', '20:00', 'Wine', 0, 1.5],
+      ['2020-01-01', '08:00', 'Coffee', '', ''],
+      ['2020-01-02', '09:00', 'Water', '', ''],
+      ['2020-01-02', '09:00', 'Water', 0, 0],
+    ]);
+    // Running it again adds nothing.
+    expect(mergeDrinks([OLD_HEAD, ...m.rows], parseWaterExport(csv), rules).added).toEqual([]);
+  });
+});
+
+describe('caffeine and alcohol over time', () => {
+  const rows = [OLD_HEAD,
+    [START, '08:00', 'Coffee', '500', '400'], [START, '20:00', 'Wine', '150', '-240'],
+    [addDays(START, 1), '17:30', 'Coffee', '250', '200'],
+    [addDays(START, 7), '08:00', 'Water', '300', '300']];
+
+  it('works out caffeine still active at bedtime for each day', () => {
+    const m = model(rows, [['caffeine_bedtime', '22:30']]);
+    // 200 mg at 08:00 is 14.5 h before 22:30: about 27 mg left.
+    expect(m.byDate.get(START)!.f['drink.caffeineBed']).toBe(27);
+    expect(m.byDate.get(addDays(START, 1))!.f['drink.caffeineBed']).toBe(50);
+  });
+
+  it('groups by day or week, counting only logged days', () => {
+    const m = model(rows);
+    const days = drinksByDay(m.food.drinks);
+    const daily = drinkTrend(days, m.byDate, '', false);
+    expect(daily.map((p) => [p.date, p.caffeine, p.alcohol, p.alcoholDays])).toEqual([[START, 200, 1.5, 1], [addDays(START, 1), 100, 0, 0], [addDays(START, 7), 0, 0, 0]]);
+    const weekly = drinkTrend(days, m.byDate, '', true);
+    expect(weekly[0]).toMatchObject({ days: 2, caffeine: 150, alcohol: 1.5, alcoholDays: 1 });
+    expect(drinkTrend(days, m.byDate, addDays(START, 2), false).length).toBe(1);
+  });
+
+  it('adds drinks to journey summaries', () => {
+    const m = model(rows);
+    const j = withDrinks({ name: 'Now', start: START, current: true, days: [0, 1, 2].map((i) => ({ date: addDays(START, i), weight: null, calories: null, carbs: null, ketosis: null, fastHours: null })) }, drinksByDay(m.food.drinks));
+    const h = habits(j.days);
+    expect(h.caffeine).toBe(150);
+    expect(h.drinksMl).toBe(450);
+    expect(h.alcoholDays).toBeNull(); // under 7 logged days
   });
 });

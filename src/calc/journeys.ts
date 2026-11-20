@@ -22,6 +22,18 @@ export interface JourneyDay {
   morningHr?: number | null;
   bpSys?: number | null;
   bpDia?: number | null;
+  /** From the drinks tab, on days with drinks logged. */
+  drinksMl?: number | null;
+  caffeine?: number | null;
+  alcohol?: number | null;
+}
+
+/** Puts each day's drinks on a journey's days (where drinks were logged). */
+export function withDrinks(j: Journey, drinks: Map<IsoDate, { total: number; caffeine: number; alcohol: number }>): Journey {
+  return { ...j, days: j.days.map((d) => {
+    const x = drinks.get(d.date);
+    return x ? { ...d, drinksMl: x.total, caffeine: x.caffeine, alcohol: x.alcohol } : d;
+  }) };
 }
 
 export interface Journey {
@@ -126,12 +138,17 @@ export interface Habits {
   medianFast: number | null;
   calories: number | null;
   weeklyChange: number | null;
+  drinksMl: number | null;
+  caffeine: number | null;
+  /** Days with alcohol per 7 logged days. */
+  alcoholDays: number | null;
 }
 
 /** Plain summaries of a stretch of days; food figures use days with 500+ kcal logged. */
 export function habits(days: JourneyDay[]): Habits {
   const logged = days.filter((d) => d.calories != null && d.calories >= 500);
   const nums = (xs: (number | null)[]) => xs.filter((v): v is number => v != null);
+  const alc = nums(days.map((d) => d.alcohol ?? null));
   const w = days.filter((d) => d.weight != null);
   let weeklyChange: number | null = null;
   if (w.length >= 13) {
@@ -146,6 +163,9 @@ export function habits(days: JourneyDay[]): Habits {
     medianFast: median(nums(days.map((d) => d.fastHours))),
     calories: mean(nums(logged.map((d) => d.calories))),
     weeklyChange,
+    drinksMl: mean(nums(days.map((d) => d.drinksMl ?? null))),
+    caffeine: mean(nums(days.map((d) => d.caffeine ?? null))),
+    alcoholDays: alc.length >= 7 ? (alc.filter((v) => v > 0).length / alc.length) * 7 : null,
   };
 }
 
