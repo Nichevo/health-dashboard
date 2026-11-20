@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#2457C5</color>
+    <color name="widget_bg">#F7F9FC</color>
+    <color name="widget_fg">#18202E</color>
+    <color name="widget_muted">#5A6577</color>
+    <color name="fast">#D9731A</color>
+    <color name="fast_soft">#F7DFC8</color>
+    <color name="water">#1C8FC4</color>
+    <color name="water_soft">#D3ECF7</color>
+    <color name="good">#1E7A4C</color>
+    <color name="chip_bg">#E3EBFB</color>
+    <color name="chip_fg">#2457C5</color>
+</resources>

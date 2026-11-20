@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#7FA5F2</item>
+        <item name="android:statusBarColor">@color/brand</item>
+    </style>
+    <style name="PopupTheme" parent="android:Theme.Material.Dialog.NoActionBar">
+        <item name="android:colorAccent">#7FA5F2</item>
+        <item name="android:windowBackground">@drawable/popup_bg</item>
+        <item name="android:windowCloseOnTouchOutside">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
+</resources>

@@ -1,0 +1,56 @@
+package app.healthdash
+
+import org.json.JSONObject
+
+/** What the widgets show: the current or last fast, and today's drinks. */
+data class State(
+    /** Running fast's start (sheet serial), or null when eating. */
+    val fastStart: Double? = null,
+    /** Target hours for the running fast (its own or the Settings goal). */
+    val fastTarget: Double = 18.0,
+    /** The last finished fast, for "Last fast 16 h 40". */
+    val lastStart: Double? = null,
+    val lastEnd: Double? = null,
+    /** ISO date the drink totals belong to. */
+    val day: String = "",
+    val drinksMl: Int = 0,
+    val goalMl: Int = 3300,
+    val waterMl: Int = 300,
+    /** Set when Google needs you to sign in again on the phone. */
+    val needsSignIn: Boolean = false,
+    /** When the sheet was last read (epoch ms). */
+    val loadedAt: Long = 0,
+) {
+    val fasting: Boolean get() = fastStart != null
+
+    fun fastHours(now: Double = Time.nowSerial()): Double = fastStart?.let { (now - it) * 24 } ?: 0.0
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("fastStart", fastStart ?: JSONObject.NULL)
+        .put("fastTarget", fastTarget)
+        .put("lastStart", lastStart ?: JSONObject.NULL)
+        .put("lastEnd", lastEnd ?: JSONObject.NULL)
+        .put("day", day)
+        .put("drinksMl", drinksMl)
+        .put("goalMl", goalMl)
+        .put("waterMl", waterMl)
+        .put("needsSignIn", needsSignIn)
+        .put("loadedAt", loadedAt)
+
+    companion object {
+        private fun JSONObject.dbl(k: String): Double? = if (isNull(k) || !has(k)) null else optDouble(k)
+
+        fun fromJson(o: JSONObject) = State(
+            fastStart = o.dbl("fastStart"),
+            fastTarget = o.optDouble("fastTarget", 18.0),
+            lastStart = o.dbl("lastStart"),
+            lastEnd = o.dbl("lastEnd"),
+            day = o.optString("day"),
+            drinksMl = o.optInt("drinksMl"),
+            goalMl = o.optInt("goalMl", 3300),
+            waterMl = o.optInt("waterMl", 300),
+            needsSignIn = o.optBoolean("needsSignIn"),
+            loadedAt = o.optLong("loadedAt"),
+        )
+    }
+}

@@ -17,3 +17,11 @@ coverage/
 *.csv
 *.xlsx
 *.json.local
+
+# Android build output and signing keys (keys live only in GitHub secrets).
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Health</string>
+    <string name="widget_fast">Fast</string>
+    <string name="widget_water">Water</string>
+    <string name="tile_fast">Fast</string>
+    <string name="tile_water">+ Water</string>
+    <string name="widget_fast_desc">Your fast: time so far, target and a start or end button</string>
+    <string name="widget_water_desc">Drinks today against your goal, with a one-tap water button</string>
+</resources>
