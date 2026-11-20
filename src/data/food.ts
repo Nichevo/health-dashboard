@@ -141,19 +141,28 @@ export interface Drink {
   time: string | null;
   kind: 'Water' | 'Coffee' | 'Tea' | 'Other';
   ml: number;
+  /** The Drink cell as written ("Decaf coffee", "Wine"…). */
+  name: string;
+  /** Sheet row (1-based); 0 for a drink still waiting on this device. */
+  row: number;
+  /** Caffeine (mg) and Alcohol (std drinks) cells; null when empty (filled from Settings when the model is built). */
+  caffeine: number | null;
+  alcohol: number | null;
+  /** "App" for drinks logged in the dashboard, empty for imported rows. */
+  source: string;
 }
 
 export function parseDrinks(rows: unknown[][]): Drink[] {
   const t = readTable(rows);
   const out: Drink[] = [];
-  for (const get of t.rows) {
+  t.rows.forEach((get, i) => {
     const date = toDate(get('Date'));
     const ml = toNum(get('Volume (ml)'));
-    if (!date || ml == null) continue;
-    const d = str(get('Drink'));
-    const kind = d === 'Water' || d === 'Coffee' || d === 'Tea' ? d : 'Other';
-    out.push({ date, time: toTime(get('Time')), kind, ml });
-  }
+    if (!date || ml == null) return;
+    const name = str(get('Drink'));
+    const kind = name === 'Water' || name === 'Coffee' || name === 'Tea' ? name : 'Other';
+    out.push({ date, time: toTime(get('Time')), kind, ml, name, row: i + 2, caffeine: toNum(get('Caffeine (mg)')), alcohol: toNum(get('Alcohol (std drinks)')), source: str(get('Source')) });
+  });
   return byDate(out);
 }
 

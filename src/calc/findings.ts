@@ -471,6 +471,11 @@ export function moreHabits(byDate: Map<IsoDate, DayRow>, today: IsoDate, exercis
   const spike = q(vals('glucose.high', true), 2 / 3, 0.5, 20);
   if (spike != null) add('field:glucose.high', 'at_least', Math.max(7.8, spike), `Glucose spike (${Math.max(7.8, spike)}+)`, `had glucose reach ${Math.max(7.8, spike)} mmol/L or more`);
   add('field:fast.hours', 'at_least', 24, 'Fast 24 h+', 'fasted 24 hours or more');
+  // Drinks: a high-caffeine day (your top third), an alcohol day, reaching the drinks goal.
+  const caf = q(vals('drink.caffeineMg'), 2 / 3, 50);
+  if (caf != null && caf > 0) add('field:drink.caffeineMg', 'at_least', caf, `Caffeine ${caf} mg+`, `had ${caf} mg of caffeine or more`);
+  if (days.filter((d) => d.date >= from && d.f['drink.alcoholDay'] === 1).length >= 5) add('field:drink.alcoholDay', 'marked', '', 'Alcohol day', 'had alcohol');
+  if (vals('drink.goal').length >= 30) add('field:drink.goal', 'marked', '', 'Reached drinks goal', 'reached your drinks goal');
   add('dow:weekend', 'marked', '', 'Weekend', 'it was a weekend');
   // Day tags from the morning check-in (Office day, Travel…), once there are enough tagged days.
   const tagKeys = new Set(days.flatMap((d) => Object.keys(d.f).filter((k) => k.startsWith('tag.'))));

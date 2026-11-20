@@ -1,6 +1,7 @@
 import { isIsoDate, serialToIso, type IsoDate } from './dates';
 import { NOTICE, noticeKey } from '../calc/effect';
 import { CHECK_ITEMS, DEFAULT_CHECK_ITEMS, DEFAULT_TAGS } from './checkins';
+import { DEFAULT_ABV, DEFAULT_BUTTONS, DEFAULT_CAFFEINE, drinkRules, type DrinkRules } from './drinks';
 
 // Personal settings live in a "Settings" tab in the user's own sheet, never in
 // this code. Each row is: key | value | note.
@@ -37,6 +38,8 @@ export interface Settings {
   strengthDaysGoal: number;
   /** Days a week at a strength level for a good week. */
   strengthGoodDays: number;
+  /** Drinks: goal, quick buttons, caffeine and alcohol per drink. */
+  drinks: DrinkRules;
   /** Tab names, in case they're renamed in the sheet. */
   tabs: {
     ouraDaily: string;
@@ -117,8 +120,14 @@ export const SETTING_SPECS: SettingSpec[] = [
   { section: 'Status reminders', key: 'due_measures_days', label: 'Body measures every (days)', note: 'Body fat and other scale measures', kind: 'number', default: '31' },
   { section: 'Status reminders', key: 'due_food_days', label: 'Food data behind after (days)', note: 'Calories come in automatically; flagged once this far behind', kind: 'number', default: '2' },
   { section: 'Status reminders', key: 'due_oura_days', label: 'Oura data behind after (days)', note: 'Flagged once the Oura tabs are this far behind', kind: 'number', default: '2' },
-  { section: 'Status reminders', key: 'due_drinks_days', label: 'Drinks data behind after (days)', note: 'My Water rows come in automatically; flagged once this far behind', kind: 'number', default: '2' },
+  { section: 'Status reminders', key: 'due_drinks_days', label: 'Drinks data behind after (days)', note: 'Flagged once no drinks are logged for this many days', kind: 'number', default: '2' },
   { section: 'Status reminders', key: 'due_supplements_days', label: 'Supplements marked every (days)', note: 'Status shows it as due after this many days with nothing marked', kind: 'number', default: '2' },
+  { section: 'Drinks', key: 'drink_goal_l', label: 'Daily drinks goal (litres)', note: 'Track and Today show how far along you are', kind: 'number', default: '3.3' },
+  { section: 'Drinks', key: 'drink_buttons', label: 'Quick buttons', note: 'Comma separated, drink and ml, e.g. Water 300, Coffee 500. Up to 6', kind: 'text', default: DEFAULT_BUTTONS },
+  { section: 'Drinks', key: 'coffee_cutoff', label: 'Last coffee by (HH:MM)', note: 'Today reminds you from 2 hours before', kind: 'text', default: '15:00' },
+  { section: 'Drinks', key: 'caffeine_bedtime', label: 'Usual bedtime (HH:MM)', note: 'For caffeine still active at bedtime', kind: 'text', default: '22:30' },
+  { section: 'Drinks', key: 'drink_caffeine', label: 'Caffeine, mg per 100 ml', note: 'Comma separated, drink and mg. Brewed coffee is about 40, instant about 25', kind: 'text', default: DEFAULT_CAFFEINE },
+  { section: 'Drinks', key: 'drink_abv', label: 'Alcohol, % by volume', note: 'Comma separated, drink and %. Standard drinks are worked out from this (10 g of alcohol each)', kind: 'text', default: DEFAULT_ABV },
   { section: 'Food', key: 'fast_goal_hours', label: 'Fasting goal (hours)', note: 'Fast tab, Fasting page and Today', kind: 'number', default: '18' },
   { section: 'Food', key: 'fast_streak_misses', label: 'Fasting streak: misses allowed a week', note: 'A streak keeps going through this many short days a week (Monday to Sunday)', kind: 'number', default: '1' },
   { section: 'Food', key: 'net_carbs_limit', label: 'Net carbs line (g/day)', note: 'Dashed line on the Food page', kind: 'number', default: '50' },
@@ -189,6 +198,7 @@ export function parseSettings(rows: unknown[][]): Settings {
     goals: raw.goals || undefined,
     sleepGoalHours: pos(raw.sleep_goal_hours) ?? 7,
     strengthDaysGoal: pos(raw.strength_days_goal) ?? 4,
+    drinks: drinkRules(raw),
     strengthGoodDays: Math.min(7, Math.max(1, Math.round(pos(raw.strength_good_days) ?? 3))),
     tabs: {
       ouraDaily: raw['tab.oura_daily'] || 'Oura Daily',

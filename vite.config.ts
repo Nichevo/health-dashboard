@@ -35,6 +35,8 @@ export default defineConfig({
           { name: 'Log strength', short_name: 'Strength', url: '/#/quick/strength', icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }] },
           { name: 'Meal note', short_name: 'Meal', url: '/#/quick/meal', icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }] },
           { name: 'Morning check-in', short_name: 'Check-in', url: '/#/quick/checkin', icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }] },
+          { name: 'Add water', short_name: 'Water', url: '/#/quick/water', icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }] },
+          { name: 'Add coffee', short_name: 'Coffee', url: '/#/quick/coffee', icons: [{ src: 'icons/icon-192.png', sizes: '192x192' }] },
         ],
       },
       workbox: {
