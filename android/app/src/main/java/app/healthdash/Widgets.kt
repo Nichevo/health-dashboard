@@ -104,7 +104,12 @@ object Widgets {
         val ml = if (st.day == today) st.drinksMl else 0
         val now = java.time.LocalTime.now()
         val pace = Drinks.paceShare(now.hour * 60 + now.minute)
-        v.setImageViewBitmap(R.id.ring, ring(c, ml.toDouble() / st.goalMl, color(c, R.color.water), color(c, R.color.water_soft), litres(ml), "of ${litres(st.goalMl)}", pace))
+        val parts = if (st.day == today) st.drinkParts else emptyMap()
+        // Coloured sections: water, coffee, tea, other. Older saved state has no parts: all water.
+        val segs = if (parts.values.sum() == ml && ml > 0) Drinks.RING_ORDER.mapNotNull { g ->
+            parts[g]?.takeIf { it > 0 }?.let { it.toDouble() / st.goalMl to color(c, groupColor(g)) }
+        } else listOf(ml.toDouble() / st.goalMl to color(c, R.color.water))
+        v.setImageViewBitmap(R.id.ring, ring(c, segs, color(c, R.color.water_soft), litres(ml), "of ${litres(st.goalMl)}", pace))
         v.setViewVisibility(R.id.timer, View.GONE)
         v.setViewVisibility(R.id.note, View.GONE)
         v.setTextViewText(R.id.button, "+ Water ${st.waterMl}")
@@ -139,8 +144,18 @@ object Widgets {
 
     private fun trim(d: Double) = if (d % 1.0 == 0.0) d.toInt().toString() else "%.1f".format(d)
 
-    /** A progress ring with two lines of text, drawn as a bitmap (widgets can't draw arcs). */
-    fun ring(c: Context, share: Double, fg: Int, bg: Int, big: String, small: String, mark: Double? = null): Bitmap {
+    private fun groupColor(g: String) = when (g) {
+        "coffee" -> R.color.coffee
+        "tea" -> R.color.tea
+        "other" -> R.color.other_drink
+        else -> R.color.water
+    }
+
+    fun ring(c: Context, share: Double, fg: Int, bg: Int, big: String, small: String, mark: Double? = null): Bitmap =
+        ring(c, listOf(share to fg), bg, big, small, mark)
+
+    /** A progress ring (in coloured sections) with two lines of text, drawn as a bitmap (widgets can't draw arcs). */
+    fun ring(c: Context, segments: List<Pair<Double, Int>>, bg: Int, big: String, small: String, mark: Double? = null): Bitmap {
         val size = 240
         val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val cv = Canvas(b)
@@ -149,10 +164,22 @@ object Widgets {
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = stroke; strokeCap = Paint.Cap.ROUND }
         p.color = bg
         cv.drawArc(r, 0f, 360f, false, p)
-        val s = share.coerceIn(0.0, 1.0)
-        if (s > 0) {
-            p.color = fg
-            cv.drawArc(r, -90f, (360 * s).toFloat(), false, p)
+        // Butt ends between sections so the colours meet cleanly; round only at the very start and end.
+        var at = 0.0
+        val total = segments.sumOf { it.first }.coerceAtMost(1.0)
+        if (total > 0) {
+            p.color = segments.first().second
+            cv.drawArc(r, -90f, 0.1f, false, p) // round start cap
+            for ((share, colour) in segments) {
+                val s = share.coerceAtMost(1.0 - at)
+                if (s <= 0) break
+                p.color = colour
+                p.strokeCap = Paint.Cap.BUTT
+                cv.drawArc(r, (-90 + 360 * at).toFloat(), (360 * s).toFloat(), false, p)
+                at += s
+            }
+            p.strokeCap = Paint.Cap.ROUND
+            cv.drawArc(r, (-90 + 360 * at).toFloat() - 0.1f, 0.1f, false, p) // round end cap
         }
         if (mark != null) {
             val a = Math.toRadians(-90 + 360 * mark.coerceIn(0.0, 1.0))

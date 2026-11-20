@@ -42,4 +42,22 @@ class LogicTest {
         assertEquals(16.0, f[0].target!!, 0.0)
         assertNull(f[1].end)
     }
+
+    @Test
+    fun drinksSplitByRingColour() {
+        assertEquals("coffee", Drinks.ringGroup("Decaf coffee"))
+        assertEquals("tea", Drinks.ringGroup("Herbal tea"))
+        assertEquals("water", Drinks.ringGroup("Sparkling water"))
+        assertEquals("other", Drinks.ringGroup("Wine"))
+        val rows = listOf(
+            listOf<Any?>("Date", "Time", "Drink", "Volume (ml)"),
+            listOf<Any?>("2026-11-20", "07:00", "Water", 300),
+            listOf<Any?>("2026-11-20", "08:00", "Coffee", 500),
+            listOf<Any?>("2026-11-20", "10:00", "Tea", "300"),
+            listOf<Any?>("2026-11-19", "10:00", "Tea", 300),
+        )
+        val day = LocalDate.of(2026, 11, 20)
+        assertEquals(mapOf("water" to 300, "coffee" to 500, "tea" to 300), Repo.drinkPartsOn(rows, day))
+        assertEquals(1100, Repo.drinksOn(rows, day))
+    }
 }

@@ -7,6 +7,9 @@
     <color name="fast_soft">#3A2614</color>
     <color name="water">#5FC0EA</color>
     <color name="water_soft">#132E3B</color>
+    <color name="coffee">#C99466</color>
+    <color name="tea">#8BCF7E</color>
+    <color name="other_drink">#A3ABB8</color>
     <color name="good">#6BCB97</color>
     <color name="chip_bg">#1E2B45</color>
     <color name="chip_fg">#7FA5F2</color>
