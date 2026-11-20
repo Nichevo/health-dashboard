@@ -8,6 +8,7 @@ import { BUILT_IN, MOVES, MUSCLES, WEEKS_TO_STEP, extraMoves, levelKey, moveInfo
 import { levelText, stepUp, type LevelState } from '../calc/levels';
 import { gapMoves, muscleDays } from '../calc/exerciseModel';
 import { BodyMap, dayShade, highlightShade } from '../ui/BodyMap';
+import { MovePictures, MoveThumb } from '../ui/MovePictures';
 import { shortDate } from '../ui/format';
 
 // The Exercise tab: today's session (log in place, timer for timed moves),
@@ -456,12 +457,12 @@ function TimerPage({ model, k }: { model: Model; k: string }) {
 // ---------- guide ----------
 
 function Guide({ model }: { model: Model }) {
-  const [area, setArea] = useState<Area | 'All'>('All');
+  const [area, setArea] = useState<Area | 'All' | 'Dumbbells'>('All');
   const mine = new Set(model.exercise.configs.map((c) => c.key));
   const today = todayIso();
   const worked = muscleDays(model.exercise, addDays(today, -6), today);
   const gaps = (Object.keys(MUSCLES) as Muscle[]).filter((m) => !worked.get(m));
-  const list = MOVES.filter((m) => area === 'All' || m.area === area).sort((a, b) => Number(mine.has(b.key)) - Number(mine.has(a.key)));
+  const list = MOVES.filter((m) => area === 'All' || (area === 'Dumbbells' ? m.weighted : m.area === area)).sort((a, b) => Number(mine.has(b.key)) - Number(mine.has(a.key)));
   return (
     <>
       <a class="card ex-tip" href="#/exercise/map">
@@ -470,11 +471,12 @@ function Guide({ model }: { model: Model }) {
         <span aria-hidden="true">›</span>
       </a>
       <div class="chips">
-        {(['All', 'Chest', 'Core', 'Legs', 'Arms', 'Back'] as const).map((a) => <button key={a} class="chip" type="button" aria-pressed={area === a ? 'true' : 'false'} onClick={() => setArea(a)}>{a}</button>)}
+        {(['All', 'Dumbbells', 'Chest', 'Core', 'Legs', 'Arms', 'Back'] as const).map((a) => <button key={a} class="chip" type="button" aria-pressed={area === a ? 'true' : 'false'} onClick={() => setArea(a)}>{a}</button>)}
       </div>
       <div class="card" style={{ paddingTop: '6px', paddingBottom: '6px' }}>
         {list.map((m) => (
           <a key={m.key} class="ex-move" href={`#/exercise/move/${m.key}`}>
+            <MoveThumb k={m.key} />
             <div style={{ flex: 1, minWidth: 0 }}><b>{m.name}</b><div class="small muted">{m.works}</div></div>
             <span class={`ex-tag ${mine.has(m.key) ? 'mine' : ''}`}>{mine.has(m.key) ? 'in routine' : 'suggested'}</span>
             <span aria-hidden="true">›</span>
@@ -513,6 +515,9 @@ function MovePage({ model, k }: { model: Model; k: string }) {
     <div class="page">
       <a href="#/exercise/guide">‹ Guide</a>
       <h1>{m.name}</h1>
+      <Card title="How to do it">
+        <MovePictures k={k} name={m.name} />
+      </Card>
       <div class="card">
         <BodyMap shade={highlightShade(m.muscles)} label={`Muscles ${m.name} works: ${m.muscles.map((x) => MUSCLES[x]).join(', ')}`} height={220} />
         <div class="small" style={{ textAlign: 'center', marginTop: '4px' }}><b>Works:</b> {m.works}</div>
