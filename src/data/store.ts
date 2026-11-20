@@ -1,5 +1,5 @@
 import { del, get, set, update } from 'idb-keyval';
-import { addTab, append, batchGet, batchUpdateValues, rowFromRange, sheetTitles, tab } from '../google/sheets';
+import { addTab, append, batchGet, batchUpdateValues, ensureColumns, rowFromRange, sheetTitles, tab } from '../google/sheets';
 import type { IsoDate } from './dates';
 import { buildHeaderMap, type HeaderMap } from './headers';
 import { SETTINGS_TAB, defaultSettingsRows, parseSettings, type Settings } from './settings';
@@ -1100,6 +1100,8 @@ async function ensureDrinkTab(sheetId: string, model: Model): Promise<string> {
   const head = (model.snapshot.drinkRows?.[0] ?? []).map((h) => String(h ?? '').trim().toLowerCase());
   const missing = DRINK_COLUMNS.map((h, i) => [h, i] as const).filter(([h]) => !head.includes(h.toLowerCase()));
   if (missing.length) {
+    // The import made the tab only five columns wide.
+    await ensureColumns(sheetId, name, DRINK_COLUMNS.length);
     await batchUpdateValues(sheetId, missing.map(([h, i]) => ({ range: `${tab(name)}!${columnLetter(i)}1`, values: [[h]] })));
   }
   return name;
@@ -1184,6 +1186,7 @@ export function drinkBackfill(model: Model): { range: string; values: unknown[][
 export async function saveDrinkBackfill(sheetId: string, model: Model): Promise<boolean> {
   const writes = drinkBackfill(model);
   if (!writes.length) return false;
+  await ensureColumns(sheetId, model.settings.tabs.drinks, DRINK_COLUMNS.length);
   await batchUpdateValues(sheetId, writes);
   return true;
 }

@@ -93,6 +93,20 @@ export async function addTab(id: string, title: string): Promise<void> {
   });
 }
 
+/** Makes a tab at least `columns` wide, so writes past its last column don't fail. */
+export async function ensureColumns(id: string, title: string, columns: number): Promise<void> {
+  const r = await call<{ sheets: { properties: { sheetId: number; title: string; gridProperties?: { columnCount?: number } } }[] }>(
+    `${BASE}/${encodeURIComponent(id)}?${q({ fields: 'sheets.properties(sheetId,title,gridProperties.columnCount)' })}`,
+  );
+  const p = r.sheets.find((s) => s.properties.title === title)?.properties;
+  const have = p?.gridProperties?.columnCount ?? 0;
+  if (!p || have >= columns) return;
+  await call(`${BASE}/${encodeURIComponent(id)}:batchUpdate`, {
+    method: 'POST',
+    body: JSON.stringify({ requests: [{ appendDimension: { sheetId: p.sheetId, dimension: 'COLUMNS', length: columns - have } }] }),
+  });
+}
+
 /** Pulls the spreadsheet ID out of a pasted Google Sheets link (or returns a bare ID). */
 export function parseSheetId(input: string): string | null {
   const t = input.trim();
