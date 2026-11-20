@@ -227,3 +227,15 @@ describe('a bottle that counts as one combined supplement', () => {
     expect(bottlesFor([b], 'Electrolytes')).toHaveLength(1);
   });
 });
+
+describe('Drive photo tags', () => {
+  it('are short, stable and differ by side and bottle', async () => {
+    const { photoTag } = await import('../src/google/drivePhotos');
+    const a = await photoTag('zinc caps|2030-01-01', 'front');
+    expect(a).toMatch(/^front\.[0-9a-f]{32}$/);
+    expect(a.length + 'hdPhoto'.length).toBeLessThan(124);
+    expect(await photoTag('zinc caps|2030-01-01', 'front')).toBe(a);
+    expect(await photoTag('zinc caps|2030-01-01', 'label')).toBe(a.replace('front', 'label'));
+    expect(await photoTag('zinc caps|2030-02-01', 'front')).not.toBe(a);
+  });
+});

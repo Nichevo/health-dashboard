@@ -4,7 +4,7 @@ import type { Model } from '../data/store';
 import { addDays, daysBetween, formatShort, todayIso, type IsoDate } from '../data/dates';
 import { fmtAmount, normUnit } from '../data/supplements';
 import { bottleCost, bottleId, expiryState, forNames, money, unitWord, type Bottle, type BottleIngredient } from '../data/bottles';
-import { canReadPhotos, photoStore, readPhotoText, shrinkPhoto, type PhotoSide } from '../data/bottlePhotos';
+import { allowDrivePhotos, canReadPhotos, driveState, onDriveState, photoStore, readPhotoText, shrinkPhoto, type PhotoSide } from '../data/bottlePhotos';
 import { parseLabel } from '../calc/label';
 import { aiRead, aiReadingOn, aiToFill, type AiFill } from '../data/bottleAi';
 import { keyOf } from '../calc/supplements';
@@ -32,12 +32,41 @@ export function leftIn(model: Model, b: Bottle): { left: number; runsOut: IsoDat
 export function BottlesPage({ model }: { model: Model }) {
   const open = model.supps.bottles.filter((b) => !b.finished).sort((a, b) => (b.opened ?? '').localeCompare(a.opened ?? ''));
   const done = model.supps.bottles.filter((b) => b.finished).sort((a, b) => (b.finished ?? '').localeCompare(a.finished ?? ''));
+  const { toast } = useApp();
+  const [need, setNeed] = useState(driveState.need);
+  const [waiting, setWaiting] = useState(0);
+  const [round, setRound] = useState(0);
+  const [asking, setAsking] = useState(false);
+  useEffect(() => onDriveState(() => setNeed(driveState.need)), []);
+  // Photos only on this device (taken before Drive, or offline) upload here.
+  const ids = model.supps.bottles.map((b) => b.id);
+  useEffect(() => {
+    let live = true;
+    void photoStore.sync(ids).then((r) => {
+      if (!live) return;
+      setWaiting(r.waiting);
+      if (r.uploaded) toast(`${r.uploaded} photo${r.uploaded === 1 ? '' : 's'} saved to your Google Drive`);
+    });
+    return () => { live = false; };
+  }, [ids.join('\n'), round]);
+  const allow = async () => {
+    setAsking(true);
+    try { await allowDrivePhotos(); setRound((r) => r + 1); } catch (e) { toast(errText(e)); }
+    setAsking(false);
+  };
   return (
     <div class="page">
       <div>
         <a class="small" href="#/supplements">‹ My supplements</a>
         <h1>My bottles</h1>
       </div>
+      {(need || waiting > 0) && (
+        <div class="card stack" style={{ gap: '8px' }}>
+          <b>Keep bottle photos in your Google Drive</b>
+          <div class="small muted">Photos go in a private folder in your Drive, so they show on every device and browser. The app can only see the files it makes there, nothing else in your Drive.{waiting > 0 ? ` ${waiting} photo${waiting === 1 ? '' : 's'} on this device still to upload.` : ''}</div>
+          <button class="btn primary" disabled={asking} onClick={allow}>{asking ? 'Opening Google…' : need ? 'Allow Google Drive' : 'Upload now'}</button>
+        </div>
+      )}
       <a class="btn primary" href="#/supplements/bottles/new" style={{ textAlign: 'center' }}>New bottle</a>
       {!model.supps.bottles.length && (
         <div class="card small muted">
@@ -45,10 +74,10 @@ export function BottlesPage({ model }: { model: Model }) {
         </div>
       )}
       {open.length > 0 && <div class="supp-slot-label">Open</div>}
-      {open.map((b) => <BottleCard key={b.id} model={model} b={b} />)}
+      {open.map((b) => <BottleCard key={`${b.id}#${round}`} model={model} b={b} />)}
       {done.length > 0 && <div class="supp-slot-label">Finished</div>}
-      {done.map((b) => <BottleCard key={b.id} model={model} b={b} />)}
-      <div class="small muted">Bottles are kept in the {model.settings.tabs.suppBottles} tab of your sheet. Label photos stay on this device only.</div>
+      {done.map((b) => <BottleCard key={`${b.id}#${round}`} model={model} b={b} />)}
+      <div class="small muted">Bottles are kept in the {model.settings.tabs.suppBottles} tab of your sheet. Label photos are kept in a private "Health dashboard bottle photos" folder in your Google Drive, with a copy on this device.</div>
     </div>
   );
 }
@@ -161,7 +190,8 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
   const [forSel, setForSel] = useState<string[]>(edit?.ings.length ? forNames(edit) : forName ? [forName] : []);
   // A plan supplement named in the product name (say "Electrolytes") is the combined one this bottle is for.
   const stem = (s: string) => keyOf(s).replace(/s\b/g, '');
-  const planNames = model.supps.items.filter((i) => onPlan.has(i.key)).map((i) => i.name);
+  // Every supplement you track (plan, Tracking columns like Electrolytes, your list), not ones that only come from a bottle.
+  const planNames = model.supps.items.filter((i) => !i.viaBottle).map((i) => i.name);
   const namedIn = (product: string) => planNames.filter((n) => stem(n).length > 2 && stem(product).includes(stem(n)));
   /** Pre-ticks what a reading found: ingredients on your plan, plus a combined plan supplement named in the product name. Nothing else. */
   const addFor = (names: string[], product = name) => {
@@ -365,7 +395,7 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
           ))}
           {otherPlan.length > 0 && (
             <select aria-label="Add a supplement from your plan" value="" onChange={(e) => { const v = (e.target as HTMLSelectElement).value; if (v) toggleFor(v); }}>
-              <option value="">+ Counts as another supplement on your plan…</option>
+              <option value="">+ Counts as another supplement you track…</option>
               {otherPlan.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           )}

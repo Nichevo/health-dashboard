@@ -12,7 +12,7 @@ environment variable.
 3. **APIs & Services → OAuth consent screen** (Google Auth Platform):
    - User type: **External**.
    - App name and support email: anything you like.
-   - Scopes: add `.../auth/spreadsheets` and `.../auth/drive.readonly`.
+   - Scopes: add `.../auth/spreadsheets`, `.../auth/drive.readonly` and `.../auth/drive.file` (drive.file lets the app keep bottle photos in a folder it creates; it can only see files it made).
    - Audience: add **only your own Google account** as a test user, then
      **Publish app** ("In production"). While an app is in Testing, Google
      ends its sign-ins after 7 days. Published personal apps (under 100 users)
