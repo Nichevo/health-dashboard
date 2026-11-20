@@ -1,9 +1,11 @@
 import { del, get, set } from 'idb-keyval';
+import { DRIVE_FILE_SCOPE, hasScope, signInForMoreAccess } from '../google/auth';
+import { NeedsDriveAccess, driveGetPhoto, drivePutPhoto, driveRemovePhotos } from '../google/drivePhotos';
 
-// Label photos for bottles. For now they stay on this device only (in the
-// app's own storage), never in the sheet and never in the code repository.
-// Everything goes through this small interface so a Google Drive store can be
-// swapped in later without touching the pages.
+// Label photos for bottles. They live in a private folder in your own Google
+// Drive, with a copy on this device for speed and offline use. Never in the
+// sheet and never in the code repository. A photo taken offline (or before
+// Drive access was allowed) waits on the device and uploads on the next sync.
 
 export type PhotoSide = 'front' | 'label';
 
@@ -24,7 +26,81 @@ export const devicePhotos: PhotoStore = {
   async remove(id) { await Promise.all([del(key(id, 'front')), del(key(id, 'label'))]).catch(() => {}); },
 };
 
-export const photoStore: PhotoStore = devicePhotos;
+const onDriveKey = (id: string, side: PhotoSide) => `hd.bottlePhotoOnDrive.${side}.${id}`;
+const SIDES: PhotoSide[] = ['front', 'label'];
+/** Photos already looked for on Drive this session and not there. */
+const notOnDrive = new Set<string>();
+
+/** Drive access state for the photos card: 'need' means a tap is needed to allow it. */
+export const driveState = { need: hasScope(DRIVE_FILE_SCOPE) === false };
+const listeners = new Set<() => void>();
+export const onDriveState = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
+const setNeed = (need: boolean) => { if (driveState.need !== need) { driveState.need = need; listeners.forEach((f) => f()); } };
+
+async function upload(id: string, side: PhotoSide, dataUrl: string): Promise<boolean> {
+  try {
+    await drivePutPhoto(id, side, dataUrl);
+    await set(onDriveKey(id, side), 1);
+    setNeed(false);
+    return true;
+  } catch (e) {
+    if (e instanceof NeedsDriveAccess) setNeed(true);
+    return false;
+  }
+}
+
+export const drivePhotos: PhotoStore & { sync(ids: string[]): Promise<{ uploaded: number; waiting: number }> } = {
+  where: 'Saved in a private folder in your Google Drive',
+  async get(id, side) {
+    const local = await devicePhotos.get(id, side);
+    if (local) return local;
+    const k = onDriveKey(id, side);
+    if (notOnDrive.has(k)) return null;
+    try {
+      const d = await driveGetPhoto(id, side);
+      if (!d) { notOnDrive.add(k); return null; }
+      await devicePhotos.put(id, side, d);
+      await set(k, 1);
+      return d;
+    } catch (e) {
+      if (e instanceof NeedsDriveAccess) setNeed(true);
+      return null;
+    }
+  },
+  async put(id, side, dataUrl) {
+    await devicePhotos.put(id, side, dataUrl);
+    await del(onDriveKey(id, side));
+    notOnDrive.delete(onDriveKey(id, side));
+    await upload(id, side, dataUrl);
+  },
+  async remove(id) {
+    await devicePhotos.remove(id);
+    await Promise.all(SIDES.map((s) => del(onDriveKey(id, s)))).catch(() => {});
+    try { await driveRemovePhotos(id, SIDES); } catch { /* left in Drive; harmless */ }
+  },
+  /** Uploads photos that are only on this device (older ones, or taken offline). */
+  async sync(ids) {
+    let uploaded = 0;
+    let waiting = 0;
+    for (const id of ids) for (const side of SIDES) {
+      if (await get(onDriveKey(id, side)).catch(() => 1)) continue;
+      const local = await devicePhotos.get(id, side);
+      if (!local) continue;
+      if (await upload(id, side, local)) uploaded++;
+      else waiting++;
+    }
+    return { uploaded, waiting };
+  },
+};
+
+export const photoStore = drivePhotos;
+
+/** From a tap: sign in again so Google can add Drive access for photos. */
+export async function allowDrivePhotos(): Promise<void> {
+  await signInForMoreAccess();
+  notOnDrive.clear();
+  setNeed(hasScope(DRIVE_FILE_SCOPE) === false);
+}
 
 /** A camera photo shrunk to a readable JPEG (long side `max` px), as a data URL. */
 export async function shrinkPhoto(file: File, max = 1600): Promise<string> {

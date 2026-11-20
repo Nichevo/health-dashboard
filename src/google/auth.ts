@@ -15,15 +15,20 @@
 // expires. Google only opens its sign-in window on a tap; it never pops up by
 // itself.
 
+export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+
 const SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
   // Read-only Drive access, used later for the archived export files.
   'https://www.googleapis.com/auth/drive.readonly',
+  // Files this app creates and nothing else: bottle photos in a private folder.
+  DRIVE_FILE_SCOPE,
 ].join(' ');
 
 interface TokenResponse {
   access_token?: string;
   expires_in?: number;
+  scope?: string;
   error?: string;
   error_description?: string;
 }
@@ -76,7 +81,7 @@ const TOKEN_KEY = 'hd.token';
 /** Set when the server holds a refresh token for this device. */
 const KEPT_FLAG = 'hd.keptSignIn';
 
-type StoredToken = { value: string; expiresAt: number };
+type StoredToken = { value: string; expiresAt: number; scope?: string };
 
 function readStored(): StoredToken | null {
   try {
@@ -167,7 +172,7 @@ async function post(path: string, body?: unknown): Promise<Response | null> {
 }
 
 function keepFrom(r: TokenResponse): string {
-  keep({ value: r.access_token!, expiresAt: Date.now() + (r.expires_in ?? 3600) * 1000 });
+  keep({ value: r.access_token!, expiresAt: Date.now() + (r.expires_in ?? 3600) * 1000, scope: r.scope });
   flag(SIGNED_IN_FLAG, true);
   return r.access_token!;
 }
@@ -259,6 +264,30 @@ export async function getToken(interactive = false): Promise<string> {
   const renewed = await renew();
   if (renewed) return renewed;
   if (!interactive) throw new NeedsSignIn();
+  if (server !== 'off') {
+    try {
+      return await codeSignIn();
+    } catch (e) {
+      if (!(e instanceof NotSetUp)) throw e;
+    }
+  }
+  return tokenSignIn();
+}
+
+/**
+ * Whether the current sign-in includes a scope: true or false when Google said
+ * which scopes it granted, null when that isn't known (no token yet).
+ */
+export function hasScope(scope: string): boolean | null {
+  if (!token || token.scope == null) return null;
+  return token.scope.split(' ').includes(scope);
+}
+
+/**
+ * Signs in again from a tap, so Google can ask for access added since the
+ * last sign-in (such as Drive for photos). Keeps the server sign-in when it's set up.
+ */
+export async function signInForMoreAccess(): Promise<string> {
   if (server !== 'off') {
     try {
       return await codeSignIn();
