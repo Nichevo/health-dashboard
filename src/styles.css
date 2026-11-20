@@ -716,3 +716,13 @@ ul.plan-lines li { display: grid; grid-template-columns: 28px minmax(0, 1fr); ga
 @media (min-width: 1000px) { .nav .label-short { display: none; } .nav .label-long { display: inline; } }
 .btn.phone-only svg { width: 24px; height: 24px; }
 @media (min-width: 700px) { .btn.phone-only { display: none; } }
+
+/* Move pictures */
+.move-pics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.move-pic { margin: 0; text-align: center; }
+.move-pic svg { width: 100%; height: auto; display: block; }
+.move-pic figcaption { font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 2px; }
+.move-pic.avoid figcaption { color: var(--warn-ink); }
+.move-thumb { width: 56px; height: 40px; flex: none; }
+.insight-tile { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; }
+.insight-sum { font-size: 12px; font-weight: 500; color: var(--muted); line-height: 1.3; }
