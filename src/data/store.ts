@@ -1,5 +1,5 @@
 import { del, get, set, update } from 'idb-keyval';
-import { addTab, append, batchGet, batchUpdateValues, ensureColumns, rowFromRange, sheetTitles, tab } from '../google/sheets';
+import { SheetsError, addTab, append, batchGet, batchUpdateValues, ensureColumns, rowFromRange, sheetTitles, tab, titlesAndText } from '../google/sheets';
 import type { IsoDate } from './dates';
 import { buildHeaderMap, type HeaderMap } from './headers';
 import { SETTINGS_TAB, defaultSettingsRows, parseSettings, type Settings } from './settings';
@@ -464,23 +464,50 @@ export async function ensureAppTabs(sheetId: string, existing?: string[]): Promi
   return writes.length ? sheetTitles(sheetId) : tabs;
 }
 
+/** The extra tabs a refresh reads, by the tab names in Settings, with narrow ranges where it helps. */
+function extraRanges(names: ReturnType<typeof parseSettings>['tabs'], tabs: string[]): { name: string; range: string }[] {
+  const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments, names.exerciseLevels, names.exerciseLog];
+  // Narrow ranges for the food tabs keep the download small.
+  const width: Record<string, string> = { [names.suppList]: 'A1:I', [names.suppLog]: 'A1:K', [names.suppBottles]: 'A1:N', [names.fasts]: 'A1:I', [names.sleepTimes]: 'A1:E', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:H', [names.plan]: 'A1:Z120' };
+  return [...new Set(extra.filter((t) => tabs.includes(t)))].map((t) => ({ name: t, range: `${tab(t)}!${width[t] ?? 'A1:AZ'}` }));
+}
+
+/**
+ * Downloads everything the app shows. Two requests in the usual case: the tab
+ * names with the Tracking header text, then every tab's values in one batch.
+ * The batch uses the tab names Settings held last time; if Settings now names
+ * a tab that wasn't read, a third request fetches just those.
+ */
 export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
-  const tabs = await ensureAppTabs(sheetId);
-  if (!tabs.includes(TRACKING_TAB)) throw new Error(`The sheet has no "${TRACKING_TAB}" tab.`);
-  const [header] = await batchGet(sheetId, [`${tab(TRACKING_TAB)}!1:${HEADER_ROWS}`], 'FORMATTED_VALUE');
-  const [tracking, settings, tests] = await batchGet(sheetId, [
+  let first: { titles: string[]; values: string[][] };
+  try {
+    first = await titlesAndText(sheetId, TRACKING_TAB, `1:${HEADER_ROWS}`);
+  } catch (e) {
+    // A range on a missing tab is a 400: say which tab is missing.
+    if (e instanceof SheetsError && e.status === 400 && !(await sheetTitles(sheetId)).includes(TRACKING_TAB)) {
+      throw new Error(`The sheet has no "${TRACKING_TAB}" tab.`);
+    }
+    throw e;
+  }
+  const tabs = await ensureAppTabs(sheetId, first.titles);
+  const header = { values: first.values };
+  const prev = await cachedSnapshot();
+  const guessed = extraRanges(parseSettings(prev?.settingsRows ?? []).tabs, tabs);
+  const [tracking, settings, tests, ...guessedGot] = await batchGet(sheetId, [
     `${tab(TRACKING_TAB)}!A1:ZZ`,
     `${tab(SETTINGS_TAB)}!A1:C`,
     `${tab(TESTS_TAB)}!A1:Z`,
+    ...guessed.map((g) => g.range),
   ]);
-  // Second round: the Oura, History and Roadmap tabs, by the names in Settings.
   const names = parseSettings(settings.values ?? []).tabs;
-  const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments, names.exerciseLevels, names.exerciseLog];
-  const present = [...new Set(extra.filter((t) => tabs.includes(t)))];
-  // Narrow ranges for the food tabs keep the download small.
-  const width: Record<string, string> = { [names.suppList]: 'A1:I', [names.suppLog]: 'A1:K', [names.suppBottles]: 'A1:N', [names.fasts]: 'A1:I', [names.sleepTimes]: 'A1:E', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:H', [names.plan]: 'A1:Z120' };
-  const got = await batchGet(sheetId, present.map((t) => `${tab(t)}!${width[t] ?? 'A1:AZ'}`));
-  const rowsOf = (t: string) => got[present.indexOf(t)]?.values ?? [];
+  const wanted = extraRanges(names, tabs);
+  const missing = wanted.filter((w) => !guessed.some((g) => g.name === w.name));
+  const missingGot = missing.length ? await batchGet(sheetId, missing.map((m) => m.range)) : [];
+  const byName = new Map<string, unknown[][]>();
+  guessed.forEach((g, i) => byName.set(g.name, guessedGot[i]?.values ?? []));
+  missing.forEach((m, i) => byName.set(m.name, missingGot[i]?.values ?? []));
+  const present = wanted.map((w) => w.name);
+  const rowsOf = (t: string) => byName.get(t) ?? [];
   const snapshot: Snapshot = {
     loadedAt: Date.now(),
     header: header.values ?? [],
