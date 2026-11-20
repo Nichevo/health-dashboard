@@ -17,6 +17,8 @@
   --warn-line: #f3d9c2;
   --goal: #e07b2e;
   --grid: #eef0f3;
+  --body: #e6e9ee;
+  --body-muscle: #d3d9e1;
   --eat: #e07b2e;
   --sleep: #6b4fbb;
   --fast-ring: #e07b2e;
@@ -50,6 +52,8 @@
     --warn-line: #4a3520;
     --goal: #f0a060;
     --grid: #232831;
+    --body: #2a3039;
+    --body-muscle: #3a414c;
     --eat: #f0a060;
     --sleep: #a58cf0;
     --fast-ring: #f0a060;
