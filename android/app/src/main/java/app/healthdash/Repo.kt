@@ -16,6 +16,8 @@ class Repo(private val context: Context) {
     companion object {
         val FAST_COLUMNS = listOf("Started", "Ended", "Hours", "Target (h)", "Broke with", "Note", "Source", "Check", "Leave out")
         const val TRACKING = "Tracking"
+        const val SETTINGS = "Settings"
+        const val SUPP_LOG = "Supplement log"
         private const val ONE_MINUTE = 1.0 / 1440
 
         private fun norm(v: Any?) = (v?.toString() ?: "").trim().lowercase().replace(Regex("\\s+"), " ")
@@ -48,6 +50,14 @@ class Repo(private val context: Context) {
             return rows.drop(1).sumOf { r ->
                 if (Time.parseDate(cell(r, di)) != day) 0 else (cell(r, vi) as? Number)?.toInt() ?: cell(r, vi)?.toString()?.toDoubleOrNull()?.toInt() ?: 0
             }
+        }
+
+        /** Minutes of the day of each supplement tick on `day` (the Supplement log tab). */
+        fun suppTimesOn(rows: List<List<Any?>>, day: LocalDate): List<Int> {
+            val h = header(rows)
+            return rows.drop(1).mapNotNull { r ->
+                if (Time.parseDate(cell(r, h["date"])) != day) null else Time.minutesOf(cell(r, h["time"]))
+            }.sorted()
         }
 
         fun fastRow(start: Double, end: Double?, target: Double?, brokeWith: String, source: String): List<Any?> = listOf(
@@ -93,16 +103,19 @@ class Repo(private val context: Context) {
         val settings = readSettings(s)
         val fastsTab = tabName(settings, "fasts", "Fasts")
         val drinksTab = tabName(settings, "drinks", "My Water")
+        val suppTab = tabName(settings, "supplement_log", SUPP_LOG)
         val titles = s.titles()
         val ranges = listOfNotNull(
             if (fastsTab in titles) "${s.tab(fastsTab)}!A:I" else null,
             if (drinksTab in titles) "${s.tab(drinksTab)}!A:H" else null,
+            if (suppTab in titles) "${s.tab(suppTab)}!A:C" else null,
         )
         val got = if (ranges.isEmpty()) emptyList() else s.batchGet(ranges)
         var k = 0
         val fasts = if (fastsTab in titles) parseFasts(got[k++]) else emptyList()
         val today = LocalDate.now()
-        val drinks = if (drinksTab in titles) drinksOn(got[k], today) else 0
+        val drinks = if (drinksTab in titles) drinksOn(got[k++], today) else 0
+        val suppTimes = if (suppTab in titles) suppTimesOn(got[k++], today) else emptyList()
 
         val goal = settings["fast_goal_hours"]?.toDoubleOrNull()?.takeIf { it > 0 } ?: 18.0
         val running = fasts.lastOrNull { it.end == null && !it.leaveOut }
@@ -117,6 +130,8 @@ class Repo(private val context: Context) {
             drinksMl = drinks,
             goalMl = rules.goalMl,
             waterMl = rules.waterMl,
+            suppDay = Time.isoDate(today),
+            suppTimes = suppTimes,
             needsSignIn = false,
             loadedAt = System.currentTimeMillis(),
         )
@@ -167,6 +182,15 @@ class Repo(private val context: Context) {
                 if (existing != null) s.update(listOf("${s.tab(tab)}!A${existing.row}:I${existing.row}" to listOf(row)))
                 else s.append("${s.tab(tab)}!A:I", listOf(row))
                 writeTracking(s, settings, op.start, op.at)
+            }
+            is Op.Setting -> {
+                // Settings rows are: key | value | note.
+                ensureTab(s, SETTINGS, listOf("Key", "Value", "Note"))
+                val keys = s.batchGet(listOf("${s.tab(SETTINGS)}!A:A"), "FORMATTED_VALUE").first()
+                val i = keys.indexOfFirst { norm(it.getOrNull(0)) == norm(op.key) }
+                val value = Sheets.safeText(op.value)
+                if (i >= 0) s.update(listOf("${s.tab(SETTINGS)}!B${i + 1}" to listOf(listOf<Any?>(value))))
+                else s.append("${s.tab(SETTINGS)}!A:C", listOf(listOf(op.key, value, "Phone reminders")))
             }
         }
     }

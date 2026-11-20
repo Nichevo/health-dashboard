@@ -31,6 +31,14 @@ class WaterWidget : AppWidgetProvider() {
     }
 }
 
+/** Fast and Water side by side, 4 x 2. */
+class PairWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        Widgets.update(context)
+        Sync.soon(context)
+    }
+}
+
 object Widgets {
     /** Redraws every widget, the tiles and the ongoing fast card from the saved state. */
     fun update(context: Context) {
@@ -39,8 +47,10 @@ object Widgets {
         val m = AppWidgetManager.getInstance(context)
         for (id in m.getAppWidgetIds(ComponentName(context, FastWidget::class.java))) m.updateAppWidget(id, fastViews(context, st, store.connected))
         for (id in m.getAppWidgetIds(ComponentName(context, WaterWidget::class.java))) m.updateAppWidget(id, waterViews(context, st, store.connected))
+        for (id in m.getAppWidgetIds(ComponentName(context, PairWidget::class.java))) m.updateAppWidget(id, pairViews(context, st, store.connected))
         Notifier.update(context)
         Tiles.refresh(context)
+        Reminders.schedule(context)
     }
 
     private fun color(c: Context, id: Int) = ContextCompat.getColor(c, id)
@@ -102,6 +112,15 @@ object Widgets {
         v.setTextColor(R.id.button, color(c, R.color.water))
         v.setOnClickPendingIntent(R.id.button, action(c, ActionReceiver.ADD_WATER, 22))
         v.setOnClickPendingIntent(R.id.ring, drinkPopup(c, 23))
+        return v
+    }
+
+    private fun pairViews(c: Context, st: State, connected: Boolean): RemoteViews {
+        val v = RemoteViews(c.packageName, R.layout.widget_pair)
+        v.removeAllViews(R.id.left)
+        v.removeAllViews(R.id.right)
+        v.addView(R.id.left, fastViews(c, st, connected))
+        v.addView(R.id.right, waterViews(c, st, connected))
         return v
     }
 

@@ -31,7 +31,7 @@ jobs:
           java-version: 17
       - name: Build and test (unsigned)
         if: github.event_name == 'pull_request'
-        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
+        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintVitalRelease
       - name: Build signed release
         if: github.event_name != 'pull_request'
         env:

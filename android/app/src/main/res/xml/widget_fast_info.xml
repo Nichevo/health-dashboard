@@ -5,5 +5,7 @@
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="0"
     android:initialLayout="@layout/widget_ring"
+    android:previewLayout="@layout/preview_fast"
+    android:previewImage="@drawable/preview_ring_fast"
     android:description="@string/widget_fast_desc"
     android:widgetCategory="home_screen" />

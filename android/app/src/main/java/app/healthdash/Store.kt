@@ -40,6 +40,22 @@ class Store(context: Context) {
         get() = p.getBoolean("ongoing_fast", true)
         set(v) = p.edit().putBoolean("ongoing_fast", v).apply()
 
+    /** ISO date reminders are paused for ("Pause today"). */
+    var pausedOn: String?
+        get() = p.getString("paused_on", null)
+        set(v) = p.edit().putString("paused_on", v).apply()
+
+    /** Start (sheet serial) of the fast whose target reminder already went off. */
+    var fastReminded: Double?
+        get() = if (p.contains("fast_reminded")) java.lang.Double.longBitsToDouble(p.getLong("fast_reminded", 0)) else null
+        set(v) = p.edit().apply { if (v == null) remove("fast_reminded") else putLong("fast_reminded", java.lang.Double.doubleToRawLongBits(v)) }.apply()
+
+    /** Changes a Settings value on the phone straight away; the sheet gets it on the next sync. */
+    fun setSetting(key: String, value: String) {
+        settings = settings + (key to value)
+        enqueue(Op.Setting(Op.newId(), key, value))
+    }
+
     // ---------- taps waiting to reach the sheet ----------
 
     @Synchronized
@@ -74,12 +90,14 @@ sealed class Op(val id: String) {
     class Drink(id: String, val at: Double, val name: String, val ml: Int) : Op(id)
     class FastStart(id: String, val at: Double, val target: Double?) : Op(id)
     class FastEnd(id: String, val start: Double, val at: Double, val brokeWith: String, val target: Double?) : Op(id)
+    class Setting(id: String, val key: String, val value: String) : Op(id)
 
     fun toJson(): JSONObject = JSONObject().put("id", id).apply {
         when (val o = this@Op) {
             is Drink -> put("kind", "drink").put("at", o.at).put("name", o.name).put("ml", o.ml)
             is FastStart -> put("kind", "fastStart").put("at", o.at).put("target", o.target ?: JSONObject.NULL)
             is FastEnd -> put("kind", "fastEnd").put("start", o.start).put("at", o.at).put("brokeWith", o.brokeWith).put("target", o.target ?: JSONObject.NULL)
+            is Setting -> put("kind", "setting").put("key", o.key).put("value", o.value)
         }
     }
 
@@ -93,6 +111,7 @@ sealed class Op(val id: String) {
                 "drink" -> Drink(id, o.getDouble("at"), o.getString("name"), o.getInt("ml"))
                 "fastStart" -> FastStart(id, o.getDouble("at"), target)
                 "fastEnd" -> FastEnd(id, o.getDouble("start"), o.getDouble("at"), o.optString("brokeWith", "Food"), target)
+                "setting" -> Setting(id, o.getString("key"), o.getString("value"))
                 else -> null
             }
         }

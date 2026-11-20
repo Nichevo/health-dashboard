@@ -16,6 +16,9 @@ data class State(
     val drinksMl: Int = 0,
     val goalMl: Int = 3300,
     val waterMl: Int = 300,
+    /** ISO date of `suppTimes`: when supplements were ticked that day (minutes of the day). */
+    val suppDay: String = "",
+    val suppTimes: List<Int> = emptyList(),
     /** Set when Google needs you to sign in again on the phone. */
     val needsSignIn: Boolean = false,
     /** When the sheet was last read (epoch ms). */
@@ -34,6 +37,8 @@ data class State(
         .put("drinksMl", drinksMl)
         .put("goalMl", goalMl)
         .put("waterMl", waterMl)
+        .put("suppDay", suppDay)
+        .put("suppTimes", org.json.JSONArray(suppTimes))
         .put("needsSignIn", needsSignIn)
         .put("loadedAt", loadedAt)
 
@@ -49,6 +54,8 @@ data class State(
             drinksMl = o.optInt("drinksMl"),
             goalMl = o.optInt("goalMl", 3300),
             waterMl = o.optInt("waterMl", 300),
+            suppDay = o.optString("suppDay"),
+            suppTimes = o.optJSONArray("suppTimes")?.let { a -> (0 until a.length()).map { a.getInt(it) } } ?: emptyList(),
             needsSignIn = o.optBoolean("needsSignIn"),
             loadedAt = o.optLong("loadedAt"),
         )

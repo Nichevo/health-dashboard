@@ -3,8 +3,11 @@
     <string name="app_name">Health</string>
     <string name="widget_fast">Fast</string>
     <string name="widget_water">Water</string>
+    <string name="widget_pair">Fast and water</string>
+    <string name="widget_pair_desc">Your fast and drinks today side by side (4 x 2)</string>
     <string name="tile_fast">Fast</string>
     <string name="tile_water">+ Water</string>
+    <string name="shortcut_reminders">Reminders</string>
     <string name="widget_fast_desc">Your fast: time so far, target and a start or end button</string>
     <string name="widget_water_desc">Drinks today against your goal, with a one-tap water button</string>
 </resources>
