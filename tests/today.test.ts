@@ -34,7 +34,7 @@ describe('Today: one To do list', () => {
     const keys = todayTodo(model(), addDays(START, 5), 8).map((i) => i.key);
     expect(keys.filter((k) => k === 'weight' || k === 'status-weight')).toEqual(['weight']);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(keys[0]).toBe('checkin');
+    expect(keys[0]).toBe('checkin-morning');
   });
 
   it('adds Going to bed in the evening without counting it', () => {
@@ -44,6 +44,16 @@ describe('Today: one To do list', () => {
     expect(day.some((i) => i.key === 'bed')).toBe(false);
     expect(eve.find((i) => i.key === 'bed')?.uncounted).toBe(true);
     expect(doneCount(eve).total).toBe(doneCount(day).total);
+  });
+
+  it('has a check-in row for each part of the day, later ones greyed until their time', () => {
+    const m = model();
+    const morning = todayTodo(m, addDays(START, 9), 8).filter((i) => i.action === 'checkin');
+    expect(morning.map((i) => i.key)).toEqual(['checkin-morning', 'checkin-midday', 'checkin-evening']);
+    expect(morning.map((i) => i.later)).toEqual([undefined, 'from 11:00', 'from 17:00']);
+    expect(morning.map((i) => i.when)).toEqual(['morning', 'day', 'evening']);
+    const evening = todayTodo(m, addDays(START, 9), 19).filter((i) => i.action === 'checkin');
+    expect(evening.every((i) => !i.later)).toBe(true);
   });
 
   it('adds the Sunday review row on Sunday and Monday only', () => {

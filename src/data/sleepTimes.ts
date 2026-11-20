@@ -9,13 +9,16 @@ import type { IsoDate } from './dates';
 // source so the two can be compared. Times are sheet serials (local time).
 
 export const SLEEP_TIMES_TAB = 'Sleep times';
-export const SLEEP_COLUMNS = ['Bed', 'Up', 'Hours', 'Source', 'Note'] as const;
+// Lights out was added later, at the end, so older tabs keep their columns in place.
+export const SLEEP_COLUMNS = ['Bed', 'Up', 'Hours', 'Source', 'Note', 'Lights out'] as const;
 
 export interface SleepTap {
   /** Sheet serial, or null when only the wake-up was tapped. */
   bed: number | null;
   /** Sheet serial, or null while still in bed. */
   up: number | null;
+  /** When you settled down to sleep (sheet serial), if tapped apart from going to bed. */
+  lights?: number | null;
   source: string;
   note: string;
   /** Sheet row (1-based); 0 when only queued on this device. */
@@ -30,7 +33,9 @@ export function parseSleepTimes(rows: unknown[][]): SleepTap[] {
     let up = toDateTime(get('Up'));
     if (bed == null && up == null) return;
     if (bed != null && up != null && up <= bed) up = null;
-    out.push({ bed, up, source: String(get('Source') ?? '').trim(), note: String(get('Note') ?? '').trim(), row: i + 2 });
+    let lights = toDateTime(get('Lights out'));
+    if (lights != null && ((bed != null && lights < bed) || (up != null && lights > up))) lights = null;
+    out.push({ bed, up, ...(lights != null ? { lights } : {}), source: String(get('Source') ?? '').trim(), note: String(get('Note') ?? '').trim(), row: i + 2 });
   });
   return out.sort((a, b) => tapTime(a) - tapTime(b));
 }
@@ -44,8 +49,11 @@ export const tapWakeDate = (t: Pick<SleepTap, 'bed' | 'up'>): IsoDate => (t.up !
 export const tapHours = (t: Pick<SleepTap, 'bed' | 'up'>) => (t.bed != null && t.up != null ? Math.round((t.up - t.bed) * 2400) / 100 : '');
 
 export function sleepToRow(t: Omit<SleepTap, 'row'>): (string | number)[] {
-  return [t.bed != null ? sheetDateTime(t.bed) : '', t.up != null ? sheetDateTime(t.up) : '', tapHours(t), safeText(t.source), safeText(t.note)];
+  return [t.bed != null ? sheetDateTime(t.bed) : '', t.up != null ? sheetDateTime(t.up) : '', tapHours(t), safeText(t.source), safeText(t.note), t.lights != null ? sheetDateTime(t.lights) : ''];
 }
+
+/** Minutes in bed before lights out, or null when not tapped apart. */
+export const bedToLights = (t: Pick<SleepTap, 'bed' | 'lights'>) => (t.bed != null && t.lights != null && t.lights >= t.bed ? Math.round((t.lights - t.bed) * 1440) : null);
 
 /** Longest a tapped bedtime stays open waiting for "I'm up". */
 export const OPEN_BED_H = 16;

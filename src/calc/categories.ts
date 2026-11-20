@@ -24,7 +24,7 @@ export function habitCat(source: string): HabitCat {
   if (source.startsWith('supp:')) return 'Supplements';
   if (source.startsWith('ex:') || /oura\.(walkMin|steps|eveningWalk)/.test(source)) return 'Exercise and walking';
   if (source.startsWith('field:drink.')) return 'Drinks';
-  if (/oura\.(doze|bedEve|wakeOffMin)|day\.biteToBed/.test(source)) return 'Evening and bedtime';
+  if (/oura\.(doze|bedEve|wakeOffMin)|day\.(biteToBed|bedToLights)/.test(source)) return 'Evening and bedtime';
   if (source.startsWith('dow:') || source.startsWith('event:')) return 'Weekends and events';
   return 'Food and fasting';
 }

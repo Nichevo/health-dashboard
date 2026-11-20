@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { serialFrom, type Fast } from '../src/data/fasts';
-import { openBed, parseSleepTimes, sleepToRow, tapWakeDate, type SleepTap } from '../src/data/sleepTimes';
-import { biteBuckets, biteToBed, buildNights, clockWindow, dayHabits, spans, upToFood } from '../src/calc/day';
+import { bedToLights, openBed, parseSleepTimes, sleepToRow, tapWakeDate, type SleepTap } from '../src/data/sleepTimes';
+import { bedToLightsByEvening, biteBuckets, biteToBed, buildNights, clockWindow, dayHabits, spans, upToFood } from '../src/calc/day';
 import { withPendingSleep } from '../src/data/store';
 import { parseOuraDaily, type OuraDay } from '../src/data/oura';
 
@@ -94,5 +94,38 @@ describe('day clock spans', () => {
     const b = biteBuckets(new Map([['2026-11-16', 3.75]]), new Map([['2026-11-17', o]]), '2026-01-01');
     expect(b.map((x) => x.nights)).toEqual([0, 1, 0]);
     expect(b[1]).toMatchObject({ sleep: 80, lowestHr: 55 });
+  });
+});
+
+describe('Going to bed, then lights out', () => {
+  it('keeps Lights out in its own column at the end and reads it back', () => {
+    const t: Omit<SleepTap, 'row'> = { bed: at('2026-11-20', '22:10'), up: null, lights: at('2026-11-20', '22:45'), source: 'App', note: '' };
+    const row = sleepToRow(t);
+    expect(row).toHaveLength(6);
+    expect(row[5]).toBe('2026-11-20 22:45');
+    const [back] = parseSleepTimes([['Bed', 'Up', 'Hours', 'Source', 'Note', 'Lights out'], row]);
+    expect(back.lights).toBeCloseTo(t.lights!, 6);
+    expect(bedToLights(back)).toBe(35);
+    // Older tabs without the column still read.
+    expect(parseSleepTimes([['Bed', 'Up', 'Hours', 'Source', 'Note'], row.slice(0, 5)])[0].lights).toBeUndefined();
+  });
+
+  it('a lights-out tap joins the open bed tap, or counts as bed on its own', () => {
+    const bed = at('2026-11-20', '22:10');
+    const joined = withPendingSleep([], [{ kind: 'bed', at: bed }, { kind: 'lights', bed, at: at('2026-11-20', '22:40') }]);
+    expect(joined).toHaveLength(1);
+    expect(joined[0].lights).toBeCloseTo(at('2026-11-20', '22:40'), 6);
+    const alone = withPendingSleep([], [{ kind: 'lights', bed: null, at: at('2026-11-20', '23:00') }]);
+    expect(alone[0].bed).toBeCloseTo(alone[0].lights!, 6);
+  });
+
+  it('a tapped night counts as asleep from lights out', () => {
+    const t = { ...tap(['2026-11-20', '22:00'], ['2026-11-21', '06:00']), lights: at('2026-11-20', '23:00') };
+    const nights = buildNights([], [t]);
+    const ps = spans([], nights, at('2026-11-20', '12:00'), at('2026-11-21', '12:00'), at('2026-11-21', '12:00'), 16);
+    const sleep = ps.find((p) => p.kind === 'sleep')!;
+    expect(sleep.a).toBeCloseTo(at('2026-11-20', '23:00'), 6);
+    expect(ps.find((p) => p.kind === 'bed')!.a).toBeCloseTo(at('2026-11-20', '22:00'), 6);
+    expect(bedToLightsByEvening(nights).get('2026-11-20')).toBe(60);
   });
 });

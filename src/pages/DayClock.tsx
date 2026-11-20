@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { addDays, formatWithDay, todayIso, type IsoDate } from '../data/dates';
 import { dateOf, nowSerial, runningFast, serialFrom, timeOf } from '../data/fasts';
-import type { SleepTap } from '../data/sleepTimes';
+import { bedToLights, type SleepTap } from '../data/sleepTimes';
 import { biteBuckets, biteToBed, clockWindow, dayHabits, fastAt, noonWindow, spans, upToFood, type Night, type Span } from '../calc/day';
 import { hm } from '../calc/fasts';
 import { openBedTap, type Model } from '../data/store';
@@ -74,12 +74,13 @@ export function DayClockCard({ model, now, onEnd }: { model: Model; now: number;
   const hour = Number(timeOf(now).slice(0, 2));
   const bedtime = !asleepNow && (hour >= 20 || hour < 3);
 
-  const tap = async (kind: 'bed' | 'up') => {
+  const lightsOut = open?.lights ?? null;
+  const tap = async (kind: 'bed' | 'lights' | 'up') => {
     setBusy(true);
     try {
       const at = nowSerial();
-      await sleepOp(kind === 'bed' ? { kind: 'bed', at } : { kind: 'up', bed: open?.bed ?? null, at });
-      toast(kind === 'bed' ? `Bed at ${timeOf(at)} saved. Good night.` : `Up at ${timeOf(at)} saved.`);
+      await sleepOp(kind === 'bed' ? { kind: 'bed', at } : kind === 'lights' ? { kind: 'lights', bed: open?.bed ?? null, at } : { kind: 'up', bed: open?.bed ?? null, at });
+      toast(kind === 'bed' ? `Bed at ${timeOf(at)} saved. Tap Lights out when you settle.` : kind === 'lights' ? `Lights out at ${timeOf(at)} saved. Good night.` : `Up at ${timeOf(at)} saved.`);
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not save.');
     } finally {
@@ -163,6 +164,7 @@ export function DayClockCard({ model, now, onEnd }: { model: Model; now: number;
         {!run && lastDone?.end != null && <TimeRow color="var(--fast-ring)" label="Fast ended (first food)" value={when(lastDone.end, today)} note={`after a ${hm((lastDone.end - lastDone.start) * 24)} fast`} />}
         {night?.bed != null && <TimeRow color="var(--sleep-ring)" label="Bed" value={when(night.bed, today)} note={bedNote(night)} onEdit={() => setEditing(true)} />}
         {open && night?.from !== 'You' && <TimeRow color="var(--sleep-light)" label="Bed (your tap)" value={when(open.bed!, today)} note="waiting for I'm up" />}
+        {(lightsOut ?? night?.tap?.lights) != null && <TimeRow color="var(--sleep-ring)" label="Lights out" value={when((lightsOut ?? night?.tap?.lights)!, today)} note={lightsNote(open ?? night?.tap)} onEdit={() => setEditing(true)} />}
         {night?.up != null && <TimeRow color="var(--sleep-ring)" label="Up" value={when(night.up, today)} note={sourceNote(night, 'up')} onEdit={() => setEditing(true)} />}
         {run && targetAt != null && <TimeRow color="var(--fast-light)" label={`Target ${target} h`} value={when(targetAt, today)} note={targetAt > now ? `in ${hm((targetAt - now) * 24)}` : 'reached'} />}
         <div class="small muted" style={{ paddingTop: '8px' }}>
@@ -182,11 +184,12 @@ export function DayClockCard({ model, now, onEnd }: { model: Model; now: number;
         />
       )}
       {onEnd && run && <button class="btn primary block" onClick={onEnd}>End fast</button>}
-      <div class="row" style={{ gap: '8px' }}>
-        <button class={`btn ${bedtime ? 'soft' : ''}`} style={{ flex: 1 }} disabled={busy || asleepNow} onClick={() => tap('bed')}>Going to bed</button>
-        <button class={`btn ${asleepNow ? 'soft' : ''}`} style={{ flex: 1 }} disabled={busy} onClick={() => tap('up')}>I'm up</button>
+      <div class="sleep-taps">
+        <button class={`btn ${bedtime ? 'soft' : ''}`} disabled={busy || asleepNow} onClick={() => tap('bed')}>{asleepNow ? 'In bed ✓' : 'Going to bed'}</button>
+        <button class={`btn ${asleepNow && lightsOut == null ? 'primary' : ''}`} disabled={busy || lightsOut != null} onClick={() => tap('lights')}>{lightsOut != null ? 'Lights out ✓' : 'Lights out'}</button>
+        <button class={`btn ${lightsOut != null ? 'soft' : ''}`} disabled={busy} onClick={() => tap('up')}>I'm up</button>
       </div>
-      <div class="small muted">Your taps go in the Sleep times tab and show straight away. Once Oura syncs that night, its times take over on the clock, and your taps stay listed beside them.</div>
+      <div class="small muted">Tap Going to bed when you get into bed (reading, phone, TV), then Lights out when you settle to sleep. Skip either one and a single tap counts as both. Your taps go in the Sleep times tab and show straight away. Once Oura syncs that night, its times take over on the clock, and your taps stay listed beside them.</div>
     </>
   );
 }
@@ -217,6 +220,11 @@ function bedNote(n: Night): string {
   return asleep + sourceNote(n, 'bed');
 }
 
+function lightsNote(t: SleepTap | null | undefined): string {
+  const m = t ? bedToLights(t) : null;
+  return m != null ? `${m} min after bed · your tap` : 'your tap';
+}
+
 function sourceNote(n: Night, which: 'bed' | 'up'): string {
   if (n.from === 'You') return 'your tap';
   const t = n.tap?.[which];
@@ -242,12 +250,17 @@ function SleepEdit({ tap, fallback, oura, onDone }: { tap?: SleepTap; fallback: 
   const up0 = tap ? tap.up : fallback.up;
   const [bd, setBd] = useState(bed0 != null ? dateOf(bed0) : '');
   const [bt, setBt] = useState(bed0 != null ? timeOf(bed0) : '');
+  const l0 = tap?.lights ?? null;
+  const [lt, setLt] = useState(l0 != null ? timeOf(l0) : '');
   const [ud, setUd] = useState(up0 != null ? dateOf(up0) : '');
   const [ut, setUt] = useState(up0 != null ? timeOf(up0) : '');
   const [saving, setSaving] = useState(false);
   const bed = bd && bt ? serialFrom(bd, bt) : null;
   const up = ud && ut ? serialFrom(ud, ut) : null;
-  const ok = (bed != null || up != null) && (bed == null || up == null || up > bed) && (up == null || up <= nowSerial() + 1 / 1440);
+  // Lights out: a time after bed (the same evening, or after midnight).
+  const lights = bed != null && lt ? (() => { const x = serialFrom(bd, lt); return x == null ? null : x < bed ? x + 1 : x; })() : null;
+  const lightsOk = lights == null || ((up == null || lights <= up) && lights - (bed ?? 0) <= 0.5);
+  const ok = lightsOk && (bed != null || up != null) && (bed == null || up == null || up > bed) && (up == null || up <= nowSerial() + 1 / 1440);
   const input = (label: string, type: string, value: string, set: (v: string) => void) => (
     <label class="field">
       {label}
@@ -259,7 +272,7 @@ function SleepEdit({ tap, fallback, oura, onDone }: { tap?: SleepTap; fallback: 
     setSaving(true);
     try {
       const source = tap ? (/edited/i.test(tap.source) ? tap.source : `${tap.source || 'App'}, edited`) : 'Added';
-      await saveSleepTap({ bed, up, source, note: tap?.note ?? '' }, tap);
+      await saveSleepTap({ bed, up, ...(lights != null ? { lights } : {}), source, note: tap?.note ?? '' }, tap);
       toast('Sleep times saved.');
       onDone();
     } catch (e) {
@@ -273,9 +286,11 @@ function SleepEdit({ tap, fallback, oura, onDone }: { tap?: SleepTap; fallback: 
       <h2 style={{ margin: 0 }}>Change your bed and up times</h2>
       <div class="section-label">Went to bed</div>
       <div class="form-grid">{input('Date', 'date', bd, setBd)}{input('Time', 'time', bt, setBt)}</div>
+      <div class="section-label">Lights out (optional)</div>
+      <div class="form-grid">{input('Time', 'time', lt, setLt)}</div>
       <div class="section-label">Got up</div>
       <div class="form-grid">{input('Date', 'date', ud, setUd)}{input('Time', 'time', ut, setUt)}</div>
-      {!ok && <div class="small" style={{ color: 'var(--bad)' }}>Up has to be after bed, and not in the future.</div>}
+      {!ok && <div class="small" style={{ color: 'var(--bad)' }}>Up has to be after bed and lights out, and not in the future.</div>}
       {bed != null && up != null && up > bed && <div class="small muted">In bed {hm((up - bed) * 24)}.</div>}
       <div class="row" style={{ gap: '8px' }}>
         <button class="btn primary" style={{ flex: 1 }} disabled={!ok || saving} onClick={save}>{saving ? 'Saving…' : 'Save'}</button>
@@ -350,6 +365,10 @@ export function DayWeek({ model, now }: { model: Model; now: number }) {
       <div class="tiles wide">
         <Tile label="Typical last bite" value={habits.lastBite ?? '–'} sub={shift == null ? 'last 30 days' : shift === 0 ? 'same as the month before' : `${Math.abs(shift)} min ${shift < 0 ? 'earlier' : 'later'} than the month before`} subClass={shift == null || shift === 0 ? '' : shift < 0 ? 'good' : 'bad'} />
         <Tile label="Typical bed" value={habits.bed ?? '–'} sub={`${habits.bedNights} nights, last 30 days`} />
+        {(() => {
+          const ms = model.days.filter((d) => d.date >= addDays(today, -30) && typeof d.f['day.bedToLights'] === 'number').map((d) => d.f['day.bedToLights'] as number).sort((a, b) => a - b);
+          return ms.length > 0 && <Tile label="Bed to lights out" value={`${ms[Math.floor(ms.length / 2)]} min`} sub={`typical, ${ms.length} nights you tapped both`} />;
+        })()}
         <Tile label="Last bite to bed" value={habits.biteToBed != null ? hm(habits.biteToBed) : '–'} sub="typical, last 30 days" />
         <Tile label="Up to first food" value={habits.upToFood != null ? hm(habits.upToFood) : '–'} sub={`part of your fast · ${[...u2f.keys()].filter((d) => d >= addDays(today, -29)).length} mornings`} />
       </div>

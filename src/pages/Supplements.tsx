@@ -7,7 +7,7 @@ import { STATUS_LABEL, fmtAmount, vsPlan, type SuppStatus, type SuppTake } from 
 import { suppNow } from '../calc/today';
 import { bottlesFor, countsForSeveral, expiryState, forNames, splitTake, unitWord, type Bottle } from '../data/bottles';
 import { BottlesPage, NewBottlePage, leftIn } from './Bottles';
-import { SLOT_LABEL, amountStep, dueOn, keyOf, ruleLabel, suppStats, todayView, type Slot, type SuppItem, type TodayRow } from '../calc/supplements';
+import { SLOT_LABEL, SLOT_ORDER, amountStep, dueOn, keyOf, ruleLabel, suppStats, todayView, type Slot, type SuppItem, type TodayRow } from '../calc/supplements';
 
 // Supplements: the Today card (due vs taken, tap to take your usual amount,
 // tap the amount to change it), My supplements (Taking / As needed / Paused)
@@ -188,15 +188,16 @@ export function SuppTodayCard({ model }: { model: Model }) {
 }
 
 /** Inside Today's "To do" list: just the supplements for this time of day. */
-export function SuppNowList({ model }: { model: Model }) {
+export function SuppNowList({ model, slot: only }: { model: Model; slot?: Slot }) {
   const today = todayIso();
   const { takeUsual, takeAll, untake } = useTicks();
   const [edit, setEdit] = useState<TodayRow | null>(null);
+  const [extra, setExtra] = useState(false);
   const sn = suppNow(model, today, new Date().getHours());
   if (!sn) return null;
-  const rows = sn.slot ? sn.view.slots.find((x) => x.slot === sn.slot)?.rows ?? [] : [];
+  const slot = only ?? sn.slot;
+  const rows = slot ? sn.view.slots.find((x) => x.slot === slot)?.rows ?? [] : [];
   const open = rows.filter((r) => !r.taken);
-  const slot = sn.slot;
   return (
     <div class="supp-now">
       {slot && (
@@ -207,8 +208,68 @@ export function SuppNowList({ model }: { model: Model }) {
       )}
       {slot && rows.map((r) => <SuppRow key={r.item.key + slot} model={model} r={r} onToggle={() => (r.taken ? untake(r.item, r.xOnly ? null : slot) : takeUsual(r.item, slot))} onEdit={() => setEdit(r)} />)}
       {sn.view.warnings.map((w) => <div key={w} class="banner warn small">{w}</div>)}
+      {slot && <button type="button" class="btn small-btn extra-dose" onClick={() => setExtra(!extra)} aria-expanded={extra}>{extra ? 'Close' : '+ Extra dose of something'}</button>}
+      {extra && slot && <ExtraDose model={model} slot={slot} onDone={() => setExtra(false)} />}
       <a class="small" href="#/supplements" style={{ fontWeight: 600, display: 'block', paddingTop: '8px' }}>All supplements, later and as needed ›</a>
       {edit && <AmountSheet model={model} row={edit} onClose={() => setEdit(null)} />}
+    </div>
+  );
+}
+
+const SLOT_WORD: Record<Slot, string> = { am: 'AM', lunch: 'Lunch', bed: 'Bed', fasting: 'Fasting', any: '' };
+
+/** An extra dose of anything, at any time of day; optionally made part of your usual. */
+function ExtraDose({ model, slot: slot0, onDone }: { model: Model; slot: Slot; onDone: () => void }) {
+  const { saveSuppSettings, toast } = useApp();
+  const { take } = useTicks();
+  const items = model.supps.items.filter((i) => i.status !== 'paused' && !(i.viaBottle && i.status !== 'taking'));
+  const [key, setKey] = useState(items[0]?.key ?? '');
+  const it = items.find((i) => i.key === key) ?? null;
+  const [amount, setAmount] = useState<number | null>(it?.usual ?? 1);
+  const [slot, setSlot] = useState<Slot>(slot0);
+  const [usual, setUsual] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!it) return null;
+  const step = amountStep(it);
+  const choose = (k: string) => { setKey(k); setAmount(items.find((i) => i.key === k)?.usual ?? 1); };
+  const already = it.slots.includes(slot);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await take(it, slot, amount, it.unit);
+      if (usual && !already) {
+        const slots = [...it.slots.filter((x) => x !== 'any'), slot];
+        const timing = SLOT_ORDER.filter((x) => slots.includes(x)).map((x) => SLOT_WORD[x]).filter(Boolean).join(', ') + (it.withFood ? ', with food' : '');
+        await saveSuppSettings([{ name: it.name, timing }]);
+        toast(`${it.name}: now ${SLOT_ORDER.filter((x) => slots.includes(x)).map((x) => SLOT_LABEL[x].toLowerCase()).join(' and ')} every day`);
+      }
+      onDone();
+    } catch (e) { toast(e instanceof Error ? e.message : String(e)); }
+    setBusy(false);
+  };
+  return (
+    <div class="extra-box stack" style={{ gap: '10px' }}>
+      <label class="field">Supplement
+        <select value={key} onChange={(e) => choose((e.target as HTMLSelectElement).value)}>
+          {items.map((i) => <option key={i.key} value={i.key}>{i.name}</option>)}
+        </select>
+      </label>
+      <div class="row" style={{ gap: '8px', alignItems: 'center' }}>
+        <button class="btn" type="button" aria-label="Less" onClick={() => setAmount(Math.max(0, Math.round(((amount ?? 0) - step) * 1000) / 1000))}>−</button>
+        <b style={{ minWidth: '90px', textAlign: 'center' }}>{fmtAmount(amount, it.unit)}</b>
+        <button class="btn" type="button" aria-label="More" onClick={() => setAmount(Math.round(((amount ?? 0) + step) * 1000) / 1000)}>+</button>
+      </div>
+      <div class="chips" role="group" aria-label="When">
+        {(['am', 'lunch', 'bed'] as Slot[]).map((x) => <button key={x} type="button" class="chip" aria-pressed={slot === x ? 'true' : 'false'} onClick={() => setSlot(x)}>{SLOT_LABEL[x]}</button>)}
+      </div>
+      {!already && (
+        <label class="row small" style={{ gap: '8px', alignItems: 'flex-start' }}>
+          <input type="checkbox" checked={usual} onChange={(e) => setUsual((e.target as HTMLInputElement).checked)} />
+          <span>Make it my usual: also at {SLOT_LABEL[slot].toLowerCase()} every day</span>
+        </label>
+      )}
+      <button class="btn primary" type="button" disabled={busy || !amount} onClick={save}>{busy ? 'Saving…' : 'Save extra dose'}</button>
+      <div class="small muted">Saved as its own row in the Supplement log with the time of day. Tracking keeps one x for the day.</div>
     </div>
   );
 }
@@ -220,7 +281,9 @@ function SuppRow({ model, r, onToggle, onEdit }: { model: Model; r: TodayRow; on
   const b = r.taken ? usedBottle : cur;
   const n = r.taken ? r.take?.pills ?? b?.usual ?? 1 : b?.usual ?? 1;
   const differs = r.taken && r.take && !usedBottle && r.amount != null && it.usual != null && Math.abs(r.amount - it.usual) > 1e-9;
-  const sub = r.from
+  const sub = r.extra
+    ? 'Extra dose'
+    : r.from
     ? `From ${r.from.join(' + ')}`
     : b
     ? `${b.name} · ${unitWord(n, b.per)}`

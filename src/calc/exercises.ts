@@ -281,7 +281,8 @@ export function levelConfigs(raw: Record<string, string>, strengthGoodDays = 3):
       max: num(raw[levelKey(k, 'max')]) ?? m.max,
       min: m.min,
       goodDays: strengthGoodDays,
-      weights: m.weighted ? parseWeights(raw[levelKey(k, 'weights')]) : [],
+      // Any move can take a weight (e.g. squats holding a dumbbell); dumbbell moves also fall back to the kg you've logged.
+      weights: parseWeights(raw[levelKey(k, 'weights')]),
       resetReps: num(raw[levelKey(k, 'reset')]) ?? 8,
     };
   });

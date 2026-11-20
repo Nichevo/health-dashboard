@@ -6,7 +6,10 @@ import { date as readDate } from './settings';
 // archived it. The numbers themselves are worked out fresh from the sheet.
 
 export const FINDINGS_TAB = 'Findings';
-export const FINDING_COLUMNS = ['key', 'name', 'group', 'since', 'sure', 'archived_on', 'method', 'before', 'moved_on'] as const;
+export const FINDING_COLUMNS = ['key', 'name', 'group', 'since', 'sure', 'archived_on', 'method', 'before', 'moved_on', 'importance'] as const;
+
+/** Your own say on how much a finding matters: '' = worked out by the app. */
+export type OwnImportance = '' | 'mine' | 'low';
 
 /** How findings are worked out. 2 = size first, similar days count less, lucky pairs pulled back (Nov 2026). */
 export const FINDING_METHOD = 2;
@@ -28,6 +31,8 @@ export interface FindingRecord {
   before?: string;
   /** When it moved because of that change. */
   movedOn?: IsoDate;
+  /** Your own say: "mine" (matters to me) or "low" (not important). */
+  importance?: OwnImportance;
   /** 1-based sheet row. */
   row: number;
 }
@@ -54,6 +59,7 @@ export function parseFindings(rows: unknown[][]): FindingRecord[] {
       method: Number(at(r, 'method')) || undefined,
       before: at(r, 'before') || undefined,
       movedOn: readDate(at(r, 'moved_on')),
+      importance: ((v) => (v === 'mine' || v === 'low' ? v : undefined))(at(r, 'importance').toLowerCase()),
       row: i + 2,
     });
   });
@@ -71,6 +77,7 @@ export function findingToRow(f: Omit<FindingRecord, 'row'>): (string | number)[]
     method: f.method ?? '',
     before: f.before ?? '',
     moved_on: f.movedOn ?? '',
+    importance: f.importance ?? '',
   };
   return FINDING_COLUMNS.map((c) => m[c]);
 }

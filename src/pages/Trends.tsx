@@ -1,4 +1,3 @@
-import { Fragment } from 'preact';
 import { useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { addDays, todayIso, weekStart, type IsoDate } from '../data/dates';
@@ -85,23 +84,19 @@ export function TrendsPage({ topic }: { topic: string }) {
   const P = PAGES[current.id];
   return (
     <div class="page">
-      <h1>Trends</h1>
+      <div class="row" style={{ gap: '10px', alignItems: 'center' }}>
+        <a class="btn" href="#/insights" aria-label="Back to Insights">‹</a>
+        <h1 style={{ margin: 0 }}>{current.label}</h1>
+      </div>
       <StatusBar />
-      <div class="group-switch" role="navigation" aria-label="Body or food">
+      <div class="group-switch" role="navigation" aria-label="Body, food or tests">
         {GROUPS.map((g) => <a key={g} href={`#/trends/${first(g)}`} aria-current={g === current.group ? 'page' : undefined}>{g}</a>)}
+        <a href="#/tests">Tests</a>
       </div>
       <div class="topics-chips" role="navigation" aria-label="Topics">
         {shown.map((t) => <a key={t.id} href={`#/trends/${t.id}`} aria-current={t.id === current.id ? 'page' : undefined}>{t.label}</a>)}
       </div>
       <div class="trends">
-        <nav class="topics-list" aria-label="Topics">
-          {GROUPS.map((g) => (
-            <Fragment key={g}>
-              <div class="group-label">{g}</div>
-              {TOPICS.filter((t) => t.group === g).map((t) => <a key={t.id} href={`#/trends/${t.id}`} aria-current={t.id === current.id ? 'page' : undefined}>{t.label}</a>)}
-            </Fragment>
-          ))}
-        </nav>
         <div class="stack" style={{ gap: '14px', minWidth: 0 }}>
           <TopicWarnings topic={current.id} />
           <P />

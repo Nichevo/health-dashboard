@@ -1,17 +1,12 @@
 import { useState } from 'preact/hooks';
 import { useApp } from '../state';
-import { addDays, todayIso } from '../data/dates';
+import { todayIso } from '../data/dates';
 import type { Model } from '../data/store';
-import { doneCount, headsUp, todayTodo, type TodoItem } from '../calc/today';
-import { endOf, progress } from '../calc/experiments';
-import { evaluate, VERDICT_LABEL } from '../calc/testEngine';
-import { evaluateAlert } from '../calc/testKinds';
+import { WHEN_FROM, WHEN_LABEL, doneCount, headsUp, todayTodo, type TodoItem, type TodoWhen } from '../calc/today';
 import { CheckInForm } from './CheckIn';
 import { SuppNowList } from './Supplements';
-import { findingHref } from './Findings';
-import { findingNews } from './useFindings';
-import { WarningRow } from './Warnings';
 import { MiniFast } from './Fast';
+import { LearnList, learnRows } from './learnRows';
 import { quickWater } from './DrinksCard';
 
 // The blocks of the reorganised Today page, plus the "Right now" block that
@@ -40,101 +35,92 @@ export function HeadsUpCard({ model, compact }: { model: Model; compact?: boolea
   );
 }
 
-/** One "To do today" list: each thing once, with a tick or a button. */
+/** One "To do today" list, in morning, daytime and evening groups; a finished group folds to one line. */
 export function TodoCard({ model }: { model: Model }) {
   const app = useApp();
   const today = todayIso();
   const now = new Date();
-  const items = todayTodo(model, today, now.getHours(), now.getHours() * 60 + now.getMinutes());
+  const hour = now.getHours();
+  const items = todayTodo(model, today, hour, hour * 60 + now.getMinutes());
   const water = quickWater(model, app);
-  const [open, setOpen] = useState<'checkin' | 'supps' | null>(() => {
-    // Supplements start open while something is left for this time of day.
-    const s = items.find((i) => i.key === 'supps');
-    return s && !s.done ? 'supps' : null;
+  const [open, setOpen] = useState<string | null>(() => {
+    // The supplements for now start open while something is left.
+    const s = items.find((i) => i.action === 'supps' && !i.done && !i.later);
+    return s ? s.key : null;
   });
+  const [unfold, setUnfold] = useState<TodoWhen | null>(null);
   if (!items.length) return null;
   const { done, total } = doneCount(items);
-  const toggle = (k: 'checkin' | 'supps') => setOpen(open === k ? null : k);
+  const toggle = (k: string) => setOpen(open === k ? null : k);
   const button = (it: TodoItem) => {
-    if (it.action === 'checkin') return <button type="button" class={`btn small-btn${it.done || open === 'checkin' ? ' soft' : ' primary'}`} aria-expanded={open === 'checkin'} onClick={() => toggle('checkin')}>{open === 'checkin' ? 'Close' : it.done ? 'Edit' : it.cta}</button>;
-    if (it.action === 'supps') return <button type="button" class="btn small-btn" aria-expanded={open === 'supps'} onClick={() => toggle('supps')}>{open === 'supps' ? 'Hide' : 'Show'}</button>;
+    if (it.action === 'checkin') return <button type="button" class={`btn small-btn${it.done || open === it.key || it.later ? ' soft' : ' primary'}`} aria-expanded={open === it.key} onClick={() => toggle(it.key)}>{open === it.key ? 'Close' : it.done ? 'Edit' : it.cta}</button>;
+    if (it.action === 'supps') return it.later && open !== it.key ? null : <button type="button" class="btn small-btn" aria-expanded={open === it.key} onClick={() => toggle(it.key)}>{open === it.key ? 'Hide' : 'Show'}</button>;
     if (it.action === 'water') return <button type="button" class="btn small-btn" aria-label={`Add ${water.button.name.toLowerCase()} ${water.button.ml} ml`} onClick={water.add}>+ {water.button.label}</button>;
     if (it.action === 'review') return it.done ? null : <button type="button" class="btn small-btn primary" onClick={() => document.getElementById('your-week')?.scrollIntoView({ behavior: 'smooth' })}>{it.cta}</button>;
     if (it.done || !it.href || !it.cta) return null;
     return <a class="btn small-btn" href={it.href}>{it.cta}</a>;
   };
+  const row = (it: TodoItem) => (
+    <li key={it.key} class={it.later ? 'todo-later' : undefined}>
+      <div class="todo-row">
+        <Tick on={it.done} />
+        {it.href && (!it.action || it.action === 'water') && (it.done || it.action === 'water') ? (
+          <a href={it.href} class="todo-text" style={{ color: 'inherit' }}><div class="todo-label">{it.label}</div><div class="small muted">{it.detail}</div></a>
+        ) : (
+          <div class="todo-text"><div class="todo-label">{it.label}</div><div class="small muted">{it.detail}</div></div>
+        )}
+        {button(it)}
+      </div>
+      {it.action === 'checkin' && open === it.key && <div class="todo-open"><CheckInForm model={model} date={today} part={it.part} onSaved={() => setOpen(null)} /></div>}
+      {it.action === 'supps' && open === it.key && <div class="todo-open"><SuppNowList model={model} slot={it.slot} /></div>}
+    </li>
+  );
+  const groups = (['morning', 'day', 'evening'] as TodoWhen[]).map((w) => ({ w, rows: items.filter((i) => (i.when ?? 'day') === w) })).filter((g) => g.rows.length);
   return (
     <div class="card todo">
       <div class="between"><b>To do today</b><span class="small muted" style={{ fontWeight: 600 }}>{done} of {total} done</span></div>
       <div class="todo-bar" role="img" aria-label={`${done} of ${total} done`}><div style={{ width: `${total ? (done / total) * 100 : 0}%` }} /></div>
-      <ul class="plain todo-list">
-        {items.map((it) => (
-          <li key={it.key}>
-            <div class="todo-row">
-              <Tick on={it.done} />
-              {it.href && (!it.action || it.action === 'water') && (it.done || it.action === 'water') ? (
-                <a href={it.href} class="todo-text" style={{ color: 'inherit' }}><div class="todo-label">{it.label}</div><div class="small muted">{it.detail}</div></a>
-              ) : (
-                <div class="todo-text"><div class="todo-label">{it.label}</div><div class="small muted">{it.detail}</div></div>
-              )}
-              {button(it)}
-            </div>
-            {it.action === 'checkin' && open === 'checkin' && <div class="todo-open"><CheckInForm model={model} date={today} onSaved={() => setOpen(null)} /></div>}
-            {it.action === 'supps' && open === 'supps' && <div class="todo-open"><SuppNowList model={model} /></div>}
-          </li>
-        ))}
-      </ul>
+      {groups.map(({ w, rows }) => {
+        const allDone = rows.every((r) => r.done || r.uncounted);
+        const nowGroup = hour >= WHEN_FROM[w] && (w === 'evening' || hour < WHEN_FROM[w === 'morning' ? 'day' : 'evening']);
+        const folded = allDone && unfold !== w && !rows.some((r) => open === r.key);
+        return (
+          <div key={w} class="todo-group">
+            <div class={`todo-group-label${nowGroup ? ' now' : ''}`}>{WHEN_LABEL[w]}{allDone ? ' · done' : nowGroup ? ' · now' : ''}</div>
+            {folded ? (
+              <button type="button" class="todo-fold" onClick={() => setUnfold(w)}>
+                <Tick on />
+                <span class="small muted">{rows.map((r) => r.label.replace(/^Supplements · /, 'Supplements ')).join(' · ')}</span>
+              </button>
+            ) : (
+              <ul class="plain todo-list">{rows.map(row)}</ul>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-/** Experiments, running tests, new findings and early warnings in one card. */
+/** Tests and findings on Today: only high-importance ones, at most 2; otherwise one line. */
 export function LearnCard({ model }: { model: Model }) {
   const today = todayIso();
-  const rows: { key: string; kind: string; what: string; pill: string; strong?: boolean; href: string }[] = [];
-  for (const e of model.experiments) {
-    if (/done|stopped/i.test(e.status) || e.start > today || endOf(e) < today) continue;
-    const p = progress(e, model.byDate, today);
-    rows.push({ key: `exp-${e.id}`, kind: 'Experiment', what: e.name, pill: `Day ${Math.min(p.days + 1, p.total)} of ${p.total}`, href: `#/tests/exp~${e.id}` });
-  }
-  for (const t of model.tests) {
-    if (t.kind !== 'compare' || !t.start || t.start > today || (t.end && t.end < addDays(today, -7))) continue;
-    const r = evaluate(t, model.testByDate, today);
-    rows.push({ key: `test-${t.id}`, kind: 'Test running', what: t.name, pill: `${VERDICT_LABEL[r.verdict]} · ${r.test.length} vs ${r.comparison.length}`, href: `#/tests/${t.id}` });
-  }
-  for (const r of findingNews(model, today)) {
-    rows.push({ key: `find-${r.key}`, kind: 'New finding', what: r.name, pill: r.group === 'confirmed' ? 'Worth acting on' : 'Faded', strong: r.group === 'confirmed', href: findingHref(r.key) });
-  }
-  const warnings = model.tests
-    .filter((t) => t.kind === 'alert' && !/done|off/i.test(t.status))
-    .map((t) => ({ t, a: evaluateAlert(t, model.testByDate, today) }));
-  const order = { rising: 0, maybe: 1, quiet: 2, no_data: 3 };
-  warnings.sort((x, y) => order[x.a.state] - order[y.a.state]);
-  const count = (st: string) => warnings.filter((w) => w.a.state === st).length;
-  const warnLine = [count('rising') && `${count('rising')} rising`, count('maybe') && `${count('maybe')} maybe`, count('quiet') && `${count('quiet')} quiet`].filter(Boolean).join(', ');
-  if (!rows.length && !warnings.length) return null;
+  const rows = learnRows(model, today);
+  if (!rows.length) return null;
+  const high = rows.filter((r) => r.level === 'high').slice(0, 2);
+  const running = rows.filter((r) => r.kind === 'Experiment' || r.kind === 'Test running').length;
+  const rest = rows.length - high.length;
   return (
-    <>
-    <div class="section-label" style={{ marginTop: '6px' }}>Tests and findings</div>
     <div class="card learn">
-      {rows.map((r) => (
-        <a key={r.key} href={r.href} class="learn-row" style={{ color: 'inherit' }}>
-          <div style={{ minWidth: 0 }}><div class="learn-kind">{r.kind}</div><div style={{ fontWeight: 600 }}>{r.what}</div></div>
-          <span class={`status-pill${r.strong ? ' strong' : ''}`}>{r.pill}</span>
-        </a>
-      ))}
-      {warnings.length > 0 && (
-        <details class="learn-row learn-warn">
-          <summary><span class="learn-kind">Early warnings</span><span style={{ fontWeight: 600, display: 'block' }}>{warnLine || 'No data yet'}</span></summary>
-          <div class="stack" style={{ gap: '10px', marginTop: '8px' }}>
-            {warnings.map(({ t, a }) => <WarningRow key={t.id} t={t} a={a} />)}
-            <div class="small muted">Last 28 full days against the 28 before. Rising means moving the wrong way by the limit or more and at least 90% sure; Maybe means past the limit but it could still be the usual swings.</div>
-          </div>
-        </details>
+      <div class="between" style={{ padding: '6px 0 2px' }}>
+        <b>Tests and findings</b>
+        <a class="small" href="#/insights" style={{ fontWeight: 600 }}>All ›</a>
+      </div>
+      {high.length ? <LearnList rows={high} /> : (
+        <div class="small muted" style={{ padding: '6px 0' }}>{[running ? `${running} running` : '', 'nothing important new'].filter(Boolean).join(' · ')}</div>
       )}
-      <a class="small" href="#/tests" style={{ fontWeight: 600, padding: '10px 0 2px', display: 'block' }}>All tests and findings ›</a>
+      {high.length > 0 && rest > 0 && <div class="small muted" style={{ paddingTop: '8px' }}>{rest} more, lower importance, on Insights.</div>}
     </div>
-    </>
   );
 }
 
@@ -146,11 +132,12 @@ export function RightNow() {
   const today = todayIso();
   const now = new Date();
   const all0 = todayTodo(model, today, now.getHours(), now.getHours() * 60 + now.getMinutes());
-  const items = all0.filter((i) => !i.uncounted && i.key !== 'supps');
-  const supps = all0.find((i) => i.key === 'supps');
+  const items = all0.filter((i) => !i.uncounted && i.action !== 'supps' && !(i.later && !i.done));
+  const suppRows = all0.filter((i) => i.action === 'supps');
+  const suppNowRow = suppRows.find((i) => !i.done && !i.later) ?? suppRows.find((i) => !i.done) ?? suppRows[suppRows.length - 1];
+  const supps = suppNowRow ? { ...suppNowRow, detail: `${suppNowRow.label.replace('Supplements · ', '')}: ${suppNowRow.detail}` } : undefined;
   const water = quickWater(model, app);
-  const all = [...items, ...(supps ? [supps] : [])];
-  const { done, total } = doneCount(all);
+  const { done, total } = doneCount([...items, ...suppRows]);
   return (
     <div class="right-now" aria-label="Right now">
       <div class="right-now-label">Right now</div>
@@ -169,8 +156,7 @@ export function RightNow() {
       </div>
       {supps && (
         <a class="rn-box between" href="#/supplements" style={{ color: 'inherit' }}>
-          <span><b>Supplements</b><span class="small muted" style={{ display: 'block' }}>{supps.detail.replace(/^\d+ of \d+( · )?/, '') || 'Nothing due'}</span></span>
-          <span class="small muted" style={{ fontWeight: 600 }}>{supps.detail.match(/^\d+ of \d+/)?.[0]}</span>
+          <span><b>Supplements</b><span class="small muted" style={{ display: 'block' }}>{supps.detail}</span></span>
         </a>
       )}
     </div>

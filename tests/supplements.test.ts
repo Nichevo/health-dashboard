@@ -167,6 +167,20 @@ describe('Plan tab and app tabs', () => {
     expect(v.warnings).toHaveLength(1);
   });
 
+  it('an extra dose at another time of day gets its own row, and the usual one stays as it was', () => {
+    const plan = parsePlan(planRows);
+    const items = buildSuppItems({ plan, columns: [], list: [], log: [], days: [], today: '2030-01-10' }).map((i) => ({ ...i, status: 'taking' as const }));
+    const both = todayView(items, [take('2030-01-10', 'Beta', 'Morning', 1000), take('2030-01-10', 'Beta', 'Lunch', 1000)], undefined, '2030-01-10');
+    expect(both.slots.find((s) => s.slot === 'am')!.rows.find((r) => r.item.name === 'Beta')).toMatchObject({ taken: true });
+    expect(both.slots.find((s) => s.slot === 'lunch')!.rows.find((r) => r.item.name === 'Beta')).toMatchObject({ taken: true, extra: true, amount: 1000 });
+    // Only the extra one taken: the morning dose is still due.
+    const onlyLunch = todayView(items, [take('2030-01-10', 'Beta', 'Lunch', 1000)], undefined, '2030-01-10');
+    expect(onlyLunch.slots.find((s) => s.slot === 'am')!.rows.find((r) => r.item.name === 'Beta')!.taken).toBe(false);
+    // A take with no time of day still belongs to a once-a-day supplement.
+    const plain = todayView(items, [take('2030-01-10', 'Beta', '', 1000)], undefined, '2030-01-10');
+    expect(plain.slots.find((s) => s.slot === 'am')!.rows.find((r) => r.item.name === 'Beta')!.taken).toBe(true);
+  });
+
   it('queued ticks replace and remove log rows', () => {
     const log = [take('2030-01-10', 'Beta', 'Morning', 1000)];
     const t = { ...take('2030-01-10', 'Beta', 'Morning', 500) };
@@ -183,6 +197,8 @@ describe('supplement taps show straight away', () => {
     const [out] = withSuppChanges([it], [{ name: 'Zinc ', status: 'taking' }, { name: 'zinc', usual: 25 }]);
     expect(out.status).toBe('taking');
     expect(out.usual).toBe(25);
+    const [twice] = withSuppChanges([{ ...it, slots: ['am'] } as typeof it], [{ name: 'Zinc', timing: 'AM, Lunch' }]);
+    expect(twice.slots).toEqual(['am', 'lunch']);
     expect(withSuppChanges([it], [])[0]).toBe(it);
   });
   it('sets a Tracking x on the day without touching other days', async () => {

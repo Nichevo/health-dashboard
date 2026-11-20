@@ -76,10 +76,11 @@ export const OUTCOMES: OutcomeDef[] = [
   { id: 'glucose_dinner_rise', label: 'Glucose rise after dinner', better: 'lower', unit: 'mmol/L', value: (b, d) => numAt(b, d, 'glucose.dinnerRise') },
   { id: 'glucose_snack_rise', label: 'Glucose rise after a snack', better: 'lower', unit: 'mmol/L', value: (b, d) => numAt(b, d, 'glucose.snackRise') },
   { id: 'glucose_lunch_peak', label: 'Glucose peak after lunch', better: 'lower', unit: 'mmol/L', value: (b, d) => numAt(b, d, 'glucose.lunchPeak') },
-  // From the morning check-in (check.*). A morning answer reflects the day and night before.
+  // From the check-ins (checkFor.*): each answer sits on the day it is about. A morning
+  // answer is about the day and night before, a midday or evening one about that day.
   ...CHECK_ITEMS.map((it): OutcomeDef => it.key === 'stool'
-    ? { id: 'check_stool_next', label: 'Stool next morning, how far from type 4', better: 'lower', value: (b, d) => numAt(b, addDays(d, 1), 'check.stoolOff') }
-    : { id: `check_${it.key}_next`, label: `${it.label} next morning`, better: it.better === 'lower' ? 'lower' : 'higher', value: (b, d) => numAt(b, addDays(d, 1), `check.${it.key}`) }),
+    ? { id: 'check_stool_next', label: 'Stool, how far from type 4 (check-in for that day)', better: 'lower', value: (b, d) => numAt(b, d, 'checkFor.stoolOff') }
+    : { id: `check_${it.key}_next`, label: `${it.label} (check-in for that day)`, better: it.better === 'lower' ? 'lower' : 'higher', value: (b, d) => numAt(b, d, `checkFor.${it.key}`) }),
 ];
 
 /** Check-in outcomes, read against habits like the other daily outcomes. */
@@ -124,6 +125,7 @@ export const FOOD_SOURCES: { key: string; label: string; kind: 'flag' | 'number'
   { key: 'fast.hours', label: 'Fast hours', kind: 'number' },
   { key: 'day.biteToBed', label: 'Last bite to bed, hours', kind: 'number' },
   { key: 'day.eatHours', label: 'Eating window, hours (first to last meal)', kind: 'number' },
+  { key: 'day.bedToLights', label: 'In bed before lights out, minutes', kind: 'number' },
   { key: 'glucose.avg', label: 'Average glucose (CGM)', kind: 'number' },
   { key: 'glucose.high', label: 'Highest glucose (CGM)', kind: 'number' },
 ];

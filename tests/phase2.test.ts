@@ -5,7 +5,7 @@ import { parseHistory, parseOuraDaily, parseWorkouts } from '../src/data/oura';
 import { parseDateList, parseSettings } from '../src/data/settings';
 import type { DayRow } from '../src/data/tracking';
 import { activityDays, compare, eveningWalkDays, ketoCurves, ketoTable, sleepByWeekday, sleepHours, walkMinutesByDay, walkSleep } from '../src/calc/oura';
-import { bpPage, overLabel } from '../src/calc/bp';
+import { bpPage, parseBpPlan, planLabel, plannedOn, overLabel } from '../src/calc/bp';
 import { atDay, baseline, byDay, fromHistory, fromTracking, habits } from '../src/calc/journeys';
 
 const START = '2030-01-01'; // a Tuesday
@@ -128,9 +128,29 @@ describe('Blood pressure page', () => {
   it('tracks the mornings-a-week schedule', () => {
     // START is a Tuesday; the week began on Monday 31 Dec.
     const days = [day(START, [120, 80])];
-    expect(bpPage(days, START, { limits, morningsPerWeek: 3 }).schedule).toEqual({ mornings: 1, target: 3, dueToday: false });
+    expect(bpPage(days, START, { limits, morningsPerWeek: 3 }).schedule).toMatchObject({ mornings: 1, target: 3, dueToday: false, plan: '3 mornings a week' });
     expect(bpPage(days, addDays(START, 1), { limits, morningsPerWeek: 3 }).schedule.dueToday).toBe(true);
     expect(bpPage(days, addDays(START, 1), { limits, morningsPerWeek: 1 }).schedule.dueToday).toBe(false);
+  });
+
+  it('follows a schedule of Sundays plus the first full week of each month', () => {
+    const plan = parseBpPlan('Sunday; first full week of the month');
+    expect(plan).toEqual({ weekdays: [6], firstWeek: true, perWeek: null });
+    expect(planLabel(plan)).toBe('Suns, plus every morning in the first full week of each month');
+    // November 2026: Sunday 1st is in a week that started in October, so the first full week is Mon 2 to Sun 8.
+    expect(plannedOn(plan, '2026-11-01')).toBe(true); // a Sunday
+    expect(plannedOn(plan, '2026-11-02')).toBe(true);
+    expect(plannedOn(plan, '2026-11-08')).toBe(true);
+    expect(plannedOn(plan, '2026-11-09')).toBe(false);
+    expect(plannedOn(plan, '2026-11-21')).toBe(false); // a Saturday
+    expect(plannedOn(plan, '2026-11-22')).toBe(true); // a Sunday
+    const sch = bpPage([], '2026-11-21', { limits, morningsPerWeek: 3, schedule: 'Sunday; first full week of the month' }).schedule;
+    expect(sch).toMatchObject({ dueToday: false, target: 1, nextDue: '2026-11-22' });
+    // Monday 7 Dec 2026 starts December's first full week.
+    expect(bpPage([], '2026-12-09', { limits, morningsPerWeek: 3, schedule: 'Sunday; first full week of the month' }).schedule).toMatchObject({ dueToday: true, target: 7 });
+    // "month" isn't read as Monday.
+    expect(parseBpPlan('first full week of the month').weekdays).toEqual([]);
+    expect(parseBpPlan('3 a week')).toEqual({ weekdays: [], firstWeek: false, perWeek: 3 });
   });
 
   it('keeps a baseline period apart from the weeks', () => {

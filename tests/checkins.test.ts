@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkHeader, checkInToRow, checkItemsFrom, parseCheckIns } from '../src/data/checkins';
+import { DEFAULT_WHEN, answerOf, checkHeader, checkInToRow, checkItemsFrom, itemsFor, parseCheckIns, parseWhen, partNow, partsInUse, partsOf } from '../src/data/checkins';
 import { mergeCheckIns } from '../src/data/store';
 import { addDays } from '../src/data/dates';
 import type { DayRow } from '../src/data/tracking';
@@ -42,10 +42,53 @@ describe('check-ins', () => {
     expect(days[2].f['tag.office_day']).toBeUndefined();
   });
 
-  it('turns answers into next-morning outcomes', () => {
-    const b = new Map([day('2026-11-17'), day('2026-11-18', { 'check.mood': 4, 'check.stoolOff': 1 })].map((d) => [d.date, d]));
-    expect(OUTCOMES.find((o) => o.id === 'check_mood_next')!.value(b, '2026-11-17')).toBe(4);
-    expect(OUTCOMES.find((o) => o.id === 'check_stool_next')!.value(b, '2026-11-17')).toBe(1);
+  it('reads a morning answer as about the day before, a midday or evening one as about that day', () => {
+    const days = [day('2026-11-16'), day('2026-11-17'), day('2026-11-18')];
+    mergeCheckIns(days, [
+      { date: '2026-11-17', time: '07:00', values: { mood: 2, energy: 3 }, tags: [], note: '', row: 2 },
+      { date: '2026-11-18', time: '07:00', values: { mood: 4, stool_midday: 5, mood_evening: 3, energy_evening: 4 }, tags: [], note: '', row: 3 },
+    ]);
+    const b = new Map(days.map((d) => [d.date, d]));
+    const out = (id: string, d: string) => OUTCOMES.find((o) => o.id === id)!.value(b, d);
+    // Morning of the 17th is about the 16th.
+    expect(out('check_mood_next', '2026-11-16')).toBe(2);
+    expect(out('check_energy_next', '2026-11-16')).toBe(3);
+    // The 17th: the morning of the 18th; the 18th: that day's evening wins.
+    expect(out('check_mood_next', '2026-11-17')).toBe(4);
+    expect(out('check_mood_next', '2026-11-18')).toBe(3);
+    expect(out('check_energy_next', '2026-11-18')).toBe(4);
+    expect(out('check_stool_next', '2026-11-18')).toBe(1);
+    // Charts: the evening answer stands in for an item with no morning answer that day.
+    expect(days[2].f).toMatchObject({ 'check.mood': 4, 'check.mood_evening': 3, 'check.energy': 4, 'check.stool': 5 });
+  });
+
+  it('reads which part of the day each question is asked', () => {
+    const w = parseWhen(DEFAULT_WHEN);
+    expect(partsOf(w, 'mood')).toEqual(['morning', 'evening']);
+    expect(partsOf(w, 'stool')).toEqual(['midday']);
+    expect(partsOf(w, 'sleep_felt')).toEqual(['morning']);
+    expect(partsOf(w, 'energy')).toEqual(['evening']);
+    expect(w.tags).toBe('evening');
+    const items = checkItemsFrom('Mood, Energy, Stool, Sleep felt');
+    expect(partsInUse(items, w)).toEqual(['morning', 'midday', 'evening']);
+    expect(itemsFor(items, w, 'evening').map((i) => i.key)).toEqual(['mood', 'energy']);
+    expect(partNow(items, w, 8)).toBe('morning');
+    expect(partNow(items, w, 13)).toBe('midday');
+    expect(partNow(items, w, 19)).toBe('evening');
+    expect(parseWhen('Mood: morning and evening; rest: midday').rest).toEqual(['midday']);
+  });
+
+  it('gives later parts their own columns so earlier answers stay apart', () => {
+    const w = parseWhen(DEFAULT_WHEN);
+    const header = checkHeader(['Date', 'Time', 'Mood', 'Energy', 'Stool (Bristol)', 'Tags', 'Note'], checkItemsFrom('Mood, Energy, Stool'), w);
+    expect(header).toEqual(['Date', 'Time', 'Mood', 'Energy', 'Stool (Bristol)', 'Tags', 'Note', 'Mood evening', 'Energy evening', 'Stool midday', 'Midday time', 'Evening time']);
+    const row = checkInToRow({ date: '2026-11-21', time: '07:10', eveTime: '21:00', values: { mood: 4, mood_evening: 3, energy_evening: 2, stool_midday: 4 }, tags: [], note: '' }, header);
+    expect(row).toEqual(['2026-11-21', '07:10', '4', '', '', '', '', '3', '2', '4', '', '21:00']);
+    const back = parseCheckIns([header, row])[0];
+    expect(back.values).toEqual({ mood: 4, mood_evening: 3, energy_evening: 2, stool_midday: 4 });
+    expect(back.eveTime).toBe('21:00');
+    expect(answerOf(back, 'energy')).toBe(2);
+    expect(answerOf(back, 'mood')).toBe(4);
   });
 });
 

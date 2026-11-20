@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { todayIso } from '../data/dates';
 import type { Model } from '../data/store';
-import { checkItemsFrom, tagsFrom, type CheckItem } from '../data/checkins';
+import { PART_LABEL, checkItemsFrom, itemsFor, parseWhen, partKey, partNow, tagsFrom, type CheckItem, type Part } from '../data/checkins';
 import { STOOL_TYPES, StoolPic } from '../ui/StoolPics';
 
 // The morning check-in: every item optional, tap what you feel like and save.
@@ -73,16 +73,28 @@ function StoolRow({ it, value, onPick }: { it: CheckItem; value: number | undefi
   );
 }
 
-export function CheckInForm({ model, date, onSaved }: { model: Model; date: string; onSaved?: () => void }) {
+export function CheckInForm({ model, date, part: part0, onSaved }: { model: Model; date: string; part?: Part; onSaved?: () => void }) {
   const { saveCheckIn, toast } = useApp();
-  const items = checkItemsFrom(model.settings.checkinItems);
+  const all = checkItemsFrom(model.settings.checkinItems);
+  const when = parseWhen(model.settings.checkinWhen);
+  const part = part0 ?? partNow(all, when, new Date().getHours());
+  const items = itemsFor(all, when, part);
+  const withTags = when.tags === part;
   const saved = model.checkins.find((c) => c.date === date);
-  const [values, setValues] = useState<Record<string, number>>(saved?.values ?? {});
+  const [values, setValues] = useState<Record<string, number>>(() => {
+    const out: Record<string, number> = {};
+    for (const it of items) {
+      const v = saved?.values[partKey(it.key, part)];
+      if (v != null) out[it.key] = v;
+    }
+    return out;
+  });
   const [tags, setTags] = useState<string[]>(saved?.tags ?? []);
   const [note, setNote] = useState(saved?.note ?? '');
   const [busy, setBusy] = useState(false);
   const offered = [...new Set([...tagsFrom(model.settings.checkinTags), ...tags])];
-  const answered = Object.keys(values).length + tags.length + (note.trim() ? 1 : 0);
+  const answered = Object.keys(values).length + (withTags ? tags.length + (note.trim() ? 1 : 0) : 0);
+  const partSaved = !!saved && (items.some((it) => saved.values[partKey(it.key, part)] != null) || (withTags && (saved.tags.length > 0 || !!saved.note)));
   const pick = (k: string) => (v: number | undefined) => {
     const next = { ...values };
     if (v == null) delete next[k];
@@ -93,8 +105,21 @@ export function CheckInForm({ model, date, onSaved }: { model: Model; date: stri
     setBusy(true);
     try {
       const now = new Date();
-      await saveCheckIn({ date, time: saved?.time || `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, values, tags, note: note.trim() });
-      toast('Check-in saved');
+      const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      // Keep the other parts' answers; replace this part's.
+      const merged: Record<string, number> = { ...(saved?.values ?? {}) };
+      for (const it of items) delete merged[partKey(it.key, part)];
+      for (const [k, v] of Object.entries(values)) merged[partKey(k, part)] = v;
+      await saveCheckIn({
+        date,
+        time: part === 'morning' ? saved?.time || hm : saved?.time ?? '',
+        ...(part === 'midday' ? { midTime: saved?.midTime || hm } : saved?.midTime ? { midTime: saved.midTime } : {}),
+        ...(part === 'evening' ? { eveTime: saved?.eveTime || hm } : saved?.eveTime ? { eveTime: saved.eveTime } : {}),
+        values: merged,
+        tags: withTags ? tags : saved?.tags ?? [],
+        note: withTags ? note.trim() : saved?.note ?? '',
+      });
+      toast(`${PART_LABEL[part]} check-in saved`);
       onSaved?.();
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e));
@@ -105,42 +130,58 @@ export function CheckInForm({ model, date, onSaved }: { model: Model; date: stri
   return (
     <div class="stack" style={{ gap: '12px' }}>
       {items.map((it) => <ItemRow key={it.key} it={it} value={values[it.key]} onPick={pick(it.key)} />)}
-      <div class="small"><b>Today is</b> <span class="muted">(tap any)</span></div>
-      <div class="chips">
-        {offered.map((t) => {
-          const on = tags.includes(t);
-          return <button key={t} type="button" class="chip" aria-pressed={on ? 'true' : 'false'} onClick={() => setTags(on ? tags.filter((x) => x !== t) : [...tags, t])}>{t}</button>;
-        })}
-      </div>
-      <label class="field">Note (optional)<input type="text" value={note} onInput={(e) => setNote((e.target as HTMLInputElement).value)} placeholder="e.g. busy day, slept badly" /></label>
-      <button class="btn primary block" type="button" disabled={busy || !answered} onClick={save}>{busy ? 'Saving…' : saved ? 'Update check-in' : 'Save check-in'}</button>
-      <div class="small muted">Skip anything you like. Blanks are left blank, not counted as anything.</div>
+      {withTags && (
+        <>
+          <div class="small"><b>Today is</b> <span class="muted">(tap any)</span></div>
+          <div class="chips">
+            {offered.map((t) => {
+              const on = tags.includes(t);
+              return <button key={t} type="button" class="chip" aria-pressed={on ? 'true' : 'false'} onClick={() => setTags(on ? tags.filter((x) => x !== t) : [...tags, t])}>{t}</button>;
+            })}
+          </div>
+          <label class="field">Note (optional)<input type="text" value={note} onInput={(e) => setNote((e.target as HTMLInputElement).value)} placeholder="e.g. busy day, slept badly" /></label>
+        </>
+      )}
+      <button class="btn primary block" type="button" disabled={busy || !answered} onClick={save}>{busy ? 'Saving…' : partSaved ? `Update ${PART_LABEL[part].toLowerCase()} check-in` : `Save ${PART_LABEL[part].toLowerCase()} check-in`}</button>
+      <div class="small muted">Skip anything you like. Blanks are left blank. Which questions come when is in <a href="#/setup">Settings</a>, under Check-in.</div>
     </div>
   );
+}
+
+/** One-line summary of what was answered in a part. */
+export function partSummary(model: Model, date: string, part: Part): string {
+  const saved = model.checkins.find((c) => c.date === date);
+  if (!saved) return '';
+  const when = parseWhen(model.settings.checkinWhen);
+  const items = itemsFor(checkItemsFrom(model.settings.checkinItems), when, part);
+  const bits = items.filter((it) => saved.values[partKey(it.key, part)] != null).slice(0, 4).map((it) => {
+    const v = saved.values[partKey(it.key, part)];
+    return `${it.label.replace(' (Bristol)', '')} ${v === 0 && it.skip ? it.skip.toLowerCase() : v}`;
+  });
+  if (when.tags === part) bits.push(...saved.tags);
+  return bits.join(' · ');
 }
 
 /** On Today: a one-line prompt that opens the form, or a one-line summary once saved. */
 export function CheckInCard({ model }: { model: Model }) {
   const today = todayIso();
-  const saved = model.checkins.find((c) => c.date === today);
   const [open, setOpen] = useState(false);
-  const items = checkItemsFrom(model.settings.checkinItems);
+  const part = partNow(checkItemsFrom(model.settings.checkinItems), parseWhen(model.settings.checkinWhen), new Date().getHours());
   if (open) {
     return (
       <div class="card stack">
-        <div class="between"><div class="section-label">Morning check-in</div><button class="btn" type="button" onClick={() => setOpen(false)}>Close</button></div>
-        <CheckInForm model={model} date={today} onSaved={() => setOpen(false)} />
+        <div class="between"><div class="section-label">{PART_LABEL[part]} check-in</div><button class="btn" type="button" onClick={() => setOpen(false)}>Close</button></div>
+        <CheckInForm model={model} date={today} part={part} onSaved={() => setOpen(false)} />
       </div>
     );
   }
-  const summary = saved
-    ? items.filter((it) => saved.values[it.key] != null).map((it) => `${it.label.replace(' (Bristol)', '')} ${saved.values[it.key] === 0 && it.skip ? it.skip.toLowerCase() : saved.values[it.key]}`).concat(saved.tags).join(' · ')
-    : '';
+  const summary = partSummary(model, today, part);
+  const saved = !!summary;
   return (
     <button type="button" class="card between check-line" onClick={() => setOpen(true)} style={{ textAlign: 'left', width: '100%' }}>
       <span style={{ minWidth: 0 }}>
-        <b>{saved ? 'Checked in' : 'Morning check-in'}</b>
-        <span class="small muted" style={{ display: 'block' }}>{saved ? summary || 'Saved' : 'How you feel, skin and gut, and what kind of day. All optional.'}</span>
+        <b>{saved ? `${PART_LABEL[part]} check-in done` : `${PART_LABEL[part]} check-in`}</b>
+        <span class="small muted" style={{ display: 'block' }}>{saved ? summary : 'All optional.'}</span>
       </span>
       <span aria-hidden="true">{saved ? 'Edit' : '›'}</span>
     </button>

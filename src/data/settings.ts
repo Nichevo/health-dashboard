@@ -1,6 +1,6 @@
 import { isIsoDate, serialToIso, type IsoDate } from './dates';
 import { NOTICE, noticeKey } from '../calc/effect';
-import { CHECK_ITEMS, DEFAULT_CHECK_ITEMS, DEFAULT_TAGS } from './checkins';
+import { CHECK_ITEMS, DEFAULT_CHECK_ITEMS, DEFAULT_TAGS, DEFAULT_WHEN } from './checkins';
 import { DEFAULT_ABV, DEFAULT_BUTTONS, DEFAULT_CAFFEINE, drinkRules, type DrinkRules } from './drinks';
 
 // Personal settings live in a "Settings" tab in the user's own sheet, never in
@@ -27,6 +27,10 @@ export interface Settings {
   bpBaselineStart?: IsoDate;
   bpBaselineEnd?: IsoDate;
   bpMorningsPerWeek: number;
+  /** When to measure BP, e.g. "Sunday; first full week of the month" (see calc/bp parseBpPlan). */
+  bpSchedule: string;
+  /** From this date supplements are ticked carefully: before it, a blank isn't read as "not taken". */
+  suppCarefulFrom: IsoDate;
   fastGoalHours: number;
   /** Misses a week (Monday to Sunday) that still keep a fasting streak going. */
   fastMissesPerWeek: number;
@@ -69,6 +73,8 @@ export interface Settings {
   /** Morning check-in items and day tags, comma separated (see data/checkins). */
   checkinItems?: string;
   checkinTags?: string;
+  /** Which part of the day each check-in question is asked (see data/checkins parseWhen). */
+  checkinWhen?: string;
   /** For seasons: 'south' (summer is Dec-Feb) or 'north'. */
   hemisphere: 'south' | 'north';
   /** Status page: days after which each feed counts as due (manual) or behind (automatic). */
@@ -106,15 +112,16 @@ export const SETTING_SPECS: SettingSpec[] = [
   { section: 'Goals', key: 'sleep_goal_hours', label: 'Sleep goal (hours asleep)', note: 'Sleep goal', kind: 'number', default: '7' },
   { section: 'Exercise levels', key: 'strength_good_days', label: 'Strength: days a week for a good week', note: '3 good weeks in a row steps a level up. Step, max and weights per exercise are set on the Exercise tab', kind: 'number', default: '3' },
   { section: 'Goals', key: 'strength_days_goal', label: 'Strength days a week', note: 'Strength goal', kind: 'number', default: '4' },
-  { section: 'Morning check-in', key: 'checkin_items', label: 'Check-in items', note: `Comma separated. Known: ${CHECK_ITEMS.map((x) => x.label.replace(' (Bristol)', '')).join(', ')}. Others are asked 1-5`, kind: 'text', default: DEFAULT_CHECK_ITEMS },
-  { section: 'Morning check-in', key: 'checkin_tags', label: 'Day tags', note: 'Comma separated, tapped in the check-in and read as habits in Findings', kind: 'text', default: DEFAULT_TAGS },
-  { section: 'Morning check-in', key: 'hemisphere', label: 'Hemisphere (north or south)', note: 'Which months count as summer and winter on the Patterns page', kind: 'text', default: 'south' },
+  { section: 'Check-in', key: 'checkin_items', label: 'Check-in items', note: `Comma separated. Known: ${CHECK_ITEMS.map((x) => x.label.replace(' (Bristol)', '')).join(', ')}. Others are asked 1-5`, kind: 'text', default: DEFAULT_CHECK_ITEMS },
+  { section: 'Check-in', key: 'checkin_when', label: 'When each question is asked', note: 'Morning, midday or evening (or several, joined with +), separated by semicolons. Midday shows on Today from 11:00, evening from 17:00. A question moved to another part gets its own column, so earlier answers stay apart', kind: 'text', default: DEFAULT_WHEN },
+  { section: 'Check-in', key: 'checkin_tags', label: 'Day tags', note: 'Comma separated, tapped in the check-in and read as habits in Findings', kind: 'text', default: DEFAULT_TAGS },
+  { section: 'Check-in', key: 'hemisphere', label: 'Hemisphere (north or south)', note: 'Which months count as summer and winter on the Patterns page', kind: 'text', default: 'south' },
   { section: 'Daily targets', key: 'steps_target', label: 'Steps target (per day)', note: 'Activity targets', kind: 'number', default: '8000' },
   { section: 'Blood pressure', key: 'bp_limit_sys', label: 'Home limit, top number', note: 'Readings at or above this are flagged', kind: 'number', default: '135' },
   { section: 'Blood pressure', key: 'bp_limit_dia', label: 'Home limit, bottom number', note: 'Readings at or above this are flagged', kind: 'number', default: '85' },
   { section: 'Blood pressure', key: 'bp_baseline_start', label: 'Baseline week from', note: 'First day of the BP baseline', kind: 'date' },
   { section: 'Blood pressure', key: 'bp_baseline_end', label: 'Baseline week to', note: 'Last day of the BP baseline', kind: 'date' },
-  { section: 'Blood pressure', key: 'bp_mornings_per_week', label: 'Mornings a week', note: 'How often to measure after the baseline', kind: 'number', default: '3' },
+  { section: 'Blood pressure', key: 'bp_schedule', label: 'When to measure', note: 'Weekdays and/or "first full week of the month" (every morning that Monday to Sunday), separated by semicolons. Or "3 a week" for any 3 mornings', kind: 'text', default: 'Sunday; first full week of the month' },
   { section: 'Status reminders', key: 'due_weight_days', label: 'Weigh-in every (days)', note: 'Status shows it as due after this many days', kind: 'number', default: '1' },
   { section: 'Status reminders', key: 'due_ketosis_days', label: 'Ketosis reading every (days)', note: 'Status shows it as due after this many days', kind: 'number', default: '2' },
   { section: 'Status reminders', key: 'due_measures_days', label: 'Body measures every (days)', note: 'Body fat and other scale measures', kind: 'number', default: '31' },
@@ -138,6 +145,7 @@ export const SETTING_SPECS: SettingSpec[] = [
   { section: 'Food', key: 'net_carbs_limit', label: 'Net carbs line (g/day)', note: 'Dashed line on the Food page', kind: 'number', default: '50' },
   { section: 'Food', key: 'big_day_kcal', label: 'Big day (kcal from container foods)', note: 'Portions page', kind: 'number', default: '600' },
   ...NOTICE_SHOWN.map((id): SettingSpec => ({ section: "Tests: smallest change you'd notice", key: noticeKey(id), label: `${NOTICE[id].label}${NOTICE[id].unit ? ` (${NOTICE[id].unit})` : ''}`, note: 'Findings and tests say how sure a gap is at least this big', kind: 'number', default: String(NOTICE[id].value) })),
+  { section: 'Tests', key: 'supp_careful_from', label: 'Supplements logged carefully from', note: 'Before this date a supplement left blank counts as "don\'t know" in Findings, not "not taken", because ticking was patchier then. Ticks before it still count as taken', kind: 'date', default: '2026-11-19' },
   { section: 'Sheet layout', key: 'supplement_group', label: 'Supplement group label', note: 'Row-1 label over the supplement columns in Tracking', kind: 'text', default: 'Vits' },
 ];
 
@@ -188,6 +196,7 @@ export function parseSettings(rows: unknown[][]): Settings {
     walkTargetMin: num(raw.walk_target_min) ?? 45,
     stepsTarget: num(raw.steps_target) ?? 8000,
     supplementGroup: raw.supplement_group || 'Vits',
+    suppCarefulFrom: date(raw.supp_careful_from) ?? '2026-11-19',
     baselineStart: date(raw.baseline_start),
     baselineEnd: date(raw.baseline_end),
     ketoStarts: [...new Set([...parseDateList(raw.keto_starts), ...(date(raw.keto_restart) ? [date(raw.keto_restart)!] : [])])].sort(),
@@ -196,6 +205,7 @@ export function parseSettings(rows: unknown[][]): Settings {
     bpBaselineStart: date(raw.bp_baseline_start),
     bpBaselineEnd: date(raw.bp_baseline_end),
     bpMorningsPerWeek: num(raw.bp_mornings_per_week) ?? 3,
+    bpSchedule: raw.bp_schedule || 'Sunday; first full week of the month',
     fastGoalHours: pos(raw.fast_goal_hours) ?? 18,
     fastMissesPerWeek: Math.max(0, Math.floor(num(raw.fast_streak_misses) ?? 1)),
     netCarbsLimit: pos(raw.net_carbs_limit) ?? 50,
@@ -232,6 +242,7 @@ export function parseSettings(rows: unknown[][]): Settings {
     },
     checkinItems: raw.checkin_items || undefined,
     checkinTags: raw.checkin_tags || undefined,
+    checkinWhen: raw.checkin_when || undefined,
     hemisphere: /^n/i.test(raw.hemisphere ?? '') ? 'north' : 'south',
     due: {
       weight: pos(raw.due_weight_days) ?? 1,
