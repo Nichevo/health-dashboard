@@ -26,6 +26,9 @@ data class State(
     val lastLights: Double? = null,
     val lastUp: Double? = null,
     val sleepGoal: Double = 7.0,
+    /** The check-in day (ISO) and which parts of it are saved. */
+    val checkDay: String = "",
+    val checkDone: Set<String> = emptySet(),
     val goalMl: Int = 3300,
     val waterMl: Int = 300,
     /** ISO date of `suppTimes`: when supplements were ticked that day (minutes of the day). */
@@ -55,6 +58,8 @@ data class State(
         .put("lastLights", lastLights ?: JSONObject.NULL)
         .put("lastUp", lastUp ?: JSONObject.NULL)
         .put("sleepGoal", sleepGoal)
+        .put("checkDay", checkDay)
+        .put("checkDone", org.json.JSONArray(checkDone.toList()))
         .put("goalMl", goalMl)
         .put("waterMl", waterMl)
         .put("suppDay", suppDay)
@@ -80,6 +85,8 @@ data class State(
             lastLights = o.dbl("lastLights"),
             lastUp = o.dbl("lastUp"),
             sleepGoal = o.optDouble("sleepGoal", 7.0),
+            checkDay = o.optString("checkDay"),
+            checkDone = o.optJSONArray("checkDone")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet(),
             goalMl = o.optInt("goalMl", 3300),
             waterMl = o.optInt("waterMl", 300),
             suppDay = o.optString("suppDay"),

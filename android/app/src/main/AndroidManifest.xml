@@ -70,6 +70,12 @@
             android:taskAffinity=""
             android:theme="@style/PopupTheme" />
         <activity
+            android:name=".CheckInPopupActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/PopupTheme" />
+        <activity
             android:name=".SleepPopupActivity"
             android:exported="false"
             android:excludeFromRecents="true"

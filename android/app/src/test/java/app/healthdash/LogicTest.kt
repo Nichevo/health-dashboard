@@ -2,6 +2,7 @@ package app.healthdash
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -95,5 +96,25 @@ class LogicTest {
         assertEquals(Sleep.Next.BED, Sleep.next(State(), now))
         // A bed tap older than 16 h is no longer open.
         assertEquals(null, Sleep.open(nights, now + 1.0))
+    }
+
+    @Test
+    fun checkInsMatchTheWebApp() {
+        val items = CheckIns.items(null)
+        assertEquals(12, items.size)
+        val w = CheckIns.parseWhen(null)
+        assertEquals(listOf("mood", "sleep_felt", "headache"), CheckIns.itemsFor(items, w, "morning").map { it.key })
+        assertEquals(listOf("stool"), CheckIns.itemsFor(items, w, "midday").map { it.key })
+        assertTrue(CheckIns.itemsFor(items, w, "evening").any { it.key == "mood" })
+        val stool = items.first { it.key == "stool" }
+        assertEquals("Stool (Bristol)", CheckIns.header(stool, "morning"))
+        assertEquals("Stool midday", CheckIns.header(stool, "midday"))
+        assertEquals("Mood evening", CheckIns.header(items.first { it.key == "mood" }, "evening"))
+        val rows = listOf(
+            listOf<Any?>("Date", "Time", "Mood", "Mood evening", "Evening time"),
+            listOf<Any?>("2026-11-22", "06:50", 4, "", ""),
+        )
+        assertEquals(setOf("morning"), CheckIns.doneParts(rows, LocalDate.of(2026, 11, 22)))
+        assertEquals(LocalDate.of(2026, 11, 21), CheckIns.dayFor(LocalDateTime.of(2026, 11, 22, 0, 30)))
     }
 }

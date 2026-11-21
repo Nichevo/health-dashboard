@@ -77,6 +77,12 @@ object Widgets {
 
     fun fastPopup(context: Context, code: Int) = pending(context, code, Intent(context, FastPopupActivity::class.java), true)
 
+    fun checkIn(context: Context, part: String, sleep: String?, code: Int) = pending(
+        context, code,
+        Intent(context, CheckInPopupActivity::class.java).putExtra(CheckInPopupActivity.PART, part).apply { if (sleep != null) putExtra(CheckInPopupActivity.SLEEP, sleep) },
+        true,
+    )
+
     fun sleepPopup(context: Context, code: Int) = pending(context, code, Intent(context, SleepPopupActivity::class.java), true)
 
     fun drinkPopup(context: Context, code: Int) = pending(context, code, Intent(context, DrinkPopupActivity::class.java), true)
@@ -162,7 +168,12 @@ object Widgets {
         v.setTextViewText(R.id.button, label)
         v.setInt(R.id.button, "setBackgroundResource", R.drawable.btn_sleep)
         v.setTextColor(R.id.button, color(c, R.color.widget_bg))
-        v.setOnClickPendingIntent(R.id.button, action(c, act, 42))
+        // I'm up and Going to bed save straight away and open the morning or evening check-in.
+        v.setOnClickPendingIntent(R.id.button, when (act) {
+            ActionReceiver.GET_UP -> checkIn(c, "morning", "up", 44)
+            ActionReceiver.GO_TO_BED -> checkIn(c, "evening", "bed", 45)
+            else -> action(c, act, 42)
+        })
         v.setOnClickPendingIntent(R.id.ring, sleepPopup(c, 43))
         return v
     }

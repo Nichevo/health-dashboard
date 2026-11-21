@@ -93,6 +93,8 @@ sealed class Op(val id: String) {
     class Setting(id: String, val key: String, val value: String) : Op(id)
     /** kind is "bed", "lights" or "up"; bed is the open bed tap it belongs to, if any. */
     class Sleep(id: String, val kind: String, val bed: Double?, val at: Double) : Op(id)
+    /** One part ("morning", "midday", "evening") of a day's check-in; answers by sheet column. */
+    class CheckIn(id: String, val date: String, val part: String, val time: String, val answers: Map<String, Int>) : Op(id)
 
     fun toJson(): JSONObject = JSONObject().put("id", id).apply {
         when (val o = this@Op) {
@@ -100,6 +102,7 @@ sealed class Op(val id: String) {
             is FastStart -> put("kind", "fastStart").put("at", o.at).put("target", o.target ?: JSONObject.NULL)
             is FastEnd -> put("kind", "fastEnd").put("start", o.start).put("at", o.at).put("brokeWith", o.brokeWith).put("target", o.target ?: JSONObject.NULL)
             is Setting -> put("kind", "setting").put("key", o.key).put("value", o.value)
+            is CheckIn -> put("kind", "checkin").put("date", o.date).put("part", o.part).put("time", o.time).put("answers", JSONObject(o.answers))
             is Sleep -> put("kind", "sleep").put("sleep", o.kind).put("bed", o.bed ?: JSONObject.NULL).put("at", o.at)
         }
     }
@@ -115,6 +118,7 @@ sealed class Op(val id: String) {
                 "fastStart" -> FastStart(id, o.getDouble("at"), target)
                 "fastEnd" -> FastEnd(id, o.getDouble("start"), o.getDouble("at"), o.optString("brokeWith", "Food"), target)
                 "setting" -> Setting(id, o.getString("key"), o.getString("value"))
+                "checkin" -> CheckIn(id, o.getString("date"), o.getString("part"), o.getString("time"), o.getJSONObject("answers").let { a -> a.keys().asSequence().associateWith { a.getInt(it) } })
                 "sleep" -> Sleep(id, o.getString("sleep"), if (o.isNull("bed")) null else o.optDouble("bed"), o.getDouble("at"))
                 else -> null
             }

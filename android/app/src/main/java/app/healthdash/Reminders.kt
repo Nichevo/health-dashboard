@@ -285,7 +285,7 @@ object Reminders {
                 if (st.bedOpen != null) return
                 post(
                     context, BED, "Bedtime soon", "Time to start winding down.", Widgets.sleepPopup(context, 128),
-                    "Going to bed" to Widgets.action(context, ActionReceiver.GO_TO_BED, 129), pause,
+                    "Going to bed" to Widgets.checkIn(context, "evening", "bed", 129), pause,
                 )
             }
         }
