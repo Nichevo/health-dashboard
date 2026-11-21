@@ -38,7 +38,7 @@ abstract class PopupActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(18), dp(20), dp(18))
         }
-        setContentView(body)
+        setContentView(android.widget.ScrollView(this).apply { addView(body) })
         window.setGravity(Gravity.BOTTOM)
         window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
         build()
@@ -279,6 +279,64 @@ class SleepPopupActivity : PopupActivity() {
                     done("Wake-up saved")
                 }
             }
+        }
+    }
+}
+
+/**
+ * The morning or evening check-in, opened by I'm up or Going to bed on the
+ * sleep widget (which saves that tap straight away). Each question is a row of
+ * numbers; only answered ones are saved. Tags and the note stay in the dashboard.
+ */
+class CheckInPopupActivity : PopupActivity() {
+    companion object {
+        const val PART = "part"
+        /** "up" or "bed": the sleep tap to save first. */
+        const val SLEEP = "sleep"
+    }
+
+    override fun build() {
+        val repo = Repo(this)
+        val part = intent.getStringExtra(PART) ?: "morning"
+        var saved: String? = null
+        // Save the sleep tap once (not again if the screen is rotated).
+        if (intent.getBooleanExtra("handled", false).not()) {
+            intent.putExtra("handled", true)
+            when (intent.getStringExtra(SLEEP)) {
+                "up" -> { repo.getUp(); saved = "Wake-up saved ${Time.hm(java.time.LocalDateTime.now())}" }
+                "bed" -> { if (store.state.bedOpen == null) repo.goToBed(); saved = "Going to bed saved ${Time.hm(java.time.LocalDateTime.now())}" }
+            }
+            if (saved != null) {
+                Widgets.update(this)
+                Sync.soon(this)
+            }
+        }
+        val st = store.state
+        val day = Time.isoDate(CheckIns.dayFor(java.time.LocalDateTime.now()))
+        val items = CheckIns.itemsFor(CheckIns.items(store.settings["checkin_items"]), CheckIns.parseWhen(store.settings["checkin_when"]), part)
+        if (items.isEmpty() || (st.checkDay == day && part in st.checkDone)) {
+            if (saved != null) Toast.makeText(this, saved + if (items.isNotEmpty()) ". Check-in already done." else "", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+        title(if (part == "morning") "Morning check-in" else if (part == "midday") "Midday check-in" else "Evening check-in")
+        if (saved != null) note("$saved. Answer what you like and skip the rest.")
+        val picks = items.map { item ->
+            label(item.label.replace(" (Bristol)", " (Bristol 1 to 7)"))
+            val skip = item.skip
+            val values = (if (skip != null) listOf(0) else emptyList()) + (item.min..item.max).toList()
+            val read = chips(values, { v -> if (v == 0 && skip != null) skip else v.toString() }, start = -1)
+            note("${item.min} ${item.low} · ${item.max} ${item.high}")
+            Triple(item, values, read)
+        }
+        buttons("Save") {
+            val answers = picks.mapNotNull { (item, values, read) -> read().takeIf { i -> i >= 0 }?.let { i -> CheckIns.header(item, part) to values[i] } }.toMap()
+            if (answers.isEmpty()) {
+                finish()
+                return@buttons
+            }
+            repo.checkIn(part, answers)
+            done("Check-in saved (${answers.size} of ${items.size})")
         }
     }
 }

@@ -135,12 +135,14 @@ class Repo(private val context: Context) {
         val drinksTab = tabName(settings, "drinks", "My Water")
         val suppTab = tabName(settings, "supplement_log", SUPP_LOG)
         val sleepTab = tabName(settings, "sleep_times", Sleep.TAB)
+        val checkTab = tabName(settings, "checkins", CheckIns.TAB)
         val titles = s.titles()
         val ranges = listOfNotNull(
             if (fastsTab in titles) "${s.tab(fastsTab)}!A:I" else null,
             if (drinksTab in titles) "${s.tab(drinksTab)}!A:H" else null,
             if (suppTab in titles) "${s.tab(suppTab)}!A:C" else null,
             if (sleepTab in titles) "${s.tab(sleepTab)}!A:F" else null,
+            if (checkTab in titles) "${s.tab(checkTab)}!A:A" else null,
         )
         val got = if (ranges.isEmpty()) emptyList() else s.batchGet(ranges)
         var k = 0
@@ -152,6 +154,17 @@ class Repo(private val context: Context) {
         val drinks = parts.values.sum()
         val suppTimes = if (suppTab in titles) suppTimesOn(got[k++], today) else emptyList()
         val nights = if (sleepTab in titles) Sleep.parse(got[k++]) else emptyList()
+        // Which check-in parts are saved for today: find today's row from column A, then read it.
+        val checkDay = CheckIns.dayFor(LocalDateTime.now())
+        var checkDone = emptySet<String>()
+        if (checkTab in titles) {
+            val colA = got[k++]
+            val r = colA.indexOfLast { Time.parseDate(it.getOrNull(0)) == checkDay }
+            if (r > 0) {
+                val (head, row) = s.batchGet(listOf("${s.tab(checkTab)}!1:1", "${s.tab(checkTab)}!${r + 1}:${r + 1}"))
+                checkDone = CheckIns.doneParts(head + row, checkDay)
+            }
+        }
         val openNight = Sleep.open(nights, Time.nowSerial())
         val lastNight = Sleep.last(nights)
 
@@ -174,6 +187,8 @@ class Repo(private val context: Context) {
             lastLights = lastNight?.lights,
             lastUp = lastNight?.up,
             sleepGoal = settings["sleep_goal_hours"]?.toDoubleOrNull()?.takeIf { it > 0 } ?: 7.0,
+            checkDay = Time.isoDate(checkDay),
+            checkDone = checkDone,
             goalMl = rules.goalMl,
             waterMl = rules.waterMl,
             suppDay = Time.isoDate(today),
@@ -230,6 +245,7 @@ class Repo(private val context: Context) {
                 writeTracking(s, settings, op.start, op.at)
             }
             is Op.Sleep -> sendSleep(s, settings, op)
+            is Op.CheckIn -> sendCheckIn(s, settings, op)
             is Op.Setting -> {
                 // Settings rows are: key | value | note.
                 ensureTab(s, SETTINGS, listOf("Key", "Value", "Note"))
@@ -240,6 +256,36 @@ class Repo(private val context: Context) {
                 else s.append("${s.tab(SETTINGS)}!A:C", listOf(listOf(op.key, value, "Phone reminders")))
             }
         }
+    }
+
+    /** Writes one part of a day's check-in into its row, adding any missing columns at the end (as the web app does). */
+    private suspend fun sendCheckIn(s: Sheets, settings: Map<String, String>, op: Op.CheckIn) {
+        val tab = tabName(settings, "checkins", CheckIns.TAB)
+        val timeCol = CheckIns.timeHeader(op.part)
+        val need = op.answers.keys.toList() + timeCol
+        if (tab !in s.titles()) {
+            s.addTab(tab)
+            s.update(listOf("${s.tab(tab)}!A1" to listOf(listOf("Date", "Time") + need.filter { it != "Time" } + listOf("Tags", "Note"))))
+        }
+        val (headRows, colA) = s.batchGet(listOf("${s.tab(tab)}!1:1", "${s.tab(tab)}!A:A"), "FORMATTED_VALUE")
+        val head = headRows.firstOrNull().orEmpty().map { it?.toString()?.trim().orEmpty() }.toMutableList()
+        val before = head.size
+        for (h in listOf("Date", "Time") + need) if (h !in head) head.add(h)
+        if (head.size != before) s.update(listOf("${s.tab(tab)}!A1:${Sheets.columnLetter(head.size - 1)}1" to listOf(head.map { it as Any? })))
+        val day = java.time.LocalDate.parse(op.date)
+        val found = colA.indexOfLast { Time.parseDate(it.getOrNull(0)) == day }
+        val row = if (found > 0) found + 1 else Sheets.rowOf(s.append("${s.tab(tab)}!A:A", listOf(listOf(op.date)))) ?: return
+        val cells = op.answers.entries.map { it.key to it.value as Any? } + (timeCol to op.time)
+        s.update(cells.map { (h, v) -> "${s.tab(tab)}!${Sheets.columnLetter(head.indexOf(h))}$row" to listOf(listOf(v)) })
+    }
+
+    fun checkIn(part: String, answers: Map<String, Int>, at: LocalDateTime = LocalDateTime.now()) {
+        if (answers.isEmpty()) return
+        val day = CheckIns.dayFor(at)
+        store.enqueue(Op.CheckIn(Op.newId(), Time.isoDate(day), part, Time.hm(at), answers))
+        val st = store.state
+        val iso = Time.isoDate(day)
+        store.state = st.copy(checkDay = iso, checkDone = (if (st.checkDay == iso) st.checkDone else emptySet()) + part)
     }
 
     /** Same rules as the web app's sendSleepOp, writing only the cells it changes. */
