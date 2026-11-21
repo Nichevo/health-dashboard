@@ -43,6 +43,27 @@ class Repo(private val context: Context) {
             }.sortedBy { it.start }
         }
 
+        /** Today's drinks in time order as (group, ml), merging next drinks of the same group. */
+        fun drinkSeqOn(rows: List<List<Any?>>, day: LocalDate): List<Pair<String, Int>> {
+            val h = header(rows)
+            val list = rows.drop(1).mapNotNull { r ->
+                if (Time.parseDate(cell(r, h["date"])) != day) return@mapNotNull null
+                val v = cell(r, h["volume (ml)"])
+                val ml = (v as? Number)?.toInt() ?: v?.toString()?.toDoubleOrNull()?.toInt() ?: 0
+                Triple(Time.minutesOf(cell(r, h["time"])) ?: 0, Drinks.ringGroup(cell(r, h["drink"])?.toString() ?: ""), ml)
+            }.sortedBy { it.first }
+            return mergeSeq(list.map { it.second to it.third })
+        }
+
+        fun mergeSeq(items: List<Pair<String, Int>>): List<Pair<String, Int>> {
+            val out = mutableListOf<Pair<String, Int>>()
+            for ((g, ml) in items) {
+                if (ml <= 0) continue
+                if (out.isNotEmpty() && out.last().first == g) out[out.size - 1] = g to out.last().second + ml else out.add(g to ml)
+            }
+            return out
+        }
+
         fun drinksOn(rows: List<List<Any?>>, day: LocalDate): Int = drinkPartsOn(rows, day).values.sum()
 
         /** Today's ml by ring colour group (water, coffee, tea, other). */
@@ -113,19 +134,26 @@ class Repo(private val context: Context) {
         val fastsTab = tabName(settings, "fasts", "Fasts")
         val drinksTab = tabName(settings, "drinks", "My Water")
         val suppTab = tabName(settings, "supplement_log", SUPP_LOG)
+        val sleepTab = tabName(settings, "sleep_times", Sleep.TAB)
         val titles = s.titles()
         val ranges = listOfNotNull(
             if (fastsTab in titles) "${s.tab(fastsTab)}!A:I" else null,
             if (drinksTab in titles) "${s.tab(drinksTab)}!A:H" else null,
             if (suppTab in titles) "${s.tab(suppTab)}!A:C" else null,
+            if (sleepTab in titles) "${s.tab(sleepTab)}!A:F" else null,
         )
         val got = if (ranges.isEmpty()) emptyList() else s.batchGet(ranges)
         var k = 0
         val fasts = if (fastsTab in titles) parseFasts(got[k++]) else emptyList()
         val today = LocalDate.now()
-        val parts = if (drinksTab in titles) drinkPartsOn(got[k++], today) else emptyMap()
+        val drinkRows = if (drinksTab in titles) got[k++] else emptyList()
+        val parts = drinkPartsOn(drinkRows, today)
+        val seq = drinkSeqOn(drinkRows, today)
         val drinks = parts.values.sum()
         val suppTimes = if (suppTab in titles) suppTimesOn(got[k++], today) else emptyList()
+        val nights = if (sleepTab in titles) Sleep.parse(got[k++]) else emptyList()
+        val openNight = Sleep.open(nights, Time.nowSerial())
+        val lastNight = Sleep.last(nights)
 
         val goal = settings["fast_goal_hours"]?.toDoubleOrNull()?.takeIf { it > 0 } ?: 18.0
         val running = fasts.lastOrNull { it.end == null && !it.leaveOut }
@@ -139,6 +167,13 @@ class Repo(private val context: Context) {
             day = Time.isoDate(today),
             drinksMl = drinks,
             drinkParts = parts,
+            drinkSeq = seq,
+            bedOpen = openNight?.bed,
+            lightsOpen = openNight?.lights,
+            lastBed = lastNight?.bed,
+            lastLights = lastNight?.lights,
+            lastUp = lastNight?.up,
+            sleepGoal = settings["sleep_goal_hours"]?.toDoubleOrNull()?.takeIf { it > 0 } ?: 7.0,
             goalMl = rules.goalMl,
             waterMl = rules.waterMl,
             suppDay = Time.isoDate(today),
@@ -194,6 +229,7 @@ class Repo(private val context: Context) {
                 else s.append("${s.tab(tab)}!A:I", listOf(row))
                 writeTracking(s, settings, op.start, op.at)
             }
+            is Op.Sleep -> sendSleep(s, settings, op)
             is Op.Setting -> {
                 // Settings rows are: key | value | note.
                 ensureTab(s, SETTINGS, listOf("Key", "Value", "Note"))
@@ -202,6 +238,43 @@ class Repo(private val context: Context) {
                 val value = Sheets.safeText(op.value)
                 if (i >= 0) s.update(listOf("${s.tab(SETTINGS)}!B${i + 1}" to listOf(listOf<Any?>(value))))
                 else s.append("${s.tab(SETTINGS)}!A:C", listOf(listOf(op.key, value, "Phone reminders")))
+            }
+        }
+    }
+
+    /** Same rules as the web app's sendSleepOp, writing only the cells it changes. */
+    private suspend fun sendSleep(s: Sheets, settings: Map<String, String>, op: Op.Sleep) {
+        val tab = tabName(settings, "sleep_times", Sleep.TAB)
+        ensureTab(s, tab, Sleep.COLUMNS)
+        var rows = s.batchGet(listOf("${s.tab(tab)}!A:F")).first()
+        // Tabs made before Lights out get its header in F, if F is free.
+        val head = rows.firstOrNull().orEmpty().map { it?.toString()?.trim().orEmpty() }
+        if (head.isNotEmpty() && "Lights out" !in head && head.size <= 5) {
+            s.update(listOf("${s.tab(tab)}!F1" to listOf(listOf<Any?>("Lights out"))))
+            rows = listOf(head.take(5) + List(5 - head.size.coerceAtMost(5)) { "" } + "Lights out") + rows.drop(1)
+        }
+        val h = header(rows)
+        val nights = Sleep.parse(rows)
+        val col = { name: String, fallback: Int -> Sheets.columnLetter(h[name] ?: fallback) }
+        fun newRow(bed: Double?, up: Double?, lights: Double?): List<Any?> = listOf(
+            bed?.let { Time.sheetDateTime(it) } ?: "", up?.let { Time.sheetDateTime(it) } ?: "", Sleep.hoursCell(bed, up), "App", "", lights?.let { Time.sheetDateTime(it) } ?: "",
+        )
+        val bedNight = op.bed?.let { b -> nights.firstOrNull { it.bed != null && Sleep.same(it.bed, b) } }
+        when (op.kind) {
+            "bed" -> {
+                if (nights.any { it.bed != null && Sleep.same(it.bed, op.at) }) return
+                s.append("${s.tab(tab)}!A:F", listOf(newRow(op.at, null, null)))
+            }
+            "lights" -> {
+                if (bedNight != null) s.update(listOf("${s.tab(tab)}!${col("lights out", 5)}${bedNight.row}" to listOf(listOf<Any?>(Time.sheetDateTime(op.at)))))
+                else if (nights.none { it.bed != null && Sleep.same(it.bed, op.at) }) s.append("${s.tab(tab)}!A:F", listOf(newRow(op.at, null, op.at)))
+            }
+            else -> {
+                if (bedNight != null) s.update(listOf(
+                    "${s.tab(tab)}!${col("up", 1)}${bedNight.row}" to listOf(listOf<Any?>(Time.sheetDateTime(op.at))),
+                    "${s.tab(tab)}!${col("hours", 2)}${bedNight.row}" to listOf(listOf(Sleep.hoursCell(bedNight.bed, op.at))),
+                ))
+                else s.append("${s.tab(tab)}!A:F", listOf(newRow(op.bed, op.at, null)))
             }
         }
     }
@@ -258,7 +331,8 @@ class Repo(private val context: Context) {
             val parts = (if (st.day == today) st.drinkParts else emptyMap()).toMutableMap()
             val g = Drinks.ringGroup(name)
             parts[g] = (parts[g] ?: 0) + ml
-            store.state = st.copy(day = today, drinksMl = (if (st.day == today) st.drinksMl else 0) + ml, drinkParts = parts)
+            val seq = mergeSeq((if (st.day == today) st.drinkSeq else emptyList()) + (g to ml))
+            store.state = st.copy(day = today, drinksMl = (if (st.day == today) st.drinksMl else 0) + ml, drinkParts = parts, drinkSeq = seq)
         }
     }
 
@@ -277,5 +351,29 @@ class Repo(private val context: Context) {
         val serial = Math.max(Time.toSerial(at), start + ONE_MINUTE)
         store.enqueue(Op.FastEnd(Op.newId(), start, serial, brokeWith, null))
         store.state = st.copy(fastStart = null, lastStart = start, lastEnd = serial)
+    }
+
+    // ---------- sleep taps ----------
+
+    fun goToBed(at: LocalDateTime = LocalDateTime.now()) {
+        val serial = Time.toSerial(at)
+        store.enqueue(Op.Sleep(Op.newId(), "bed", null, serial))
+        store.state = store.state.copy(bedOpen = serial, lightsOpen = null)
+    }
+
+    fun lightsOut(at: LocalDateTime = LocalDateTime.now()) {
+        val st = store.state
+        val serial = Time.toSerial(at).let { if (st.bedOpen != null) Math.max(it, st.bedOpen) else it }
+        store.enqueue(Op.Sleep(Op.newId(), "lights", st.bedOpen, serial))
+        store.state = st.copy(bedOpen = st.bedOpen ?: serial, lightsOpen = serial)
+    }
+
+    fun getUp(at: LocalDateTime = LocalDateTime.now()) {
+        val st = store.state
+        val bed = st.bedOpen
+        val serial = Time.toSerial(at).let { if (bed != null) Math.max(it, bed + ONE_MINUTE) else it }
+        store.enqueue(Op.Sleep(Op.newId(), "up", bed, serial))
+        store.state = if (bed != null) st.copy(bedOpen = null, lightsOpen = null, lastBed = bed, lastLights = st.lightsOpen, lastUp = serial)
+        else st.copy(bedOpen = null, lightsOpen = null)
     }
 }

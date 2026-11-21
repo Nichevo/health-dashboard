@@ -282,7 +282,11 @@ object Reminders {
             }
             BED -> {
                 if (!cfg.bed.on) return
-                post(context, BED, "Bedtime soon", "Time to start winding down.", open(context, "/", 128), pause)
+                if (st.bedOpen != null) return
+                post(
+                    context, BED, "Bedtime soon", "Time to start winding down.", Widgets.sleepPopup(context, 128),
+                    "Going to bed" to Widgets.action(context, ActionReceiver.GO_TO_BED, 129), pause,
+                )
             }
         }
     }

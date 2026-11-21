@@ -240,3 +240,45 @@ class FastPopupActivity : PopupActivity() {
         }
     }
 }
+
+/** Going to bed, lights out or I'm up, now or a little earlier. */
+class SleepPopupActivity : PopupActivity() {
+    override fun build() {
+        val st = store.state
+        val repo = Repo(this)
+        val bed = st.bedOpen
+        if (bed == null) {
+            title("Going to bed")
+            val last = if (st.lastBed != null && st.lastUp != null) Sleep.hours(st.lastBed, st.lastLights, st.lastUp) else null
+            note(if (last != null) "Last night ${Time.hoursMinutes(last)}. Goal ${st.sleepGoal} h." else "Your sleep goal is ${st.sleepGoal} h.")
+            label("When")
+            val whenAt = whenChips()
+            label("Or")
+            val also = chips(listOf("Just going to bed", "Bed and lights out"), { it })
+            buttons("Save") {
+                val at = whenAt()
+                if (also() == 1) repo.lightsOut(at) else repo.goToBed(at)
+                done(if (also() == 1) "Bed and lights out saved" else "Going to bed saved")
+            }
+        } else {
+            val since = Time.fromSerial(bed)
+            title("In bed since ${Time.hm(since)}")
+            if (st.lightsOpen != null) note("Lights out at ${Time.hm(Time.fromSerial(st.lightsOpen))}.")
+            label("When")
+            val whenAt = whenChips()
+            label("What")
+            val options = if (st.lightsOpen == null) listOf("I'm up", "Lights out") else listOf("I'm up")
+            val pick = chips(options, { it })
+            buttons("Save") {
+                val at = whenAt()
+                if (options[pick()] == "Lights out") {
+                    repo.lightsOut(at)
+                    done("Lights out saved")
+                } else {
+                    repo.getUp(at)
+                    done("Wake-up saved")
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Preview picture of the sleep ring, for the widget picker. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp" android:height="120dp" android:viewportWidth="120" android:viewportHeight="120">
+    <path android:pathData="M60,13 A47,47 0 1,1 59.99,13" android:strokeColor="@color/sleep_soft" android:strokeWidth="13" />
+    <path android:pathData="M60,13 A47,47 0 1,1 39.6,17.7" android:strokeColor="@color/sleep" android:strokeWidth="13" android:strokeLineCap="round" />
+</vector>

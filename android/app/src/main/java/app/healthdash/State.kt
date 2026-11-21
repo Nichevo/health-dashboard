@@ -16,6 +16,16 @@ data class State(
     val drinksMl: Int = 0,
     /** Today's ml by ring colour group (water, coffee, tea, other). */
     val drinkParts: Map<String, Int> = emptyMap(),
+    /** Today's drinks in the order you had them, as (group, ml); next drinks of the same group are merged. */
+    val drinkSeq: List<Pair<String, Int>> = emptyList(),
+    /** Tonight's bed tap (sheet serial) while still in bed, and its lights out. */
+    val bedOpen: Double? = null,
+    val lightsOpen: Double? = null,
+    /** The last night with bed and up tapped. */
+    val lastBed: Double? = null,
+    val lastLights: Double? = null,
+    val lastUp: Double? = null,
+    val sleepGoal: Double = 7.0,
     val goalMl: Int = 3300,
     val waterMl: Int = 300,
     /** ISO date of `suppTimes`: when supplements were ticked that day (minutes of the day). */
@@ -38,6 +48,13 @@ data class State(
         .put("day", day)
         .put("drinksMl", drinksMl)
         .put("drinkParts", JSONObject(drinkParts))
+        .put("drinkSeq", org.json.JSONArray(drinkSeq.map { org.json.JSONArray().put(it.first).put(it.second) }))
+        .put("bedOpen", bedOpen ?: JSONObject.NULL)
+        .put("lightsOpen", lightsOpen ?: JSONObject.NULL)
+        .put("lastBed", lastBed ?: JSONObject.NULL)
+        .put("lastLights", lastLights ?: JSONObject.NULL)
+        .put("lastUp", lastUp ?: JSONObject.NULL)
+        .put("sleepGoal", sleepGoal)
         .put("goalMl", goalMl)
         .put("waterMl", waterMl)
         .put("suppDay", suppDay)
@@ -56,6 +73,13 @@ data class State(
             day = o.optString("day"),
             drinksMl = o.optInt("drinksMl"),
             drinkParts = o.optJSONObject("drinkParts")?.let { p -> p.keys().asSequence().associateWith { p.optInt(it) } } ?: emptyMap(),
+            drinkSeq = o.optJSONArray("drinkSeq")?.let { a -> (0 until a.length()).map { a.getJSONArray(it).let { p -> p.getString(0) to p.getInt(1) } } } ?: emptyList(),
+            bedOpen = o.dbl("bedOpen"),
+            lightsOpen = o.dbl("lightsOpen"),
+            lastBed = o.dbl("lastBed"),
+            lastLights = o.dbl("lastLights"),
+            lastUp = o.dbl("lastUp"),
+            sleepGoal = o.optDouble("sleepGoal", 7.0),
             goalMl = o.optInt("goalMl", 3300),
             waterMl = o.optInt("waterMl", 300),
             suppDay = o.optString("suppDay"),
