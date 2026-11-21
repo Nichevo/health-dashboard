@@ -4,6 +4,8 @@ import { addDays } from '../src/data/dates';
 import { buildModel } from '../src/data/store';
 import { doneCount, headsUp, todayTodo } from '../src/calc/today';
 import { HEADER_ROWS, dataRow } from './fixtures';
+import { buildStatus } from '../src/calc/status';
+import type { TestDef } from '../src/data/tests';
 
 const START = '2030-01-01'; // a Tuesday
 
@@ -35,6 +37,21 @@ describe('Today: one To do list', () => {
     expect(keys.filter((k) => k === 'weight' || k === 'status-weight')).toEqual(['weight']);
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys[0]).toBe('checkin-morning');
+  });
+
+  it('keeps tests and retests off the To do list (daily data collection only)', () => {
+    const m = model();
+    const today = addDays(START, 9);
+    const base: TestDef = { id: 'T1', name: 'Sample test', category: 'Fitness', kind: 'compare', status: 'Running', round: 1, testSource: 'x', testRule: '', testValue: '', compare: '', outcome: 'y', readWhen: '', better: '', daysEachSide: 7, notes: '', retestAfterDays: 0, row: 2 };
+    m.tests.push(
+      { ...base, start: addDays(START, 0), end: addDays(START, 7) },
+      { ...base, id: 'T2', name: 'Old test', status: 'Done', start: '2029-10-01', end: '2029-11-01', retestAfterDays: 30 },
+    );
+    const status = buildStatus(m, today).updates.map((u) => u.key);
+    expect(status).toContain('test-T1');
+    expect(status).toContain('retest-T2');
+    const keys = todayTodo(m, today, 8).map((i) => i.key);
+    expect(keys.some((k) => /^status-(re)?test-/.test(k))).toBe(false);
   });
 
   it('adds Going to bed in the evening without counting it', () => {

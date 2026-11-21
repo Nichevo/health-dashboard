@@ -2,7 +2,7 @@ import { addDays } from '../data/dates';
 import type { Model } from '../data/store';
 import { endOf, progress } from '../calc/experiments';
 import { evaluate, VERDICT_LABEL } from '../calc/testEngine';
-import { evaluateAlert } from '../calc/testKinds';
+import { evaluateAlert, retestsDue } from '../calc/testKinds';
 import { IMPORTANCE_RANK, alertImportance, findingImportance, testImportance, type Importance } from '../calc/importance';
 import { findingHref } from './Findings';
 import { ImpBars } from '../ui/ImpBars';
@@ -51,6 +51,10 @@ export function learnRows(model: Model, today: string, opts: { allFindings?: boo
     const a = evaluateAlert(t, model.testByDate, today);
     if (a.state !== 'rising' && a.state !== 'maybe') continue;
     rows.push({ key: `warn-${t.id}`, kind: 'Early warning', what: t.name, pill: a.state === 'rising' ? 'Rising' : 'Maybe rising', tone: 'warn', href: `#/tests/${t.id}`, level: alertImportance(a.state) });
+  }
+  // Retests that are due (no longer on the To do list).
+  for (const { test: t } of retestsDue(model.tests, today)) {
+    rows.push({ key: `retest-${t.id}`, kind: 'Retest due', what: t.name, pill: 'Run again', href: `#/tests/new?again=${t.id}`, level: 'low' });
   }
   // Highest first; new findings and warnings before long-running things at the same level.
   const order = (r: LearnRow) => IMPORTANCE_RANK[r.level] * 10 + (r.kind === 'Early warning' ? 0 : r.kind === 'New finding' ? 1 : r.kind === 'Test running' ? 2 : r.kind === 'Experiment' ? 3 : 4);
