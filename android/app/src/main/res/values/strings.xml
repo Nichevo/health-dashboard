@@ -3,6 +3,8 @@
     <string name="app_name">Health</string>
     <string name="widget_fast">Fast</string>
     <string name="widget_water">Water</string>
+    <string name="widget_sleep">Sleep</string>
+    <string name="widget_sleep_desc">Going to bed, lights out and I\'m up, with last night\'s hours</string>
     <string name="widget_pair">Fast and water</string>
     <string name="widget_pair_desc">Your fast and drinks today side by side (4 x 2)</string>
     <string name="tile_fast">Fast</string>

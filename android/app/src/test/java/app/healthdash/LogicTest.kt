@@ -60,4 +60,40 @@ class LogicTest {
         assertEquals(mapOf("water" to 300, "coffee" to 500, "tea" to 300), Repo.drinkPartsOn(rows, day))
         assertEquals(1100, Repo.drinksOn(rows, day))
     }
+
+    @Test
+    fun drinksInTheOrderYouHadThem() {
+        val rows = listOf(
+            listOf<Any?>("Date", "Time", "Drink", "Volume (ml)"),
+            listOf<Any?>("2026-11-20", "10:00", "Water", 300),
+            listOf<Any?>("2026-11-20", "07:00", "Coffee", 500),
+            listOf<Any?>("2026-11-20", "11:00", "Water", 300),
+            listOf<Any?>("2026-11-20", "13:00", "Tea", 300),
+        )
+        assertEquals(listOf("coffee" to 500, "water" to 600, "tea" to 300), Repo.drinkSeqOn(rows, LocalDate.of(2026, 11, 20)))
+    }
+
+    @Test
+    fun sleepTapsMatchTheWebApp() {
+        val rows = listOf(
+            listOf<Any?>("Bed", "Up", "Hours", "Source", "Note", "Lights out"),
+            listOf<Any?>("2026-11-19 22:30", "2026-11-20 06:30", 8, "App", "", "2026-11-19 23:00"),
+            listOf<Any?>("2026-11-20 22:15", "", "", "App", "", ""),
+        )
+        val nights = Sleep.parse(rows)
+        assertEquals(2, nights.size)
+        val now = Time.toSerial(LocalDateTime.of(2026, 11, 20, 23, 0))
+        val open = Sleep.open(nights, now)!!
+        assertEquals(3, open.row)
+        val last = Sleep.last(nights)!!
+        assertEquals(7.5, Sleep.hours(last.bed!!, last.lights, last.up!!), 1e-6)
+        assertEquals(8.0, Sleep.hoursCell(last.bed, last.up))
+        // 45 min after going to bed with no lights out yet: offer Lights out; later: I'm up.
+        val st = State(bedOpen = open.bed)
+        assertEquals(Sleep.Next.LIGHTS, Sleep.next(st, now))
+        assertEquals(Sleep.Next.UP, Sleep.next(st, now + 4.0 / 24))
+        assertEquals(Sleep.Next.BED, Sleep.next(State(), now))
+        // A bed tap older than 16 h is no longer open.
+        assertEquals(null, Sleep.open(nights, now + 1.0))
+    }
 }

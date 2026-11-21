@@ -31,6 +31,14 @@ class WaterWidget : AppWidgetProvider() {
     }
 }
 
+/** Going to bed, lights out and I'm up, with last night's hours. */
+class SleepWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        Widgets.update(context)
+        Sync.soon(context)
+    }
+}
+
 /** Fast and Water side by side, 4 x 2. */
 class PairWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
@@ -47,6 +55,7 @@ object Widgets {
         val m = AppWidgetManager.getInstance(context)
         for (id in m.getAppWidgetIds(ComponentName(context, FastWidget::class.java))) m.updateAppWidget(id, fastViews(context, st, store.connected))
         for (id in m.getAppWidgetIds(ComponentName(context, WaterWidget::class.java))) m.updateAppWidget(id, waterViews(context, st, store.connected))
+        for (id in m.getAppWidgetIds(ComponentName(context, SleepWidget::class.java))) m.updateAppWidget(id, sleepViews(context, st, store.connected))
         for (id in m.getAppWidgetIds(ComponentName(context, PairWidget::class.java))) m.updateAppWidget(id, pairViews(context, st, store.connected))
         Notifier.update(context)
         Tiles.refresh(context)
@@ -67,6 +76,8 @@ object Widgets {
     fun openConnect(context: Context, code: Int) = pending(context, code, Intent(context, ConnectActivity::class.java), true)
 
     fun fastPopup(context: Context, code: Int) = pending(context, code, Intent(context, FastPopupActivity::class.java), true)
+
+    fun sleepPopup(context: Context, code: Int) = pending(context, code, Intent(context, SleepPopupActivity::class.java), true)
 
     fun drinkPopup(context: Context, code: Int) = pending(context, code, Intent(context, DrinkPopupActivity::class.java), true)
 
@@ -104,9 +115,12 @@ object Widgets {
         val ml = if (st.day == today) st.drinksMl else 0
         val now = java.time.LocalTime.now()
         val pace = Drinks.paceShare(now.hour * 60 + now.minute)
+        val seq = if (st.day == today) st.drinkSeq else emptyList()
         val parts = if (st.day == today) st.drinkParts else emptyMap()
-        // Coloured sections: water, coffee, tea, other. Older saved state has no parts: all water.
-        val segs = if (parts.values.sum() == ml && ml > 0) Drinks.RING_ORDER.mapNotNull { g ->
+        // Coloured sections in the order you drank them (water, coffee, tea, other);
+        // older saved state falls back to totals per kind, then all water.
+        val segs = if (seq.sumOf { it.second } == ml && ml > 0) seq.map { (g, m) -> m.toDouble() / st.goalMl to color(c, groupColor(g)) }
+        else if (parts.values.sum() == ml && ml > 0) Drinks.RING_ORDER.mapNotNull { g ->
             parts[g]?.takeIf { it > 0 }?.let { it.toDouble() / st.goalMl to color(c, groupColor(g)) }
         } else listOf(ml.toDouble() / st.goalMl to color(c, R.color.water))
         v.setImageViewBitmap(R.id.ring, ring(c, segs, color(c, R.color.water_soft), litres(ml), "of ${litres(st.goalMl)}", pace))
@@ -117,6 +131,39 @@ object Widgets {
         v.setTextColor(R.id.button, color(c, R.color.water))
         v.setOnClickPendingIntent(R.id.button, action(c, ActionReceiver.ADD_WATER, 22))
         v.setOnClickPendingIntent(R.id.ring, drinkPopup(c, 23))
+        return v
+    }
+
+    private fun sleepViews(c: Context, st: State, connected: Boolean): RemoteViews {
+        val v = RemoteViews(c.packageName, R.layout.widget_ring)
+        if (!connected || st.needsSignIn) return setUp(c, v, if (connected) "Tap to sign in" else "Tap to set up", 41)
+        val now = Time.nowSerial()
+        val fg = color(c, R.color.sleep)
+        val bg = color(c, R.color.sleep_soft)
+        val bed = st.bedOpen
+        if (bed != null) {
+            val from = st.lightsOpen ?: bed
+            val h = (now - from) * 24
+            v.setImageViewBitmap(R.id.ring, ring(c, h / st.sleepGoal, fg, bg, Time.hoursMinutes(h).replace(" m", ""), if (st.lightsOpen != null) "lights out ${Time.hm(Time.fromSerial(st.lightsOpen))}" else "in bed ${Time.hm(Time.fromSerial(bed))}"))
+            v.setViewVisibility(R.id.timer, View.GONE)
+            v.setViewVisibility(R.id.note, View.GONE)
+        } else {
+            val last = if (st.lastBed != null && st.lastUp != null) Sleep.hours(st.lastBed, st.lastLights, st.lastUp) else null
+            v.setImageViewBitmap(R.id.ring, ring(c, (last ?: 0.0) / st.sleepGoal, fg, bg, last?.let { Time.hoursMinutes(it).replace(" m", "") } ?: "Sleep", if (last != null) "last night" else "goal ${trim(st.sleepGoal)} h"))
+            v.setViewVisibility(R.id.timer, View.GONE)
+            v.setViewVisibility(R.id.note, if (st.lastUp != null) View.VISIBLE else View.GONE)
+            if (st.lastUp != null) v.setTextViewText(R.id.note, "Up at ${Time.hm(Time.fromSerial(st.lastUp))}")
+        }
+        val (label, act) = when (Sleep.next(st, now)) {
+            Sleep.Next.BED -> "Going to bed" to ActionReceiver.GO_TO_BED
+            Sleep.Next.LIGHTS -> "Lights out" to ActionReceiver.LIGHTS_OUT
+            Sleep.Next.UP -> "I'm up" to ActionReceiver.GET_UP
+        }
+        v.setTextViewText(R.id.button, label)
+        v.setInt(R.id.button, "setBackgroundResource", R.drawable.btn_sleep)
+        v.setTextColor(R.id.button, color(c, R.color.widget_bg))
+        v.setOnClickPendingIntent(R.id.button, action(c, act, 42))
+        v.setOnClickPendingIntent(R.id.ring, sleepPopup(c, 43))
         return v
     }
 

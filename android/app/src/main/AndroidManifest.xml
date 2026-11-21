@@ -70,6 +70,12 @@
             android:taskAffinity=""
             android:theme="@style/PopupTheme" />
         <activity
+            android:name=".SleepPopupActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/PopupTheme" />
+        <activity
             android:name=".FastPopupActivity"
             android:exported="false"
             android:excludeFromRecents="true"
@@ -88,6 +94,10 @@
         <receiver android:name=".FastWidget" android:exported="false" android:label="@string/widget_fast">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_fast_info" />
+        </receiver>
+        <receiver android:name=".SleepWidget" android:exported="false" android:label="@string/widget_sleep">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_sleep_info" />
         </receiver>
         <receiver android:name=".PairWidget" android:exported="false" android:label="@string/widget_pair">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>

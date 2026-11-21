@@ -10,6 +10,9 @@ class ActionReceiver : BroadcastReceiver() {
     companion object {
         const val ADD_WATER = "app.healthdash.ADD_WATER"
         const val START_FAST = "app.healthdash.START_FAST"
+        const val GO_TO_BED = "app.healthdash.GO_TO_BED"
+        const val LIGHTS_OUT = "app.healthdash.LIGHTS_OUT"
+        const val GET_UP = "app.healthdash.GET_UP"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -26,6 +29,19 @@ class ActionReceiver : BroadcastReceiver() {
             START_FAST -> {
                 repo.startFast()
                 Toast.makeText(context, "Fast started. Tap the ring to change the time.", Toast.LENGTH_SHORT).show()
+            }
+            GO_TO_BED -> {
+                if (store.state.bedOpen == null) repo.goToBed()
+                context.getSystemService(android.app.NotificationManager::class.java).cancel(Reminders.id(Reminders.BED))
+                Toast.makeText(context, "Going to bed saved. Sleep well.", Toast.LENGTH_SHORT).show()
+            }
+            LIGHTS_OUT -> {
+                repo.lightsOut()
+                Toast.makeText(context, "Lights out saved", Toast.LENGTH_SHORT).show()
+            }
+            GET_UP -> {
+                repo.getUp()
+                Toast.makeText(context, "Morning! Wake-up saved", Toast.LENGTH_SHORT).show()
             }
             else -> return
         }

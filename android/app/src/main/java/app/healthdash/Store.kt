@@ -91,6 +91,8 @@ sealed class Op(val id: String) {
     class FastStart(id: String, val at: Double, val target: Double?) : Op(id)
     class FastEnd(id: String, val start: Double, val at: Double, val brokeWith: String, val target: Double?) : Op(id)
     class Setting(id: String, val key: String, val value: String) : Op(id)
+    /** kind is "bed", "lights" or "up"; bed is the open bed tap it belongs to, if any. */
+    class Sleep(id: String, val kind: String, val bed: Double?, val at: Double) : Op(id)
 
     fun toJson(): JSONObject = JSONObject().put("id", id).apply {
         when (val o = this@Op) {
@@ -98,6 +100,7 @@ sealed class Op(val id: String) {
             is FastStart -> put("kind", "fastStart").put("at", o.at).put("target", o.target ?: JSONObject.NULL)
             is FastEnd -> put("kind", "fastEnd").put("start", o.start).put("at", o.at).put("brokeWith", o.brokeWith).put("target", o.target ?: JSONObject.NULL)
             is Setting -> put("kind", "setting").put("key", o.key).put("value", o.value)
+            is Sleep -> put("kind", "sleep").put("sleep", o.kind).put("bed", o.bed ?: JSONObject.NULL).put("at", o.at)
         }
     }
 
@@ -112,6 +115,7 @@ sealed class Op(val id: String) {
                 "fastStart" -> FastStart(id, o.getDouble("at"), target)
                 "fastEnd" -> FastEnd(id, o.getDouble("start"), o.getDouble("at"), o.optString("brokeWith", "Food"), target)
                 "setting" -> Setting(id, o.getString("key"), o.getString("value"))
+                "sleep" -> Sleep(id, o.getString("sleep"), if (o.isNull("bed")) null else o.optDouble("bed"), o.getDouble("at"))
                 else -> null
             }
         }
