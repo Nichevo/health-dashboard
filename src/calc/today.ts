@@ -185,10 +185,13 @@ export function todayTodo(model: Model, today: IsoDate, hour: number, minute?: n
     });
   }
 
-  // Feeds and tests that need you (weigh-in, BP and supplements are above).
+  // Feeds that need you (weigh-in, BP and supplements are above). Tests and
+  // retests stay off this list: it is for daily data collection only. They
+  // live in Tests and findings at the bottom of Today and on Insights.
   for (const u of buildStatus(model, today).updates) {
     if (u.level !== 'due' && u.level !== 'late') continue;
     if (u.key === 'weight' || u.key === 'bp' || u.key === 'supps') continue;
+    if (u.key.startsWith('test-') || u.key.startsWith('retest-')) continue;
     out.push({ key: `status-${u.key}`, label: u.label, detail: [u.value, u.sub].filter(Boolean).join(' · '), done: false, href: u.href ?? '#/setup/status', cta: 'Open', when: 'day' });
   }
 
