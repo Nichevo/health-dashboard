@@ -45,18 +45,56 @@ const BACKOFF_MS = [5_000, 15_000, 40_000];
 /** True for Google's per-minute quota answer, which a short wait fixes. */
 export const isQuotaError = (e: unknown) => e instanceof SheetsError && e.status === 429;
 
+/**
+ * How long one request may take, answer included. A phone that sleeps or loses
+ * signal mid-request can leave a fetch waiting forever; this ends it so a save
+ * or refresh never sits on "Saving…" for good.
+ */
+export const REQUEST_TIMEOUT_MS = 60_000;
+
+/** Google didn't answer in time (the request may or may not have reached it). */
+export class SheetsTimeout extends Error {
+  constructor() {
+    super('Google Sheets did not answer in time. Check your connection and try again.');
+  }
+}
+
+interface Answer {
+  status: number;
+  ok: boolean;
+  retryAfter: number;
+  text: string;
+}
+
+/** One request with a time limit, read to the end. */
+async function fetchAnswer(url: string, init: RequestInit, ms: number): Promise<Answer> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    const res = await fetch(url, { ...init, signal: ctl.signal });
+    const text = await res.text();
+    return { status: res.status, ok: res.ok, retryAfter: Number(res.headers.get('Retry-After')), text };
+  } catch (e) {
+    if (ctl.signal.aborted) throw new SheetsTimeout();
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function call<T>(url: string, init: RequestInit = {}): Promise<T> {
   const kind = (init.method ?? 'GET').toUpperCase() === 'GET' ? 'read' : 'write';
   const send = async () => {
     await pace(kind);
-    return fetch(url, {
+    const token = await getToken(false);
+    return fetchAnswer(url, {
       ...init,
-      headers: { ...(init.headers ?? {}), Authorization: `Bearer ${await getToken(false)}`, 'Content-Type': 'application/json' },
-    });
+      headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    }, REQUEST_TIMEOUT_MS);
   };
   let res = await send();
   for (let i = 0; (res.status === 429 || res.status === 503) && i < BACKOFF_MS.length; i++) {
-    const after = Number(res.headers.get('Retry-After'));
+    const after = res.retryAfter;
     await sleep(after > 0 ? Math.min(after * 1000, 60_000) : BACKOFF_MS[i]);
     res = await send();
   }
@@ -73,12 +111,12 @@ async function call<T>(url: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) {
     let msg = `Google Sheets error ${res.status}`;
     try {
-      const body = await res.json();
+      const body = JSON.parse(res.text);
       msg = body?.error?.message ?? msg;
     } catch { /* keep default */ }
     throw new SheetsError(msg, res.status);
   }
-  return res.json() as Promise<T>;
+  return JSON.parse(res.text) as T;
 }
 
 const q = (o: Record<string, string | string[]>) => {
