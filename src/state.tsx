@@ -11,7 +11,7 @@ import {
   saveBottle as storeSaveBottle, finishBottle as storeFinishBottle,
   addLevelRows as storeAddLevelRows, addExLog as storeAddExLog,
   flushDrinkOps, pendingDrinkOps, saveDrinkOp, saveDrinkBackfill, withPendingDrinks, importDrinks as storeImportDrinks,
-  buildSupps, flushSuppOps, pendingSuppOps, saveSuppOp, saveSuppSettings as storeSaveSuppSettings, withPendingSupps, withSuppChanges, withXMarks, type SuppChange, type SuppOp,
+  buildSupps, flushSuppOps, pendingSuppOps, saveSuppOp, saveSuppSettings as storeSaveSuppSettings, uniqueOps, withPendingSupps, withSuppChanges, withXMarks, type SuppChange, type SuppOp,
 } from './data/store';
 import { buildNights } from './calc/day';
 import { dailyFastHours } from './calc/fasts';
@@ -74,7 +74,8 @@ interface AppCtx {
    * `x` is given. Works offline: both are queued on this device.
    */
   /** A tick or untick, with the Tracking x changes that go with it (one, or one per supplement a bottle counts for). */
-  supp: (op: SuppOp, x?: { column: string; on: boolean } | { column: string; on: boolean }[]) => Promise<void>;
+  /** A supplement tick or fix, plus Tracking x changes (on `date`, else the op's day). */
+  supp: (op: SuppOp, x?: { column: string; on: boolean; date?: IsoDate } | { column: string; on: boolean; date?: IsoDate }[]) => Promise<void>;
   /** Status, usual amount or pill size changes for the Supplement list tab. */
   saveSuppSettings: (changes: SuppChange[]) => Promise<void>;
   /** A new bottle for the Supplement bottles tab. */
@@ -308,7 +309,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       m = { ...m, sleepTaps, nights: buildNights(m.oura.days, sleepTaps) };
     }
     if (live.x.length) m = withXMarks(m, live.x);
-    const ops = [...suppOps, ...live.ops];
+    const ops = uniqueOps([...suppOps, ...live.ops]);
     if (ops.length || live.x.length) m = { ...m, supps: buildSupps(m, m.supps.list, withPendingSupps(m.supps.log, ops), m.supps.bottles) };
     if (live.changes.length) m = { ...m, supps: { ...m.supps, items: withSuppChanges(m.supps.items, live.changes) } };
     return m;
@@ -492,20 +493,22 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
       const date0 = op.kind === 'take' ? op.take.date : op.date;
       const xs = x ? (Array.isArray(x) ? x : [x]) : [];
-      const marks = xs.map((m) => ({ date: date0, column: m.column, on: m.on }));
+      const marks = xs.map((m) => ({ date: m.date ?? date0, column: m.column, on: m.on }));
       setLive((l) => ({ ...l, ops: [...l.ops, op], x: [...l.x, ...marks] }));
       try {
       if (navigator.onLine && !isSignedIn()) {
         try { await tapSignIn(); } catch { /* no sign-in now: keep it on this device */ }
       }
       const offline = !(navigator.onLine && isSignedIn());
-      const queued = await saveSuppOp(config.healthSheetId, model, op, offline);
-      const date = op.kind === 'take' ? op.take.date : op.date;
-      if (xs.length) {
-        const r = await saveEntry(config.healthSheetId, model, { date, fields: {}, exercises: {}, supps: Object.fromEntries(xs.map((m) => [m.column, m.on])) });
+      // Always queued on this device first and sent by the one-at-a-time reload,
+      // so quick taps never write against an out-of-date copy of the log.
+      await saveSuppOp(config.healthSheetId, model, op, true);
+      setSuppOps(await pendingSuppOps());
+      for (const day of [...new Set(marks.map((m) => m.date))]) {
+        const mine = marks.filter((m) => m.date === day);
+        const r = await saveEntry(config.healthSheetId, model, { date: day, fields: {}, exercises: {}, supps: Object.fromEntries(mine.map((m) => [m.column, m.on])) });
         if (r.queued) setPending((await pendingEntries()).length);
       }
-      if (queued) setSuppOps(await pendingSuppOps());
       if (!offline) await load(config.healthSheetId);
       } finally {
         setLive((l) => ({ ...l, ops: l.ops.filter((o) => o !== op), x: l.x.filter((m) => !marks.includes(m)) }));

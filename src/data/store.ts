@@ -1346,7 +1346,30 @@ export type SuppOp =
    * so takes from other bottles stay. Without it (older queued ticks), it
    * removes every row for the `clear` names and the new takes' names.
    */
-  | { kind: 'takes'; date: IsoDate; slot: string; clear: string[]; bottles?: string[]; takes: Omit<SuppTake, 'row'>[] };
+  | { kind: 'takes'; date: IsoDate; slot: string; clear: string[]; bottles?: string[]; takes: Omit<SuppTake, 'row'>[] }
+  /**
+   * A correction from the "Last 2 days" list: the rows matching `old` (by date,
+   * time, supplement, slot and bottle) are replaced by `takes`; empty `takes`
+   * deletes them. `date` is the day the change is shown on; `id` keeps two
+   * identical fixes (deleting both copies of a double save) apart.
+   */
+  | { kind: 'edit'; id: string; date: IsoDate; old: Omit<SuppTake, 'row'>[]; takes: Omit<SuppTake, 'row'>[] };
+
+/** True when a log row is the same take as `o` (rows carry no id, so this is by content). */
+export function sameRow(t: Omit<SuppTake, 'row'>, o: Omit<SuppTake, 'row'>): boolean {
+  return t.date === o.date && t.time === o.time && keyOf(t.name) === keyOf(o.name) && t.slot === o.slot && keyOf(t.bottle ?? '') === keyOf(o.bottle ?? '');
+}
+
+/** The rows an 'edit' op replaces: one log row per entry of `old`, so a take logged twice can be fixed one at a time. */
+function editRows(log: SuppTake[], old: Omit<SuppTake, 'row'>[]): SuppTake[] {
+  const left = [...log];
+  const out: SuppTake[] = [];
+  for (const o of old) {
+    const at = left.findIndex((t) => sameRow(t, o));
+    if (at >= 0) out.push(left.splice(at, 1)[0]);
+  }
+  return out;
+}
 
 /** The log rows a 'takes' op replaces. */
 export function takesReplaced(op: Extract<SuppOp, { kind: 'takes' }>): (t: SuppTake) => boolean {
@@ -1368,16 +1391,26 @@ export async function pendingSuppOps(): Promise<SuppOp[]> {
 const sameTake = (t: Pick<SuppTake, 'date' | 'name' | 'slot'>, date: IsoDate, name: string, slot: string) =>
   t.date === date && keyOf(t.name) === keyOf(name) && (slot === '' || t.slot === slot);
 
+/** Queued ops plus the ones still on screen, each once (a tap is in both while it is sent). */
+export function uniqueOps(ops: SuppOp[]): SuppOp[] {
+  const seen = new Set<string>();
+  return ops.filter((o) => { const k = JSON.stringify(o); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
 /** The log with this device's queued ticks applied, so they show offline too. */
 export function withPendingSupps(log: SuppTake[], ops: SuppOp[]): SuppTake[] {
   let out = [...log];
   for (const op of ops) {
     if (op.kind === 'take') {
-      out = out.filter((t) => !sameTake(t, op.take.date, op.take.name, op.take.slot));
+      out = out.filter((t) => t.bottle || !sameTake(t, op.take.date, op.take.name, op.take.slot));
       out.push({ ...op.take, row: 0 });
     } else if (op.kind === 'takes') {
       const gone = takesReplaced(op);
       out = out.filter((t) => !gone(t));
+      out.push(...op.takes.map((t) => ({ ...t, row: 0 })));
+    } else if (op.kind === 'edit') {
+      const gone = new Set(editRows(out, op.old));
+      out = out.filter((t) => !gone.has(t));
       out.push(...op.takes.map((t) => ({ ...t, row: 0 })));
     } else out = out.filter((t) => !sameTake(t, op.date, op.name, op.slot));
   }
@@ -1402,7 +1435,25 @@ async function sendSuppOp(sheetId: string, model: Model, op: SuppOp): Promise<vo
   if (!created && head.length && !head.includes('bottle')) {
     await batchUpdateValues(sheetId, [{ range: `${tab(name)}!${last}1`, values: [['Bottle']] }]);
   }
-  const log = parseSuppLog(model.snapshot.suppLogRows ?? []);
+  // Read the log again just before writing: rows are found by what they hold,
+  // and their row numbers must be today's, not those of the copy the app last
+  // downloaded (an earlier tap may have added a row, or rows edited by hand).
+  const [got] = created ? [{ values: [] as unknown[][] }] : await batchGet(sheetId, [`${tab(name)}!A1:${last}`]);
+  const log = parseSuppLog(got?.values ?? []);
+  if (op.kind === 'edit') {
+    const old = editRows(log, op.old);
+    const writes: { range: string; values: unknown[][] }[] = [];
+    const appends: unknown[][] = [];
+    op.takes.forEach((t, i) => {
+      const row = old[i];
+      if (row) writes.push({ range: `${tab(name)}!A${row.row}:${last}${row.row}`, values: [takeToRow(t)] });
+      else appends.push(takeToRow(t));
+    });
+    for (const x of old.slice(op.takes.length)) writes.push({ range: `${tab(name)}!A${x.row}:${last}${x.row}`, values: [BLANK_LOG_ROW] });
+    if (writes.length) await batchUpdateValues(sheetId, writes);
+    if (appends.length) await append(sheetId, `${tab(name)}!A:${last}`, appends);
+    return;
+  }
   if (op.kind === 'takes') {
     const old = log.filter(takesReplaced(op));
     const writes: { range: string; values: unknown[][] }[] = [];
@@ -1421,7 +1472,8 @@ async function sendSuppOp(sheetId: string, model: Model, op: SuppOp): Promise<vo
   }
   if (op.kind === 'take') {
     const t = op.take;
-    const old = log.find((x) => sameTake(x, t.date, t.name, t.slot));
+    // A plain take replaces a plain take only: a bottle's row for the same supplement stays.
+    const old = log.find((x) => !x.bottle && sameTake(x, t.date, t.name, t.slot));
     if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [takeToRow(t)] }]);
     else await append(sheetId, `${tab(name)}!A:${last}`, [takeToRow(t)]);
     return;
@@ -1452,9 +1504,12 @@ export async function saveSuppOp(sheetId: string, model: Model, op: SuppOp, queu
 /** Sends queued ticks in order; returns how many were sent. */
 export async function flushSuppOps(sheetId: string, fetchModel: () => Promise<Model>): Promise<number> {
   const box = await pendingSuppOps();
+  if (!box.length) return 0;
+  // Each send reads the log tab itself, so one copy of the sheet serves them all.
+  const model = await fetchModel();
   let sent = 0;
   for (const op of box) {
-    await sendSuppOp(sheetId, await fetchModel(), op);
+    await sendSuppOp(sheetId, model, op);
     sent++;
     await dequeue(SUPP_OUTBOX_KEY, op);
   }

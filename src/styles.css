@@ -749,3 +749,8 @@ ul.plan-lines li { display: grid; grid-template-columns: 28px minmax(0, 1fr); ga
 .insights-top a b { font-size: 15px; }
 .insights-top a span { font-size: 12px; color: var(--muted); }
 .imp-why { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+/* Supplements: Last 2 days */
+.recent-take { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--grid); padding: 10px 0; color: inherit; font: inherit; cursor: pointer; }
+.recent-take:first-of-type { border-top: 0; }
+.recent-time { font-weight: 700; font-variant-numeric: tabular-nums; width: 46px; flex: none; }
+.btn.danger { color: var(--bad); background: var(--warn-bg); border-color: transparent; }
