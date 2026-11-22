@@ -1,5 +1,6 @@
 import { findingNews, useFindings } from './useFindings';
 import { SundayReview } from './Goals';
+import { WeekFindings } from './WeekFindings';
 import { findingHref } from './Findings';
 import { pct, sizeText } from '../calc/effect';
 import { addDays, todayIso } from '../data/dates';
@@ -54,8 +55,8 @@ export function WeekCard({ model }: { model: Model }) {
         <div class="week-kicker">{today <= week.to ? 'Your week so far' : 'Your week'} · {shortDate(week.from)} – {shortDate(week.to)}</div>
         <div class="week-head">{headline(w)}</div>
         {w.events.length > 0 && <div class="small">Also this week: {w.events.map((e) => `${e.kind.toLowerCase()}${e.note ? ` (${e.note})` : ''}`).join(', ')}.</div>}
-        {news.length > 0 && <div class="small">Findings: {news.map((r) => `${r.name} ${r.group === 'confirmed' ? 'now worth acting on' : 'faded'}`).join('; ')}.</div>}
       </div>
+      <WeekFindings model={model} news={news} live={result?.findings ?? null} today={today} />
       <ul class="plain week-lines">
         {w.lines.map((l) => (
           <li key={l.key}>

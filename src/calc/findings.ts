@@ -1025,12 +1025,14 @@ export function groupChanges(saved: FindingRecord[], now: Finding[], today: IsoD
     if (r && r.group === f.group && !migrating) continue;
     const moved = migrating && !!r && r.group !== f.group;
     const since = migrating ? r?.since : first || !seenKinds.has(f.kind) ? undefined : today;
-    out.push({ key: f.key, name: findingName(f), group: f.group, since, sure: f.group === 'focus' ? null : f.sure, archivedOn: undefined, method: FINDING_METHOD, before: moved ? was(r!) : r?.before, movedOn: moved ? today : r?.movedOn });
+    // A real change of group (not the one-off rewrite) counts towards "on and off".
+    const moves = r && !migrating && r.group !== f.group ? (r.moves ?? 0) + 1 : r?.moves;
+    out.push({ key: f.key, name: findingName(f), group: f.group, since, sure: f.group === 'focus' ? null : f.sure, archivedOn: undefined, method: FINDING_METHOD, before: moved ? was(r!) : r?.before, movedOn: moved ? today : r?.movedOn, moves });
   }
   const live = new Set(now.map((f) => f.key));
   for (const r of saved) {
     if (live.has(r.key) || r.archivedOn || !r.group) continue;
-    out.push(migrating ? { ...r, group: '', method: FINDING_METHOD, before: was(r), movedOn: today } : { ...r, group: '', since: today, method: FINDING_METHOD });
+    out.push(migrating ? { ...r, group: '', method: FINDING_METHOD, before: was(r), movedOn: today } : { ...r, group: '', since: today, method: FINDING_METHOD, moves: (r.moves ?? 0) + 1 });
   }
   return out.map(({ row: _row, ...x }: Omit<FindingRecord, 'row'> & { row?: number }) => x);
 }
