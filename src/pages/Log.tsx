@@ -166,7 +166,8 @@ export function LogPage({ date: param }: { date?: string }) {
         <>
           <FastTodayCard model={model} />
           <div class="row" style={{ flexWrap: 'wrap' }}>
-            <a class="btn small-btn" href="#/fast">Day clock</a>
+            <a class="btn small-btn" href="#/fast/clock">Day clock</a>
+            <a class="btn small-btn" href="#/fast/timer">Fast timer</a>
             <a class="btn small-btn" href="#/fast/history">Fast history</a>
             <a class="btn small-btn" href="#/fast/days">Your days</a>
           </div>
