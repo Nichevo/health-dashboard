@@ -7,6 +7,7 @@ import { STATUS_LABEL, fmtAmount, vsPlan, type SuppStatus, type SuppTake } from 
 import { suppNow } from '../calc/today';
 import { bottlesFor, countsForSeveral, expiryState, forNames, splitTake, unitWord, type Bottle } from '../data/bottles';
 import { BottlesPage, NewBottlePage, leftIn } from './Bottles';
+import { RecentTakesCard } from './SuppRecent';
 import { SLOT_LABEL, SLOT_ORDER, amountStep, dueOn, keyOf, ruleLabel, suppStats, todayView, type Slot, type SuppItem, type TodayRow } from '../calc/supplements';
 
 // Supplements: the Today card (due vs taken, tap to take your usual amount,
@@ -468,6 +469,7 @@ function SuppList({ model }: { model: Model }) {
         <h1>Supplements</h1>
       </div>
       <SuppTodayCard model={model} />
+      <RecentTakesCard model={model} />
       <a class="card between" href="#/supplements/bottles" style={{ color: 'inherit' }}>
         <span><b>My bottles</b><br /><span class="small muted">{model.supps.bottles.filter((b) => !b.finished).length ? `${model.supps.bottles.filter((b) => !b.finished).length} open. Mixed bottles count each ingredient.` : 'Add a bottle from a photo of its label, mixed ones especially.'}</span></span>
         <span aria-hidden="true">›</span>
