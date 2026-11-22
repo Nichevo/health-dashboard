@@ -778,8 +778,8 @@ export async function saveFindings(sheetId: string, model: Model, recs: Omit<Fin
   const last = String.fromCharCode(64 + FINDING_COLUMNS.length);
   // The header is rewritten each time, so columns added later get their names.
   const header = { range: `${tab(FINDINGS_TAB)}!A1:${last}1`, values: [[...FINDING_COLUMNS] as (string | number)[]] };
-  // Your own importance stays unless this save sets it ('' clears it).
-  const rows = recs.filter((r) => byKey.has(r.key)).map((r) => ({ range: `${tab(FINDINGS_TAB)}!A${byKey.get(r.key)!.row}:${last}${byKey.get(r.key)!.row}`, values: [findingToRow({ ...r, importance: r.importance ?? byKey.get(r.key)!.importance })] }));
+  // Your own importance (and the count of group changes) stays unless this save sets it ('' clears importance).
+  const rows = recs.filter((r) => byKey.has(r.key)).map((r) => ({ range: `${tab(FINDINGS_TAB)}!A${byKey.get(r.key)!.row}:${last}${byKey.get(r.key)!.row}`, values: [findingToRow({ ...r, importance: r.importance ?? byKey.get(r.key)!.importance, moves: r.moves ?? byKey.get(r.key)!.moves })] }));
   const updates = [header, ...rows];
   const fresh = recs.filter((r) => !byKey.has(r.key)).map(findingToRow);
   await batchUpdateValues(sheetId, updates);
