@@ -93,6 +93,9 @@ interface AppCtx {
   toastMsg?: string;
 }
 
+/** A reload running longer than this is treated as stuck. */
+const STUCK_LOAD_MS = 3 * 60_000;
+
 /** Exported so previews and tests can supply a made-up model. */
 export const Ctx = createContext<AppCtx | null>(null);
 
@@ -192,19 +195,24 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
   // runs once more afterwards, so queued taps are never sent twice.
   const inFlight = useRef<Promise<void> | null>(null);
   const again = useRef(false);
+  const startedAt = useRef(0);
   const load = useCallback((sheetId: string): Promise<void> => {
-    if (inFlight.current) {
+    // Each request gives up after a minute, so a reload this old is stuck
+    // (a phone put to sleep mid-download): start a fresh one instead of waiting on it.
+    if (inFlight.current && Date.now() - startedAt.current < STUCK_LOAD_MS) {
       again.current = true;
       return inFlight.current;
     }
+    startedAt.current = Date.now();
     const run = async () => {
       do {
         again.current = false;
         await loadOnce(sheetId);
       } while (again.current);
     };
-    inFlight.current = run().finally(() => { inFlight.current = null; });
-    return inFlight.current;
+    const p: Promise<void> = run().finally(() => { if (inFlight.current === p) inFlight.current = null; });
+    inFlight.current = p;
+    return p;
   }, [loadOnce]);
 
   // Show the cached copy straight away, then refresh quietly if we can.
@@ -257,7 +265,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     const id = config.healthSheetId;
     if (!id) return;
     const maybe = (olderThan: number) => {
-      if (document.visibilityState !== 'visible' || !navigator.onLine || inFlight.current) return;
+      if (document.visibilityState !== 'visible' || !navigator.onLine || (inFlight.current && Date.now() - startedAt.current < STUCK_LOAD_MS)) return;
       const now = Date.now();
       const due = now - lastTry.current >= olderThan || (retryAt.current && now >= retryAt.current);
       if (!due) return;
@@ -409,7 +417,9 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
       await tapSignIn();
       await storeAddExLog(config.healthSheetId, model, rows);
-      await load(config.healthSheetId);
+      // The rows are written; the fresh copy follows in the background (the
+      // Exercise page counts what it just saved until then).
+      void load(config.healthSheetId);
     },
     saveExperiment: async (e) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');

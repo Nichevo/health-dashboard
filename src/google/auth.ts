@@ -155,19 +155,34 @@ const flag = (k: string, on?: boolean): boolean => {
 
 class NotSetUp extends Error {}
 
+const POST_TIMEOUT_MS = 20_000;
+
 async function post(path: string, body?: unknown): Promise<Response | null> {
+  // A request that never answers (phone asleep, signal lost) counts as "can't
+  // reach the server", so nothing waits on it forever.
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), POST_TIMEOUT_MS);
   try {
     // redirect: 'manual' so an expired Cloudflare Access login (a redirect to
     // its login page) reads as "can't renew now" instead of a confusing error.
-    return await fetch(`/api/auth/${path}`, {
+    const res = await fetch(`/api/auth/${path}`, {
       method: 'POST',
       credentials: 'same-origin',
       redirect: 'manual',
+      signal: ctl.signal,
       headers: { 'x-hd': '1', ...(body ? { 'content-type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
+    // Read the body here, inside the time limit, so callers never wait on it.
+    // A redirect (status 0 with redirect: 'manual') stays a not-ok answer.
+    if (res.status === 0) return new Response(null, { status: 502 });
+    const text = await res.text();
+    const empty = res.status === 204 || res.status === 304;
+    return new Response(empty ? null : text, { status: res.status, statusText: res.statusText, headers: res.headers });
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

@@ -54,14 +54,23 @@ function Session({ model }: { model: Model }) {
   const { saveLog, addExLog, toast } = useApp();
   const today = todayIso();
   const cfgs = strengthConfigs(model);
-  const had = (k: string) => model.exercise.amounts.get(k)?.get(today)?.v ?? 0;
+  // What was just saved counts as today's amount until the fresh copy of the
+  // sheet arrives (it loads in the background), so a second tap can't add it twice.
+  const [justSaved, setJustSaved] = useState<{ at: number; v: Record<string, number>; kg: Record<string, number | null> } | null>(null);
+  const recent = justSaved && justSaved.at > model.snapshot.loadedAt ? justSaved : null;
+  const had = (k: string) => recent && k in recent.v ? recent.v[k] : model.exercise.amounts.get(k)?.get(today)?.v ?? 0;
+  // The weight to compare against: today's if one is logged, else the level's.
+  const hadKg = (k: string) => recent && k in recent.kg ? recent.kg[k] : model.exercise.amounts.get(k)?.get(today)?.kg ?? model.exercise.levels.get(k)?.kg ?? null;
   const [vals, setVals] = useState<Record<string, number>>(() => Object.fromEntries(cfgs.map((c) => [c.key, had(c.key)])));
-  const [kgs, setKgs] = useState<Record<string, number | null>>(() => Object.fromEntries(cfgs.map((c) => [c.key, model.exercise.levels.get(c.key)?.kg ?? null])));
+  const [kgs, setKgs] = useState<Record<string, number | null>>(() => Object.fromEntries(cfgs.map((c) => [c.key, hadKg(c.key)])));
   const [busy, setBusy] = useState(false);
   const week = weekStart(today);
   const strengthDays = new Set<IsoDate>();
   for (const c of cfgs) for (const d of model.exercise.amounts.get(c.key)?.keys() ?? []) if (d >= week) strengthDays.add(d);
-  const changed = cfgs.filter((c) => (vals[c.key] ?? 0) !== had(c.key) || (kgs[c.key] ?? null) !== (model.exercise.levels.get(c.key)?.kg ?? null) && (vals[c.key] ?? 0) > 0);
+  const kgChanged = (k: string) => (kgs[k] ?? null) !== hadKg(k);
+  const changed = cfgs.filter((c) => (vals[c.key] ?? 0) !== had(c.key) || (kgChanged(c.key) && (vals[c.key] ?? 0) > 0));
+  // A weight picked on a move with no reps yet has nothing to attach to.
+  const kgNoReps = cfgs.filter((c) => kgChanged(c.key) && kgs[c.key] != null && (vals[c.key] ?? 0) === 0);
 
   const save = async () => {
     setBusy(true);
@@ -83,8 +92,21 @@ function Session({ model }: { model: Model }) {
           .map((c) => ({ date: today, exercise: c.key, amount: 0, unit: c.unit, kg: kgs[c.key] as number }));
         if (kgRows.length) await addExLog(kgRows);
       }
-      const extraRows = extra.map((c) => ({ date: today, exercise: c.key, amount: r2((vals[c.key] ?? 0) - had(c.key)), unit: c.unit, kg: kgs[c.key] ?? null })).filter((r) => r.amount > 0);
+      // Added moves: a row for the extra reps, or a weight-only row when only the weight changed.
+      const extraRows = extra
+        .map((c) => {
+          const more = r2((vals[c.key] ?? 0) - had(c.key));
+          if (more > 0) return { date: today, exercise: c.key, amount: more, unit: c.unit, kg: kgs[c.key] ?? null };
+          if (more === 0 && kgChanged(c.key) && kgs[c.key] != null && (vals[c.key] ?? 0) > 0) return { date: today, exercise: c.key, amount: 0, unit: c.unit, kg: kgs[c.key] as number };
+          return null;
+        })
+        .filter((r): r is NonNullable<typeof r> => r != null);
       if (extraRows.length) await addExLog(extraRows);
+      setJustSaved({
+        at: Date.now(),
+        v: Object.fromEntries(changed.map((c) => [c.key, Math.max(vals[c.key] ?? 0, BUILT_IN.includes(c.key) ? 0 : had(c.key))])),
+        kg: Object.fromEntries(changed.map((c) => [c.key, kgs[c.key] ?? null])),
+      });
       toast(queued ? 'Saved on this device; it goes to your sheet when you are back online' : 'Session saved');
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e));
@@ -137,6 +159,11 @@ function Session({ model }: { model: Model }) {
             </div>
           );
         })}
+        {kgNoReps.length > 0 && (
+          <div class="small muted" style={{ marginTop: '8px' }}>
+            Add reps to {kgNoReps.map((c) => c.name).join(' and ')} to save {kgNoReps.length === 1 ? 'its' : 'their'} weight.
+          </div>
+        )}
         <button class="btn primary block" type="button" disabled={busy || !changed.length} onClick={save} style={{ marginTop: '8px' }}>{busy ? 'Saving…' : 'Save session'}</button>
         <div class="small muted">The first + fills in your level; then adjust. Saves to the same Actual columns as the Log.</div>
       </div>
