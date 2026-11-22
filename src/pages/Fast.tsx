@@ -45,7 +45,10 @@ export function FastPage({ sub, arg }: { sub?: string; arg?: string }) {
   if (sub === 'history') return <FastHistory model={model} />;
   if (sub === 'days') return <DayWeek model={model} now={nowSerial()} />;
   if (sub === 'edit' || sub === 'add') return <FastEdit model={model} row={sub === 'edit' ? Number(arg) : undefined} />;
-  return <FastTimer model={model} />;
+  // #/fast/clock and #/fast/timer open one view directly (Track has a link
+  // to each); plain #/fast opens the view used last.
+  const pick: View | undefined = sub === 'clock' || sub === 'timer' ? sub : undefined;
+  return <FastTimer model={model} pick={pick} />;
 }
 
 // ---------- timer ----------
@@ -60,7 +63,7 @@ const dismissed = (start: number) => {
   try { return localStorage.getItem(DISMISS_KEY) === String(start); } catch { return false; }
 };
 
-function FastTimer({ model }: { model: Model }) {
+function FastTimer({ model, pick }: { model: Model; pick?: View }) {
   const { fastOp, toast } = useApp();
   const now = useTick();
   const today = todayIso();
@@ -75,11 +78,10 @@ function FastTimer({ model }: { model: Model }) {
   const [startAt, setStartAt] = useState('');
   const [busy, setBusy] = useState(false);
   const [, setLongOk] = useState(0);
-  const [view, setViewState] = useState<View>(savedView);
-  const setView = (v: View) => {
-    setViewState(v);
-    try { localStorage.setItem(VIEW_KEY, v); } catch { /* ignore */ }
-  };
+  const view: View = pick ?? savedView();
+  useEffect(() => {
+    if (pick) try { localStorage.setItem(VIEW_KEY, pick); } catch { /* ignore */ }
+  }, [pick]);
   // Worked out when the fasts change, not on every tick of the timer.
   const streak = useMemo(() => fastStreak(model.fastDaily, goal, today, model.settings.fastMissesPerWeek), [model.fastDaily, goal, today, model.settings.fastMissesPerWeek]);
   const usual = useMemo(() => usualFast(model.fasts), [model.fasts]);
@@ -128,19 +130,13 @@ function FastTimer({ model }: { model: Model }) {
     <div class="between">
       <div>
         <div class="muted small" style={{ fontWeight: 500 }}>{formatWithDay(today)}</div>
-        <h1>Fast</h1>
+        <h1>{view === 'clock' ? 'Day clock' : 'Fast timer'}</h1>
       </div>
       {streakPill}
     </div>
   );
 
   const week = <WeekDots model={model} goal={goal} />;
-  const switcher = (
-    <div class="seg wide" role="group" aria-label="View">
-      <button aria-pressed={view === 'clock' ? 'true' : 'false'} onClick={() => setView('clock')}>Day clock</button>
-      <button aria-pressed={view === 'timer' ? 'true' : 'false'} onClick={() => setView('timer')}>Fast timer</button>
-    </div>
-  );
   const clock = view === 'clock';
 
   if (!run) {
@@ -151,7 +147,6 @@ function FastTimer({ model }: { model: Model }) {
       <div class="page fast">
         {header}
         <StatusBar />
-        {switcher}
         {clock && <DayClockCard model={model} now={now} />}
         <div class="card stack" style={{ gap: '14px' }}>
           {!clock && <div class="fast-center">
@@ -205,7 +200,6 @@ function FastTimer({ model }: { model: Model }) {
     <div class="page fast">
       {header}
       <StatusBar />
-      {switcher}
       {forgot && (
         <div class="alert stack" style={{ gap: '10px' }}>
           <b>Still fasting after {Math.floor(el)} h?</b>
