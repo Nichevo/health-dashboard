@@ -447,6 +447,7 @@ details.week[open] summary { margin-bottom: 10px; }
 @media (prefers-color-scheme: dark) { .fast-day.hit { color: #0f1216; } }
 .fast-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 12px 0; border-bottom: 1px solid var(--grid); color: inherit; }
 .fast-row:last-child { border-bottom: 0; }
+.fast-row.short { opacity: 0.65; }
 .good-bg { background: var(--good-soft); }
 .today-fast { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: inherit; }
 .today-fast .bar { height: 8px; border-radius: 4px; background: var(--grid); overflow: hidden; margin-top: 8px; }

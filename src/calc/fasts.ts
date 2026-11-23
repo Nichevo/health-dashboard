@@ -5,12 +5,12 @@ import { dateOf, fastLength, timeOf, type Fast } from '../data/fasts';
  * Fast hours per day. A fast counts on the day it ended; one over 24 h is split
  * counting back from its end, so each day gets up to 24 h (a 41 h fast ending
  * Friday noon gives Friday 24 h and Thursday 17 h). When two fasts end on the
- * same day the longer one counts. Fasts marked Leave out are skipped.
+ * same day the longer one counts. Fasts marked Leave out and short fasts are skipped.
  */
 export function dailyFastHours(fasts: Fast[]): Map<IsoDate, number> {
   const out = new Map<IsoDate, number>();
   for (const f of fasts) {
-    if (f.end == null || f.leaveOut) continue;
+    if (f.end == null || f.leaveOut || f.short) continue;
     let rest = fastLength(f);
     let day = dateOf(f.end);
     while (rest > 0.01) {
@@ -63,7 +63,7 @@ const median = (xs: number[]) => {
 
 /** Typical length and break-fast clock time over the last 30 finished fasts. */
 export function usualFast(fasts: Fast[]): { hours: number | null; endMin: number | null } {
-  const done = fasts.filter((f) => f.end != null && !f.leaveOut).slice(-30);
+  const done = fasts.filter((f) => f.end != null && !f.leaveOut && !f.short).slice(-30);
   return {
     hours: median(done.map((f) => fastLength(f))),
     endMin: median(done.map((f) => {

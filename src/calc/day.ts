@@ -157,7 +157,7 @@ export interface DayHabits {
 export function dayHabits(fasts: Fast[], nights: Night[], today: IsoDate, now: number): DayHabits {
   const from = addDays(today, -29);
   const prevFrom = addDays(today, -59);
-  const starts = (a: IsoDate, b: IsoDate) => fasts.filter((f) => !f.leaveOut && dateOf(f.start) >= a && dateOf(f.start) <= b).map((f) => fromNoon(f.start));
+  const starts = (a: IsoDate, b: IsoDate) => fasts.filter((f) => !f.leaveOut && !f.short && dateOf(f.start) >= a && dateOf(f.start) <= b).map((f) => fromNoon(f.start));
   const lb = median(starts(from, today));
   const lbPrev = median(starts(prevFrom, addDays(from, -1)));
   const beds = nights.filter((n) => n.bed != null && n.wake > from && n.wake <= addDays(today, 1)).map((n) => fromNoon(n.bed!));

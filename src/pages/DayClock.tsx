@@ -161,7 +161,7 @@ export function DayClockCard({ model, now, onEnd }: { model: Model; now: number;
 
       <div class="card" style={{ padding: '4px 16px 10px' }}>
         {run && lastBite != null && <TimeRow color="var(--fast-ring)" label="Fast started (last bite)" value={when(lastBite, today)} />}
-        {!run && lastDone?.end != null && <TimeRow color="var(--fast-ring)" label="Fast ended (first food)" value={when(lastDone.end, today)} note={`after a ${hm((lastDone.end - lastDone.start) * 24)} fast`} />}
+        {!run && lastDone?.end != null && <TimeRow color="var(--fast-ring)" label="Fast ended (first food)" value={when(lastDone.end, today)} note={`after a ${hm((lastDone.end - lastDone.start) * 24)} ${lastDone.short ? 'short ' : ''}fast`} />}
         {night?.bed != null && <TimeRow color="var(--sleep-ring)" label="Bed" value={when(night.bed, today)} note={bedNote(night)} onEdit={() => setEditing(true)} />}
         {open && night?.from !== 'You' && <TimeRow color="var(--sleep-light)" label="Bed (your tap)" value={when(open.bed!, today)} note="waiting for I'm up" />}
         {(lightsOut ?? night?.tap?.lights) != null && <TimeRow color="var(--sleep-ring)" label="Lights out" value={when((lightsOut ?? night?.tap?.lights)!, today)} note={lightsNote(open ?? night?.tap)} onEdit={() => setEditing(true)} />}

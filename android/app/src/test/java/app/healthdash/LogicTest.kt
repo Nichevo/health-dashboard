@@ -32,6 +32,25 @@ class LogicTest {
     }
 
     @Test
+    fun shortFastsAreKeptButNotCounted() {
+        val rows = listOf(
+            listOf<Any?>("Started", "Ended", "Hours", "Target (h)", "Broke with", "Note", "Source", "Check", "Leave out"),
+            listOf<Any?>("2026-11-17 17:00", "2026-11-17 19:20", 2.33, null, "Food", "", "App", "", ""),
+            listOf<Any?>("2026-11-18 17:00", "2026-11-18 19:20", 2.33, null, "Food", "", "App", "", "no"),
+            listOf<Any?>("2026-11-18 20:00", "2026-11-19 12:00", 16, null, "Food", "", "App", "", ""),
+        )
+        val f = Repo.parseFasts(rows)
+        assertTrue(f[0].short(Repo.SHORT_FAST_H))
+        assertTrue(!f[1].short(Repo.SHORT_FAST_H))
+        assertTrue(f[1].countAnyway)
+        assertTrue(!f[2].short(Repo.SHORT_FAST_H))
+        assertTrue(!f[0].short(2.0))
+        assertEquals(4.0, Repo.shortHours(mapOf("fast_short_hours" to "4")), 0.0)
+        assertEquals(Repo.SHORT_FAST_H, Repo.shortHours(emptyMap()), 0.0)
+        assertEquals("yes", Repo.fastRow(1000.0, null, null, "", "App", "Start saved twice", "yes")[8])
+    }
+
+    @Test
     fun fastsAreReadByHeader() {
         val rows = listOf(
             listOf<Any?>("Started", "Ended", "Hours", "Target (h)"),
