@@ -1,5 +1,5 @@
 import { del, get, set, update } from 'idb-keyval';
-import { SheetsError, addTab, append, batchGet, batchUpdateValues, ensureColumns, rowFromRange, sheetTitles, tab } from '../google/sheets';
+import { SheetsError, addTab, append, batchGet, batchUpdateValues, clearWritten, ensureColumns, readSoFar, rowFromRange, sheetModified, sheetTitles, tab, writtenRows } from '../google/sheets';
 import type { IsoDate } from './dates';
 import { buildHeaderMap, type HeaderMap } from './headers';
 import { SETTINGS_TAB, defaultSettingsRows, parseSettings, type Settings } from './settings';
@@ -17,7 +17,7 @@ import { dailyFastHours } from '../calc/fasts';
 import { SLEEP_COLUMNS, openBed, parseSleepTimes, sleepToRow, type SleepTap } from './sleepTimes';
 import { bedToLightsByEvening, biteToBed, buildNights, type Night } from '../calc/day';
 import { nowSerial } from './fasts';
-import { todayIso } from './dates';
+import { serialToIso, todayIso } from './dates';
 import { BLANK_LOG_ROW, SUPP_LIST_COLUMNS, SUPP_LOG_COLUMNS, parseSuppList, parseSuppLog, settingToRow, takeToRow, type SuppSetting, type SuppTake } from './supplements';
 import { buildSuppItems, keyOf, parseSlots, type SuppItem } from '../calc/supplements';
 import { BOTTLE_COLUMNS, bottleToRows, parseBottles, type Bottle } from './bottles';
@@ -85,6 +85,12 @@ export interface Snapshot {
   tabs: string[];
   /** When the tab list was last read from Google (it is reused for 10 minutes). */
   tabsReadAt?: number;
+  /** When every row of every tab was last read (once a day; other refreshes read recent rows). */
+  fullReadAt?: number;
+  /** The spreadsheet's Drive modified time when this copy was read. */
+  modifiedTime?: string;
+  /** How the read that made this copy went. */
+  lastRead?: ReadStats;
 }
 
 export interface OuraModel {
@@ -519,83 +525,208 @@ function extraRanges(names: ReturnType<typeof parseSettings>['tabs'], tabs: stri
   return [...new Set(extra.filter((t) => tabs.includes(t)))].map((t) => ({ name: t, range: `${tab(t)}!${width[t] ?? 'A1:AZ'}` }));
 }
 
+/** The long, dated tabs a quick refresh reads only the recent end of. Small tabs are always read whole. */
+function longTabs(names: ReturnType<typeof parseSettings>['tabs']): Set<string> {
+  return new Set([TRACKING_TAB, names.ouraDaily, names.ouraWorkouts, names.history, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.fasts, names.suppLog, names.sleepTimes, names.checkins, names.exerciseLog]);
+}
+
+/** How far back a quick refresh reads the long tabs. Older rows come from this device's copy. */
+export const RECENT_DAYS = 60;
+
+/** The day a row is about: its first cell that holds a date (sheet serial, 2026-11-23 or 23/11/2026). */
+export function rowDate(row: unknown[] | undefined): IsoDate | null {
+  for (const v of (row ?? []).slice(0, 2)) {
+    if (typeof v === 'number' && v > 20000 && v < 80000) return serialToIso(Math.floor(v));
+    if (typeof v === 'string') {
+      const iso = v.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+      const dmy = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+      if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Where a quick refresh starts reading a long tab (0-based row): the first row
+ * dated within the recent window, or the end of the copy when none is, moved
+ * up to the first row the app wrote since. Rows above it are kept from the copy.
+ */
+export function recentStart(rows: unknown[][], since: IsoDate, writtenRow?: number): number {
+  let from = rows.length;
+  for (let i = 0; i < rows.length; i++) {
+    const d = rowDate(rows[i]);
+    if (d && d >= since) { from = i; break; }
+  }
+  if (writtenRow != null) from = Math.min(from, writtenRow - 1);
+  return Math.max(0, from);
+}
+
+/** The local day a time falls on, to read everything again once a day. */
+const localDay = (t: number) => todayIso(new Date(t));
+
+/** How a refresh went: whole sheet or recent rows only, how long it took and how much came down. */
+export interface ReadStats {
+  kind: 'full' | 'quick';
+  ms: number;
+  /** Characters downloaded (about the same as bytes). */
+  bytes: number;
+  at: number;
+}
+
+/** The snapshot's row lists by tab name, so a quick refresh can keep the older rows. */
+function rowsByTab(s: Snapshot, names: ReturnType<typeof parseSettings>['tabs']): Map<string, unknown[][]> {
+  const pairs: [string, unknown[][] | undefined][] = [
+    [TRACKING_TAB, s.tracking], [names.ouraDaily, s.ouraDailyRows], [names.ouraWorkouts, s.ouraWorkoutRows], [names.history, s.historyRows],
+    [names.foodDaily, s.foodDailyRows], [names.foodFeed, s.foodFeedRows], [names.portions, s.portionRows], [names.drinks, s.drinkRows],
+    [names.fasts, s.fastRows], [names.suppLog, s.suppLogRows], [names.sleepTimes, s.sleepRows], [names.checkins, s.checkinRows], [names.exerciseLog, s.exLogRows],
+  ];
+  return new Map(pairs.filter((p): p is [string, unknown[][]] => !!p[1]));
+}
+
 /**
  * Downloads everything the app shows. Usually two requests: the Tracking
  * header text, then every tab's values in one batch. The tab list is read
  * again (a third request) when it is over 10 minutes old or a tab has gone.
  * The batch uses the tab names Settings held last time; if Settings now names
  * a tab that wasn't read, one more request fetches just those.
+ *
+ * Once a day (or when asked, `full`) the whole of every tab is read. Other
+ * refreshes read only the last RECENT_DAYS of the long tabs and keep older
+ * rows from this device's copy, after checking the copy's first column still
+ * matches the sheet's (if it doesn't, everything is read again).
  */
-export async function fetchSnapshot(sheetId: string): Promise<Snapshot> {
+export async function fetchSnapshot(sheetId: string, opts: { full?: boolean } = {}): Promise<Snapshot> {
   const prev = await cachedSnapshot();
   // The tab list rarely changes, so a recent one is reused. If a tab it names
   // has gone, Google answers 400 and the list is read again.
   const recent = !!prev?.tabs?.length && Date.now() - (prev.tabsReadAt ?? 0) < TABS_FRESH_MS;
+  const full = !!opts.full || !prev?.fullReadAt || localDay(prev.fullReadAt) !== todayIso();
   try {
-    if (recent) return await readAll(sheetId, prev, prev!.tabs, prev!.tabsReadAt!);
+    if (recent) return await readAll(sheetId, prev, prev!.tabs, prev!.tabsReadAt!, full);
   } catch (e) {
     if (!(e instanceof SheetsError && e.status === 400)) throw e;
   }
-  return readAll(sheetId, prev, await ensureAppTabs(sheetId), Date.now());
+  return readAll(sheetId, prev, await ensureAppTabs(sheetId), Date.now(), full);
 }
 
 /** How long a tab list read from Google is trusted before it is read again. */
 const TABS_FRESH_MS = 10 * 60_000;
 
-async function readAll(sheetId: string, prev: Snapshot | undefined, tabs: string[], tabsReadAt: number): Promise<Snapshot> {
+/** The copy no longer lines up with the sheet (rows added or removed above the recent window). */
+class CopyMoved extends Error {}
+
+async function readAll(sheetId: string, prev: Snapshot | undefined, tabs: string[], tabsReadAt: number, full: boolean): Promise<Snapshot> {
+  if (!full && prev) {
+    try {
+      return await readSome(sheetId, prev, tabs, tabsReadAt, false);
+    } catch (e) {
+      if (!(e instanceof CopyMoved)) throw e;
+    }
+  }
+  return readSome(sheetId, prev, tabs, tabsReadAt, true);
+}
+
+async function readSome(sheetId: string, prev: Snapshot | undefined, tabs: string[], tabsReadAt: number, full: boolean): Promise<Snapshot> {
   if (!tabs.includes(TRACKING_TAB)) throw new Error(`The sheet has no "${TRACKING_TAB}" tab.`);
+  const started = Date.now();
+  const bytes0 = readSoFar();
+  const written = writtenRows();
+  const modified = sheetModified(sheetId);
   const [header] = await batchGet(sheetId, [`${tab(TRACKING_TAB)}!1:${HEADER_ROWS}`], 'FORMATTED_VALUE');
-  const guessed = extraRanges(parseSettings(prev?.settingsRows ?? []).tabs, tabs);
-  const [tracking, settings, tests, ...guessedGot] = await batchGet(sheetId, [
-    `${tab(TRACKING_TAB)}!A1:ZZ`,
-    `${tab(SETTINGS_TAB)}!A1:C`,
-    `${tab(TESTS_TAB)}!A1:Z`,
-    ...guessed.map((g) => g.range),
-  ]);
-  const names = parseSettings(settings.values ?? []).tabs;
+  const prevNames = parseSettings(prev?.settingsRows ?? []).tabs;
+  const guessed = extraRanges(prevNames, tabs);
+  const since = addDays(todayIso(), -RECENT_DAYS);
+  const kept = !full && prev ? rowsByTab(prev, prevNames) : new Map<string, unknown[][]>();
+  const long = longTabs(prevNames);
+
+  // Each tab is read whole, or as its first column down to `from` (to check the
+  // copy still lines up) plus every row from `from` on.
+  interface Part { name: string; ranges: string[]; from: number }
+  const plan = (name: string, range: string): Part => {
+    const old = long.has(name) ? kept.get(name) : undefined;
+    if (!old) return { name, ranges: [range], from: 0 };
+    const from = recentStart(old, since, written.get(name));
+    const last = range.split('!')[1].split(':')[1]?.replace(/\d+$/, '') || 'ZZ';
+    const rest = `${tab(name)}!A${from + 1}:${last}`;
+    return { name, ranges: from > 0 ? [`${tab(name)}!A1:A${from}`, rest] : [rest], from };
+  };
+  const parts = [plan(TRACKING_TAB, `${tab(TRACKING_TAB)}!A1:ZZ`), plan(SETTINGS_TAB, `${tab(SETTINGS_TAB)}!A1:C`), plan(TESTS_TAB, `${tab(TESTS_TAB)}!A1:Z`), ...guessed.map((g) => plan(g.name, g.range))];
+  const got = await batchGet(sheetId, parts.flatMap((p) => p.ranges));
+  const byName = new Map<string, unknown[][]>();
+  let at = 0;
+  for (const p of parts) {
+    if (p.ranges.length === 1 && p.from === 0) {
+      byName.set(p.name, got[at++]?.values ?? []);
+      continue;
+    }
+    const old = kept.get(p.name)!;
+    const firstCol = p.ranges.length === 2 ? got[at++]?.values ?? [] : [];
+    const rest = got[at++]?.values ?? [];
+    for (let i = 0; i < p.from; i++) {
+      if (String(old[i]?.[0] ?? '') !== String(firstCol[i]?.[0] ?? '')) throw new CopyMoved();
+    }
+    byName.set(p.name, [...old.slice(0, p.from), ...rest]);
+  }
+  const settings = byName.get(SETTINGS_TAB) ?? [];
+  const names = parseSettings(settings).tabs;
   const wanted = extraRanges(names, tabs);
   const missing = wanted.filter((w) => !guessed.some((g) => g.name === w.name));
   const missingGot = missing.length ? await batchGet(sheetId, missing.map((m) => m.range)) : [];
-  const byName = new Map<string, unknown[][]>();
-  guessed.forEach((g, i) => byName.set(g.name, guessedGot[i]?.values ?? []));
   missing.forEach((m, i) => byName.set(m.name, missingGot[i]?.values ?? []));
   const present = wanted.map((w) => w.name);
-  const rowsOf = (t: string) => byName.get(t) ?? [];
+  const rowsOf = (t: string) => (present.includes(t) ? byName.get(t) ?? [] : []);
+  const modifiedTime = await modified;
+  clearWritten(written.keys());
+  const now = Date.now();
   const snapshot: Snapshot = {
-    loadedAt: Date.now(),
+    loadedAt: now,
     header: header.values ?? [],
-    tracking: tracking.values ?? [],
+    tracking: byName.get(TRACKING_TAB) ?? [],
     trackingFirstRow: 1,
-    settingsRows: settings.values ?? [],
-    testsRows: tests.values ?? [],
-    ouraDailyRows: present.includes(names.ouraDaily) ? rowsOf(names.ouraDaily) : [],
-    ouraWorkoutRows: present.includes(names.ouraWorkouts) ? rowsOf(names.ouraWorkouts) : [],
-    historyRows: present.includes(names.history) ? rowsOf(names.history) : [],
-    roadmapRows: present.includes(names.roadmap) ? rowsOf(names.roadmap) : [],
-    foodDailyRows: present.includes(names.foodDaily) ? rowsOf(names.foodDaily) : [],
-    foodFeedRows: present.includes(names.foodFeed) ? rowsOf(names.foodFeed) : [],
-    portionRows: present.includes(names.portions) ? rowsOf(names.portions) : [],
-    drinkRows: present.includes(names.drinks) ? rowsOf(names.drinks) : [],
-    planRows: present.includes(names.plan) ? rowsOf(names.plan) : [],
-    lifeEventRows: present.includes(names.lifeEvents) ? rowsOf(names.lifeEvents) : [],
-    glucoseRows: present.includes(names.glucose) ? rowsOf(names.glucose) : [],
-    findingRows: present.includes(FINDINGS_TAB) ? rowsOf(FINDINGS_TAB) : [],
-    fastRows: present.includes(names.fasts) ? rowsOf(names.fasts) : [],
-    sleepRows: present.includes(names.sleepTimes) ? rowsOf(names.sleepTimes) : [],
-    suppListRows: present.includes(names.suppList) ? rowsOf(names.suppList) : [],
-    suppLogRows: present.includes(names.suppLog) ? rowsOf(names.suppLog) : [],
-    bottleRows: present.includes(names.suppBottles) ? rowsOf(names.suppBottles) : [],
-    reviewRows: present.includes(names.reviews) ? rowsOf(names.reviews) : [],
-    labRows: present.includes(names.labs) ? rowsOf(names.labs) : [],
-    checkinRows: present.includes(names.checkins) ? rowsOf(names.checkins) : [],
-    experimentRows: present.includes(names.experiments) ? rowsOf(names.experiments) : [],
-    levelRows: present.includes(names.exerciseLevels) ? rowsOf(names.exerciseLevels) : [],
-    exLogRows: present.includes(names.exerciseLog) ? rowsOf(names.exerciseLog) : [],
+    settingsRows: settings,
+    testsRows: byName.get(TESTS_TAB) ?? [],
+    ouraDailyRows: rowsOf(names.ouraDaily),
+    ouraWorkoutRows: rowsOf(names.ouraWorkouts),
+    historyRows: rowsOf(names.history),
+    roadmapRows: rowsOf(names.roadmap),
+    foodDailyRows: rowsOf(names.foodDaily),
+    foodFeedRows: rowsOf(names.foodFeed),
+    portionRows: rowsOf(names.portions),
+    drinkRows: rowsOf(names.drinks),
+    planRows: rowsOf(names.plan),
+    lifeEventRows: rowsOf(names.lifeEvents),
+    glucoseRows: rowsOf(names.glucose),
+    findingRows: rowsOf(FINDINGS_TAB),
+    fastRows: rowsOf(names.fasts),
+    sleepRows: rowsOf(names.sleepTimes),
+    suppListRows: rowsOf(names.suppList),
+    suppLogRows: rowsOf(names.suppLog),
+    bottleRows: rowsOf(names.suppBottles),
+    reviewRows: rowsOf(names.reviews),
+    labRows: rowsOf(names.labs),
+    checkinRows: rowsOf(names.checkins),
+    experimentRows: rowsOf(names.experiments),
+    levelRows: rowsOf(names.exerciseLevels),
+    exLogRows: rowsOf(names.exerciseLog),
     tabs,
     tabsReadAt,
+    fullReadAt: full ? now : prev?.fullReadAt,
+    modifiedTime,
+    lastRead: { kind: full ? 'full' : 'quick', ms: now - started, bytes: readSoFar() - bytes0, at: now },
   };
   await set(CACHE_KEY, snapshot).catch(() => {});
   return snapshot;
+}
+
+/**
+ * True when the sheet hasn't changed since this copy was read, so an automatic
+ * refresh can be skipped. False when unsure (Drive didn't answer).
+ */
+export async function sheetUnchanged(sheetId: string, snapshot: Snapshot | undefined): Promise<boolean> {
+  if (!snapshot?.modifiedTime) return false;
+  const now = await sheetModified(sheetId);
+  return !!now && now === snapshot.modifiedTime;
 }
 
 // ---- FatSecret entries (large, so only recent rows, loaded when a food page opens) ----

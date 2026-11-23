@@ -1,4 +1,5 @@
 import { useApp } from '../state';
+import { RECENT_DAYS } from '../data/store';
 import { todayIso } from '../data/dates';
 import { ROADMAP_COLUMNS } from '../data/roadmap';
 import { buildStatus, type Level, type StatusRow } from '../calc/status';
@@ -23,7 +24,7 @@ function Row({ r }: { r: StatusRow }) {
 }
 
 export function StatusPage() {
-  const { model } = useApp();
+  const { model, loading, refreshAll } = useApp();
   if (!model) return <div class="page"><h1>Status</h1><div class="card muted">Your sheet hasn't loaded yet.</div></div>;
   const st = buildStatus(model, todayIso());
   const tabName = model.settings.tabs.roadmap;
@@ -46,6 +47,8 @@ export function StatusPage() {
         <div class="card-title"><h2>Missing</h2><span class="small muted">{st.missing.length ? `${st.missing.length}` : 'Nothing'}</span></div>
         {st.missing.length ? st.missing.map((r) => <Row key={r.key} r={r} />) : <div class="small muted">Nothing missing.</div>}
       </div>
+
+      <SheetReads model={model} loading={loading} refreshAll={refreshAll} />
 
       <div class="card">
         <div class="card-title"><h2>Planned</h2><span class="small muted">from the {tabName} tab</span></div>
@@ -74,6 +77,30 @@ export function StatusPage() {
           </details>
         )}
       </div>
+    </div>
+  );
+}
+
+const kb = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/** How the last refresh went, and a button to read every row again. */
+function SheetReads({ model, loading, refreshAll }: { model: NonNullable<ReturnType<typeof useApp>['model']>; loading: boolean; refreshAll: () => Promise<void> }) {
+  const r = model.snapshot.lastRead;
+  const full = model.snapshot.fullReadAt;
+  return (
+    <div class="card">
+      <div class="card-title"><h2>Reading your sheet</h2></div>
+      {r ? (
+        <div class="small">
+          Last refresh at {clock(r.at)}: {r.kind === 'full' ? 'every row' : `the last ${RECENT_DAYS} days`}, {kb(r.bytes)} in {secs(r.ms)}.
+        </div>
+      ) : <div class="small muted">No refresh measured yet.</div>}
+      <div class="small muted" style={{ marginTop: '4px' }}>
+        Older rows come from the copy on this device. Every row is read again once a day{full ? ` (last at ${clock(full)})` : ''}.
+      </div>
+      <button class="btn" style={{ marginTop: '8px' }} onClick={() => void refreshAll()} disabled={loading}>{loading ? 'Reading…' : 'Reload everything'}</button>
     </div>
   );
 }
