@@ -61,10 +61,19 @@ const VERSION = 4;
 
 let memo: { stamp: string; result: FindingsResult } | null = null;
 
+/**
+ * What Findings depend on, so they are worked out once a day and again only
+ * when new days, tests or life events arrive, not after every refresh.
+ */
+export function findingsStamp(model: Model, today = todayIso()): string {
+  const lastDay = model.days.length ? model.days[model.days.length - 1].date : '';
+  return `v${VERSION}|${today}|${model.days.length}|${lastDay}|${model.oura.days.length}|${model.tests.length}|${model.lifeEvents.length}`;
+}
+
 export function useFindings(): FindingsResult | null {
   const { model, saveFindings } = useApp();
   const today = todayIso();
-  const stamp = model ? `v${VERSION}|${today}|${model.snapshot.loadedAt}|${model.tests.length}` : '';
+  const stamp = model ? findingsStamp(model, today) : '';
   const [result, setResult] = useState<FindingsResult | null>(memo?.stamp === stamp ? memo.result : null);
   useEffect(() => {
     if (!model) return;

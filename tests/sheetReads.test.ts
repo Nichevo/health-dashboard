@@ -24,6 +24,8 @@ function fakeApi(opts: { busy?: number } = {}) {
   let busy = opts.busy ?? 0;
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    // Drive's "last changed" check is a separate quota; only Sheets requests are counted.
+    if (url.includes('/drive/v3/files/')) return json({ modifiedTime: '2026-11-23T00:00:00Z' });
     urls.push(url);
     if (busy > 0) {
       busy--;

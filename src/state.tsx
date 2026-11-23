@@ -3,8 +3,9 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'p
 import { isQuotaError } from './google/sheets';
 import { NeedsSignIn, canGetToken, getToken, isSignedIn, signOut as gSignOut, warmUp } from './google/auth';
 import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local';
+import { todayIso } from './data/dates';
 import {
-  addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, saveReview as storeSaveReview, saveCheckIn as storeSaveCheckIn, saveExperiment as storeSaveExperiment, addLabs as storeAddLabs, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox,
+  addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, saveReview as storeSaveReview, saveCheckIn as storeSaveCheckIn, saveExperiment as storeSaveExperiment, addLabs as storeAddLabs, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox, sheetUnchanged,
   pendingEntries, saveEntry, saveSettings as storeSaveSettings, type Model,
   flushFastOps, pendingFastOps, saveFast as storeSaveFast, saveFastOp, withPendingFasts, type FastOp,
   flushSleepOps, pendingSleepOps, saveSleepOp, withPendingSleep, saveSleepTap as storeSaveSleepTap, type SleepOp,
@@ -43,7 +44,10 @@ interface AppCtx {
   pending: number;
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
+  /** Reads recent rows (and everything once a day). */
   refresh: () => Promise<void>;
+  /** Reads every row of every tab again. */
+  refreshAll: () => Promise<void>;
   saveLog: (e: LogEntry) => Promise<{ plan: WritePlan; queued: boolean }>;
   saveSettings: (v: Record<string, string>) => Promise<void>;
   addTest: (t: Omit<TestDef, 'row'>) => Promise<void>;
@@ -93,6 +97,9 @@ interface AppCtx {
   toast: (msg: string) => void;
   toastMsg?: string;
 }
+
+/** `full` reads every row; `auto` is a refresh nobody asked for, skipped when the sheet hasn't changed. */
+interface LoadHow { full?: boolean; auto?: boolean }
 
 /** A reload running longer than this is treated as stuck. */
 const STUCK_LOAD_MS = 3 * 60_000;
@@ -146,11 +153,22 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
   const lastTry = useRef(0);
   const retryAt = useRef(0);
 
-  const loadOnce = useCallback(async (sheetId: string) => {
+  const loadOnce = useCallback(async (sheetId: string, how: LoadHow = {}) => {
+    // An automatic refresh is skipped when the sheet hasn't changed since the
+    // copy on this device was read and nothing is waiting to be sent.
+    if (how.auto && !how.full) {
+      const waiting = (await pendingEntries()).length + (await pendingFastOps()).length + (await pendingSleepOps()).length + (await pendingSuppOps()).length + (await pendingDrinkOps()).length;
+      const snap = await cachedSnapshot();
+      const sameDay = !!snap?.fullReadAt && todayIso(new Date(snap.fullReadAt)) === todayIso();
+      if (!waiting && sameDay && (await sheetUnchanged(sheetId, snap))) {
+        lastTry.current = Date.now();
+        return;
+      }
+    }
     setLoading(true);
     setError(undefined);
     try {
-      const snap = await fetchSnapshot(sheetId);
+      const snap = await fetchSnapshot(sheetId, { full: how.full });
       let m = buildModel(snap);
       const sent = await flushOutbox(sheetId, m);
       // Queued taps are sent one by one, each against a copy of the sheet that
@@ -195,21 +213,25 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
   // One reload at a time. A reload asked for while one is running (another tap)
   // runs once more afterwards, so queued taps are never sent twice.
   const inFlight = useRef<Promise<void> | null>(null);
-  const again = useRef(false);
+  const again = useRef<LoadHow | null>(null);
   const startedAt = useRef(0);
-  const load = useCallback((sheetId: string): Promise<void> => {
+  const load = useCallback((sheetId: string, how: LoadHow = {}): Promise<void> => {
     // Each request gives up after a minute, so a reload this old is stuck
     // (a phone put to sleep mid-download): start a fresh one instead of waiting on it.
     if (inFlight.current && Date.now() - startedAt.current < STUCK_LOAD_MS) {
-      again.current = true;
+      // A tap's reload wins over an automatic one; a full read wins over a quick one.
+      const a = again.current;
+      again.current = { full: !!(a?.full || how.full), auto: (a ? a.auto : true) && !!how.auto };
       return inFlight.current;
     }
     startedAt.current = Date.now();
     const run = async () => {
-      do {
-        again.current = false;
-        await loadOnce(sheetId);
-      } while (again.current);
+      let next: LoadHow | null = how;
+      while (next) {
+        again.current = null;
+        await loadOnce(sheetId, next);
+        next = again.current;
+      }
     };
     const p: Promise<void> = run().finally(() => { if (inFlight.current === p) inFlight.current = null; });
     inFlight.current = p;
@@ -271,7 +293,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       const due = now - lastTry.current >= olderThan || (retryAt.current && now >= retryAt.current);
       if (!due) return;
       retryAt.current = 0;
-      void canGetToken().then((ok) => { if (ok) void load(id); });
+      void canGetToken().then((ok) => { if (ok) void load(id, { auto: true }); });
     };
     const onShow = () => maybe(AUTO_ON_SHOW_MS);
     document.addEventListener('visibilitychange', onShow);
@@ -348,6 +370,14 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
         try { await getToken(true); setSignedIn(true); } catch (e) { setError(message(e)); return; }
       }
       await load(id);
+    },
+    refreshAll: async () => {
+      const id = cfg.current.healthSheetId;
+      if (!id) return;
+      if (!isSignedIn()) {
+        try { await getToken(true); setSignedIn(true); } catch (e) { setError(message(e)); return; }
+      }
+      await load(id, { full: true });
     },
     saveLog: async (entry) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');

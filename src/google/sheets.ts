@@ -39,6 +39,27 @@ export function recentRequests(kind: 'read' | 'write'): number {
   return sent[kind].filter((x) => t - x < WINDOW_MS).length;
 }
 
+/** Characters of answers to read requests so far, to show how big a refresh was. */
+let bytesRead = 0;
+export const readSoFar = () => bytesRead;
+
+/**
+ * The first row the app itself wrote to, per tab, since the last read. A quick
+ * refresh reads each tab from there down, so the app's own edits to older rows
+ * show straight away. Appends land at the end, which a quick refresh reads anyway.
+ */
+const written = new Map<string, number>();
+export function noteWritten(a1: string): void {
+  const m = a1.match(/^'((?:[^']|'')*)'!\$?[A-Z]*\$?(\d*)/);
+  if (!m) return;
+  const name = m[1].replace(/''/g, "'");
+  const row = m[2] ? Number(m[2]) : 1;
+  written.set(name, Math.min(written.get(name) ?? Infinity, row));
+}
+/** The rows written per tab since the last read, emptied by the read that picks them up. */
+export const writtenRows = () => new Map(written);
+export const clearWritten = (names: Iterable<string>) => { for (const n of names) written.delete(n); };
+
 /** Waits after a "too many requests" answer: Retry-After if given, else 5 s, 15 s, 40 s. */
 const BACKOFF_MS = [5_000, 15_000, 40_000];
 
@@ -93,6 +114,7 @@ async function call<T>(url: string, init: RequestInit = {}): Promise<T> {
     }, REQUEST_TIMEOUT_MS);
   };
   let res = await send();
+  if (kind === 'read') bytesRead += res.text.length;
   for (let i = 0; (res.status === 429 || res.status === 503) && i < BACKOFF_MS.length; i++) {
     const after = res.retryAfter;
     await sleep(after > 0 ? Math.min(after * 1000, 60_000) : BACKOFF_MS[i]);
@@ -145,6 +167,7 @@ export async function batchGet(id: string, ranges: string[], render: Render = 'U
 
 export async function batchUpdateValues(id: string, data: { range: string; values: unknown[][] }[]): Promise<void> {
   if (!data.length) return;
+  for (const d of data) noteWritten(d.range);
   await call(`${BASE}/${encodeURIComponent(id)}/values:batchUpdate`, {
     method: 'POST',
     body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data }),
@@ -158,6 +181,22 @@ export async function append(id: string, range: string, values: unknown[][]): Pr
     { method: 'POST', body: JSON.stringify({ values }) },
   );
   return r.updates.updatedRange;
+}
+
+/**
+ * When the spreadsheet last changed (by anyone: the app, the device feeds or a
+ * hand edit), from Drive with the read-only access the app already has. A
+ * different Google quota from Sheets. Undefined when Drive doesn't answer.
+ */
+export async function sheetModified(id: string): Promise<string | undefined> {
+  try {
+    const token = await getToken(false);
+    const res = await fetchAnswer(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?fields=modifiedTime`, { headers: { Authorization: `Bearer ${token}` } }, 15_000);
+    if (!res.ok) return undefined;
+    return (JSON.parse(res.text) as { modifiedTime?: string }).modifiedTime;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function sheetTitles(id: string): Promise<string[]> {
