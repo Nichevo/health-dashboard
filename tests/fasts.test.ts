@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fastToRow, fromSerial, parseFasts, runningFast, serialFrom, sheetDateTime, toDateTime, toSerial, trackingCells, type Fast } from '../src/data/fasts';
+import { fastToRow, fromSerial, isShortFast, lastCounted, lastEnded, markShort, parseFasts, runningFast, serialFrom, sheetDateTime, toDateTime, toSerial, trackingCells, type Fast } from '../src/data/fasts';
 import { dailyFastHours, fastMarkers, fastStreak, hm, usualEndAfter, usualFast } from '../src/calc/fasts';
 import { withPendingFasts } from '../src/data/store';
 import { fastHours } from '../src/calc/food';
@@ -131,5 +131,54 @@ describe('queued fasts and helpers', () => {
     expect(fastHours(row({ fastHours: 15.2 }))).toBe(15.2);
     expect(fastHours(row({ fastHours: 15.2, 'fast.hours': 24 }))).toBe(24);
     expect(fastHours(row({ fastHours: 15.2, 'fast.hours': null }))).toBeNull();
+  });
+});
+
+describe('short fasts', () => {
+  // A long fast ends in the morning, a short one starts and ends in the
+  // evening, then a longer one starts after it.
+  const morning = fast(['2026-11-22', '15:30'], ['2026-11-23', '07:30']);
+  const shortOne = fast(['2026-11-23', '17:00'], ['2026-11-23', '19:20'], { row: 3 });
+  const next = fast(['2026-11-23', '19:40'], null, { row: 4 });
+
+  it('marks a finished fast under the cut-off as short, but not a running one', () => {
+    const [a, b, c] = markShort([morning, shortOne, next]);
+    expect([a.short, b.short, c.short]).toEqual([false, true, false]);
+    expect(markShort([shortOne], 2)[0].short).toBe(false);
+    expect(isShortFast({ ...shortOne, countAnyway: true })).toBe(false);
+  });
+
+  it('keeps the short fast out of daily hours and the usual length', () => {
+    const fs = markShort([morning, shortOne, next]);
+    expect(dailyFastHours(fs).get('2026-11-23')).toBe(16);
+    expect(usualFast(fs).hours).toBeCloseTo(16, 5);
+  });
+
+  it('counts a day whose only fast is short as no fast, not a tiny one', () => {
+    expect(dailyFastHours(markShort([shortOne])).has('2026-11-23')).toBe(false);
+  });
+
+  it('never adds the short stretch to the next fast', () => {
+    const fs = markShort([morning, shortOne, next]);
+    expect(runningFast(fs)!.start).toBe(at('2026-11-23', '19:40'));
+    expect(lastCounted(fs)!.end).toBe(at('2026-11-23', '07:30'));
+    expect(lastEnded(fs)!.end).toBe(at('2026-11-23', '19:20'));
+  });
+
+  it('stores "count anyway" as no in Leave out and reads it back', () => {
+    const row = fastToRow({ ...shortOne, countAnyway: true });
+    expect(row[8]).toBe('no');
+    const [back] = parseFasts([['Started', 'Ended', 'Hours', 'Target (h)', 'Broke with', 'Note', 'Source', 'Check', 'Leave out'], row]);
+    expect(back.countAnyway).toBe(true);
+    expect(back.leaveOut).toBe(false);
+  });
+
+  it('sends an end to the running copy when a start was saved twice', () => {
+    const s = at('2026-11-23', '17:00');
+    const ended = fast(['2026-11-23', '17:00'], ['2026-11-23', '19:20'], { row: 3 });
+    const copy = fast(['2026-11-23', '17:00'], null, { row: 4 });
+    const out = withPendingFasts([ended, copy], [{ kind: 'end', start: s, end: at('2026-11-23', '19:40'), brokeWith: 'Food', note: '', target: null }]);
+    expect(out.find((f) => f.row === 3)!.end).toBe(at('2026-11-23', '19:20'));
+    expect(out.find((f) => f.row === 4)!.end).toBe(at('2026-11-23', '19:40'));
   });
 });

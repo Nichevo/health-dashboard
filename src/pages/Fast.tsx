@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { addDays, formatWithDay, todayIso, weekStart, type IsoDate } from '../data/dates';
-import { BREAKERS, dateOf, fastLength, nowSerial, runningFast, serialFrom, timeOf, type Fast } from '../data/fasts';
+import { BREAKERS, counts, dateOf, fastLength, isShortFast, lastCounted, lastEnded, nowSerial, runningFast, serialFrom, timeOf, type Fast } from '../data/fasts';
 import { FORGOT_AFTER_H, TARGET_PRESETS, clockHms, fastMarkers, fastStreak, hm, usualEndAfter, usualFast } from '../calc/fasts';
 import type { Model } from '../data/store';
 import { StatusBar } from '../ui/StatusBar';
@@ -69,7 +69,8 @@ function FastTimer({ model, pick }: { model: Model; pick?: View }) {
   const today = todayIso();
   const goal = model.settings.fastGoalHours;
   const run = runningFast(model.fasts);
-  const last = [...model.fasts].reverse().find((f) => f.end != null && !f.leaveOut) ?? null;
+  const last = lastCounted(model.fasts);
+  const ended = lastEnded(model.fasts);
   const [nextTarget, setNextTarget] = useState<number>(goal);
   const [ending, setEnding] = useState(false);
   const [breaker, setBreaker] = useState<string>(BREAKERS[0]);
@@ -117,7 +118,9 @@ function FastTimer({ model, pick }: { model: Model; pick?: View }) {
       setEnding(false);
       setNote('');
       setEndAt('');
-    }, `Fast saved: ${hm(fastLength({ start: f.start, end: at }))}.`);
+    }, isShortFast({ start: f.start, end: at, countAnyway: f.countAnyway }, model.settings.fastShortHours)
+      ? `Short fast saved: ${hm(fastLength({ start: f.start, end: at }))}. It's kept, but not counted.`
+      : `Fast saved: ${hm(fastLength({ start: f.start, end: at }))}.`);
   };
 
   const streakPill = (
@@ -140,7 +143,8 @@ function FastTimer({ model, pick }: { model: Model; pick?: View }) {
   const clock = view === 'clock';
 
   if (!run) {
-    const since = last?.end != null ? (now - last.end) * 24 : null;
+    const since = ended?.end != null ? (now - ended.end) * 24 : null;
+    const shortOne = ended?.short ? ended : null;
     const lastH = last ? fastLength(last) : null;
     const lastMet = last && lastH != null && lastH >= targetOf(last, goal);
     return (
@@ -152,8 +156,14 @@ function FastTimer({ model, pick }: { model: Model; pick?: View }) {
           {!clock && <div class="fast-center">
             <div class="small muted" style={{ fontWeight: 500 }}>{since != null ? 'Eating window open' : 'No fast running'}</div>
             {since != null && <div class="fast-clock">{clockHms(since)}</div>}
-            {last?.end != null && <div class="small muted">since {when(last.end, today)}</div>}
+            {ended?.end != null && <div class="small muted">since {when(ended.end, today)}</div>}
           </div>}
+          {shortOne && (
+            <div class="banner" style={{ padding: '12px' }}>
+              <div style={{ fontWeight: 700 }}>Short fast: {hm(fastLength(shortOne))}</div>
+              <div class="small muted">It's kept in your fasts, but it doesn't count. {last ? 'Your last counted fast is below.' : ''} Start a new fast whenever you're ready; it starts fresh.</div>
+            </div>
+          )}
           {last && lastH != null && (
             <div class={lastMet ? 'banner good-bg' : 'alert'} style={{ padding: '12px' }}>
               <div class="small muted">Last fast</div>
@@ -371,13 +381,14 @@ export function FastTodayCard({ model, note }: { model: Model; note?: string }) 
   const goal = model.settings.fastGoalHours;
   const run = runningFast(model.fasts);
   if (!run) {
-    const last = [...model.fasts].reverse().find((f) => f.end != null && !f.leaveOut);
+    const last = lastCounted(model.fasts);
+    const ended = lastEnded(model.fasts);
     return (
       <a class="card today-fast" href="#/fast">
         <div>
-          <div class="small muted" style={{ fontWeight: 500 }}>{last?.end != null ? 'Eating window open' : 'Fasting'}</div>
-          <div style={{ fontWeight: 700, fontSize: '20px' }}>{last?.end != null ? hm((now - last.end) * 24) : 'No fast running'}</div>
-          {last && <div class="small muted">Last fast {hm(fastLength(last))}</div>}
+          <div class="small muted" style={{ fontWeight: 500 }}>{ended?.end != null ? 'Eating window open' : 'Fasting'}</div>
+          <div style={{ fontWeight: 700, fontSize: '20px' }}>{ended?.end != null ? hm((now - ended.end) * 24) : 'No fast running'}</div>
+          {last && <div class="small muted">Last fast {hm(fastLength(last))}{ended?.short ? `, then a short one of ${hm(fastLength(ended))}` : ''}</div>}
           {note && <div class="small muted">{note}</div>}
         </div>
         <span class="btn primary">Start fast</span>
@@ -407,7 +418,7 @@ export function MiniFast({ model }: { model: Model }) {
   const now = useTick();
   const run = runningFast(model.fasts);
   if (!run) {
-    const last = [...model.fasts].reverse().find((f) => f.end != null && !f.leaveOut);
+    const last = lastEnded(model.fasts);
     return (
       <a class="rn-box" href="#/fast" style={{ color: 'inherit', display: 'block' }}>
         <div class="between small muted" style={{ fontWeight: 600 }}><span>{last?.end != null ? 'Eating window' : 'Fasting'}</span><span>Start fast ›</span></div>
@@ -443,7 +454,8 @@ function FastHistory({ model }: { model: Model }) {
   const [shown, setShown] = useState(30);
   const r = RANGES.find((x) => x.key === range)!;
   const from = r.days ? addDays(today, -r.days + 1) : '0000-00-00';
-  const done = model.fasts.filter((f) => f.end != null && !f.leaveOut && dateOf(f.end) >= from);
+  const done = model.fasts.filter((f) => counts(f) && dateOf(f.end!) >= from);
+  const shorts = model.fasts.filter((f) => f.short && !f.leaveOut && dateOf(f.end!) >= from).length;
   const lengths = done.map((f) => fastLength(f));
   const avg = lengths.length ? lengths.reduce((a, b) => a + b, 0) / lengths.length : null;
   const hit = done.filter((f) => fastLength(f) >= targetOf(f, goal)).length;
@@ -485,11 +497,11 @@ function FastHistory({ model }: { model: Model }) {
           <text x={W - 2} y={y(goal) - 5} text-anchor="end" font-size="11" fill="var(--warn-ink)">{goal} h target</text>
         </svg>
         <div class="small muted" style={{ marginTop: '6px' }}>
-          {weekly ? 'Average fast each week. ' : 'One bar per fast. '}Green met the target. Bars stop at 30 h. A fast over 24 h is split across days for daily figures: counting back from when it ended, each day gets up to 24 h.
+          {weekly ? 'Average fast each week. ' : 'One bar per fast. '}Green met the target. Bars stop at 30 h.{shorts ? ` ${shorts} short fast${shorts === 1 ? '' : 's'} (under ${model.settings.fastShortHours} h) left out.` : ''} A fast over 24 h is split across days for daily figures: counting back from when it ended, each day gets up to 24 h.
         </div>
       </div>
       <div class="card" style={{ padding: '4px 16px' }}>
-        {list.map((f) => <FastRow key={`${f.start}`} f={f} goal={goal} />)}
+        {list.map((f) => <FastRow key={`${f.row}-${f.start}`} f={f} goal={goal} />)}
         {model.fasts.length > shown && <button class="btn" style={{ margin: '12px 0', width: '100%' }} onClick={() => setShown(shown + 60)}>Show more</button>}
         {!model.fasts.length && <p class="muted">No fasts yet. Start one on the Fast tab, or add a past one.</p>}
       </div>
@@ -515,7 +527,7 @@ function FastRow({ f, goal }: { f: Fast; goal: number }) {
   const running = f.end == null;
   const tags = [
     running ? 'running' : '',
-    f.leaveOut ? 'left out' : '',
+    f.leaveOut ? 'left out' : f.short ? 'short · not counted' : '',
     f.check ? `check: ${f.check.toLowerCase()}` : '',
     h > 24 && !running ? splitText(f) : '',
     /edited/i.test(f.source) ? 'edited' : /added/i.test(f.source) ? 'added later' : '',
@@ -523,12 +535,13 @@ function FastRow({ f, goal }: { f: Fast; goal: number }) {
   const body = (
     <>
       <span style={{ fontWeight: 600 }}>{formatWithDay(dateOf(f.end ?? f.start))}</span>
-      <span style={{ fontWeight: 700, textAlign: 'right', color: f.leaveOut ? 'var(--muted)' : !running && h >= t ? 'var(--good)' : undefined }}>{hm(h)}</span>
+      <span style={{ fontWeight: f.short ? 500 : 700, textAlign: 'right', color: f.leaveOut || f.short ? 'var(--muted)' : !running && h >= t ? 'var(--good)' : undefined }}>{hm(h)}</span>
       <span class="small muted">{timeOf(f.start)}{dateOf(f.start) !== dateOf(f.end ?? f.start) ? ` ${formatWithDay(dateOf(f.start)).slice(0, 3)}` : ''} → {f.end != null ? timeOf(f.end) : 'now'}{f.brokeWith ? ` · ${f.brokeWith.toLowerCase()}` : ''}</span>
       <span class="small" style={{ textAlign: 'right', color: f.check ? 'var(--warn-ink)' : 'var(--muted)' }}>{tags.join(' · ')}</span>
     </>
   );
-  return f.row ? <a class="fast-row" href={`#/fast/edit/${f.row}`}>{body}</a> : <div class="fast-row">{body}</div>;
+  const cls = `fast-row${f.short ? ' short' : ''}`;
+  return f.row ? <a class={cls} href={`#/fast/edit/${f.row}`}>{body}</a> : <div class={cls}>{body}</div>;
 }
 
 function splitText(f: Fast): string {
@@ -560,6 +573,7 @@ function FastEdit({ model, row }: { model: Model; row?: number }) {
   const [target, setTarget] = useState(String(old?.target ?? ''));
   const [brokeWith, setBrokeWith] = useState(old?.brokeWith || (old?.end == null && old ? '' : BREAKERS[0]));
   const [note, setNote] = useState(old?.note ?? '');
+  const [countAnyway, setCountAnyway] = useState(old?.countAnyway ?? false);
   const [saving, setSaving] = useState(false);
 
   if (row && !old) {
@@ -579,13 +593,15 @@ function FastEdit({ model, row }: { model: Model; row?: number }) {
   const t = target && Number.isFinite(tNum) && tNum > 0 ? tNum : null;
   const hours = ok && end != null && start != null ? (end - start) * 24 : null;
   const met = hours != null && hours >= (t ?? goal);
+  const shortH = model.settings.fastShortHours;
+  const isShort = hours != null && hours < shortH;
 
   const save = async (leaveOut = old?.leaveOut ?? false) => {
     if (!ok || start == null) return;
     setSaving(true);
     try {
       const source = old ? (old.source && !/edited/i.test(old.source) ? `${old.source}, edited` : old.source || 'Edited') : 'Added';
-      await saveFast({ start, end: running ? null : end, target: t, brokeWith: running ? '' : brokeWith, note: note.trim(), source, check: old?.check ?? '', leaveOut }, old);
+      await saveFast({ start, end: running ? null : end, target: t, brokeWith: running ? '' : brokeWith, note: note.trim(), source, check: old?.check ?? '', leaveOut, countAnyway: isShort && countAnyway }, old);
       toast(leaveOut && !old?.leaveOut ? 'Fast left out. Its row is kept.' : old ? 'Fast updated.' : 'Fast added.');
       location.hash = '#/fast/history';
     } catch (e) {
@@ -630,8 +646,15 @@ function FastEdit({ model, row }: { model: Model; row?: number }) {
           <div style={{ fontWeight: 700, fontSize: '18px' }}>
             {!ok ? 'Check the dates: the end must be after the start and not in the future.' : running ? 'Still running' : `${hm(hours!)} · ${met ? 'target met' : `${fmt((t ?? goal) - hours!, 1)} h short`}`}
           </div>
-          {ok && end != null && <div class="small muted">Counts on {formatWithDay(dateOf(end))}{hours! > 24 ? `, split across days: ${splitText({ start: start!, end } as Fast)}` : ', the day it ended'}.</div>}
+          {ok && end != null && isShort && !countAnyway ? <div class="small muted">A short fast (under {shortH} h): kept, but not counted in daily hours, streaks, averages or Tracking.</div>
+            : ok && end != null && <div class="small muted">Counts on {formatWithDay(dateOf(end))}{hours! > 24 ? `, split across days: ${splitText({ start: start!, end } as Fast)}` : ', the day it ended'}.</div>}
         </div>
+        {isShort && (
+          <label class="row" style={{ gap: '8px', alignItems: 'center' }}>
+            <input type="checkbox" checked={countAnyway} onChange={(e) => setCountAnyway((e.target as HTMLInputElement).checked)} />
+            Count it as a normal fast anyway
+          </label>
+        )}
         <button class="btn primary block" disabled={!ok || saving} onClick={() => save()}>{saving ? 'Saving…' : old ? 'Save changes' : 'Add fast'}</button>
         {old && (
           <button class="btn" disabled={saving} style={{ color: old.leaveOut ? undefined : 'var(--bad)' }} onClick={() => save(!old.leaveOut)}>

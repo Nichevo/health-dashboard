@@ -15,7 +15,7 @@ import {
 } from './data/store';
 import { buildNights } from './calc/day';
 import { dailyFastHours } from './calc/fasts';
-import type { Fast } from './data/fasts';
+import { markShort, type Fast } from './data/fasts';
 import type { Bottle } from './data/bottles';
 import type { DrinkOp } from './data/drinks';
 import type { DrinkMerge, ImportedDrink } from './data/drinkImport';
@@ -301,7 +301,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       m = { ...m, food: { ...m.food, drinks } };
     }
     if (fastOps.length) {
-      const fasts = withPendingFasts(m.fasts, fastOps);
+      const fasts = markShort(withPendingFasts(m.fasts, fastOps), m.settings.fastShortHours);
       m = { ...m, fasts, fastDaily: dailyFastHours(fasts) };
     }
     if (sleepOps.length) {

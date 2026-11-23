@@ -11,6 +11,10 @@ data class State(
     /** The last finished fast, for "Last fast 16 h 40". */
     val lastStart: Double? = null,
     val lastEnd: Double? = null,
+    /** When the last fast of any length ended (eating since). */
+    val eatSince: Double? = null,
+    /** Length of that fast when it was a short one (not counted), else null. */
+    val shortHours: Double? = null,
     /** ISO date the drink totals belong to. */
     val day: String = "",
     val drinksMl: Int = 0,
@@ -48,6 +52,8 @@ data class State(
         .put("fastTarget", fastTarget)
         .put("lastStart", lastStart ?: JSONObject.NULL)
         .put("lastEnd", lastEnd ?: JSONObject.NULL)
+        .put("eatSince", eatSince ?: JSONObject.NULL)
+        .put("shortHours", shortHours ?: JSONObject.NULL)
         .put("day", day)
         .put("drinksMl", drinksMl)
         .put("drinkParts", JSONObject(drinkParts))
@@ -75,6 +81,8 @@ data class State(
             fastTarget = o.optDouble("fastTarget", 18.0),
             lastStart = o.dbl("lastStart"),
             lastEnd = o.dbl("lastEnd"),
+            eatSince = o.dbl("eatSince"),
+            shortHours = o.dbl("shortHours"),
             day = o.optString("day"),
             drinksMl = o.optInt("drinksMl"),
             drinkParts = o.optJSONObject("drinkParts")?.let { p -> p.keys().asSequence().associateWith { p.optInt(it) } } ?: emptyMap(),

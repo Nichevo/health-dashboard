@@ -12,7 +12,7 @@ import { CHECK_ITEMS, checkHeader, checkInToRow, checkItemsFrom, parseCheckIns, 
 import { EXPERIMENT_COLUMNS, experimentToRow, parseExperiments, type Experiment } from './experiments';
 import { LIFE_EVENT_COLUMNS, eventToRow, leftOutDays, parseLifeEvents, type LifeEvent } from './lifeEvents';
 import { parseGlucose, type GlucoseDay } from './glucose';
-import { FAST_COLUMNS, fastToRow, parseFasts, trackingCells, type Fast } from './fasts';
+import { FAST_COLUMNS, fastToRow, isShortFast, markShort, parseFasts, trackingCells, type Fast } from './fasts';
 import { dailyFastHours } from '../calc/fasts';
 import { SLEEP_COLUMNS, openBed, parseSleepTimes, sleepToRow, type SleepTap } from './sleepTimes';
 import { bedToLightsByEvening, biteToBed, buildNights, type Night } from '../calc/day';
@@ -176,7 +176,7 @@ export function buildModel(snapshot: Snapshot): Model {
   mergeFood(days, food, settings.bigDayKcal, settings.drinks);
   const glucose = parseGlucose(snapshot.glucoseRows ?? []);
   mergeGlucose(days, glucose);
-  const fasts = parseFasts(snapshot.fastRows ?? []);
+  const fasts = markShort(parseFasts(snapshot.fastRows ?? []), settings.fastShortHours);
   const fastDaily = dailyFastHours(fasts);
   mergeFasts(days, fastDaily, fasts);
   const sleepTaps = parseSleepTimes(snapshot.sleepRows ?? []);
@@ -910,7 +910,9 @@ export async function pendingFastOps(): Promise<FastOp[]> {
 export function withPendingFasts(fasts: Fast[], ops: FastOp[]): Fast[] {
   const out = fasts.map((f) => ({ ...f }));
   for (const op of ops) {
-    const f = out.find((x) => Math.abs(x.start - op.start) < 1 / 1440);
+    // An end goes to the running copy when a start was saved twice.
+    const same = (x: Fast) => Math.abs(x.start - op.start) < 1 / 1440;
+    const f = (op.kind === 'end' ? out.find((x) => same(x) && x.end == null) : undefined) ?? out.find(same);
     if (op.kind === 'start') {
       if (!f) out.push({ start: op.start, end: null, target: op.target, brokeWith: '', note: '', source: 'App', check: '', leaveOut: false, row: 0 });
     } else if (op.kind === 'target') {
@@ -933,8 +935,13 @@ async function ensureFastsTab(sheetId: string, model: Model): Promise<string> {
   return name;
 }
 
-/** Fills Fast start and Fast end on the Tracking row of the day a fast ended, skipping formula cells. */
-async function writeTracking(sheetId: string, model: Model, f: Pick<Fast, 'start' | 'end'>): Promise<void> {
+/**
+ * Fills Fast start and Fast end on the Tracking row of the day a fast ended,
+ * skipping formula cells. A short fast doesn't, so it never replaces the
+ * day's real fast there.
+ */
+async function writeTracking(sheetId: string, model: Model, f: Pick<Fast, 'start' | 'end' | 'countAnyway'>): Promise<void> {
+  if (isShortFast(f, model.settings.fastShortHours)) return;
   const cells = trackingCells(f);
   const cs = model.cols.fields.fastStart;
   const ce = model.cols.fields.fastEnd;
@@ -961,7 +968,9 @@ const sameStart = (a: number, b: number) => Math.abs(a - b) < 1 / 1440;
 
 async function sendFastOp(sheetId: string, model: Model, op: FastOp): Promise<void> {
   const name = await ensureFastsTab(sheetId, model);
-  const existing = model.fasts.find((f) => f.row > 0 && sameStart(f.start, op.start));
+  const matches = model.fasts.filter((f) => f.row > 0 && sameStart(f.start, op.start));
+  // A start saved twice: an end or target goes to the running copy, not one already ended.
+  const existing = (op.kind !== 'start' ? matches.find((f) => f.end == null) : undefined) ?? matches[0];
   const last = String.fromCharCode(64 + FAST_COLUMNS.length);
   if (op.kind === 'start') {
     if (existing) return;
@@ -973,9 +982,15 @@ async function sendFastOp(sheetId: string, model: Model, op: FastOp): Promise<vo
     if (existing) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!${col}${existing.row}`, values: [[op.target]] }]);
     return;
   }
-  const f: Omit<Fast, 'row'> = { start: op.start, end: op.end, target: op.target ?? existing?.target ?? null, brokeWith: op.brokeWith, note: op.note, source: existing?.source || 'App', check: existing?.check ?? '', leaveOut: false };
-  if (existing) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${existing.row}:${last}${existing.row}`, values: [fastToRow(f)] }]);
-  else await append(sheetId, `${tab(name)}!A:${last}`, [fastToRow(f)]);
+  const f: Omit<Fast, 'row'> = { start: op.start, end: op.end, target: op.target ?? existing?.target ?? null, brokeWith: op.brokeWith, note: op.note, source: existing?.source || 'App', check: existing?.check ?? '', leaveOut: false, countAnyway: existing?.countAnyway };
+  const updates = existing ? [{ range: `${tab(name)}!A${existing.row}:${last}${existing.row}`, values: [fastToRow(f)] }] : [];
+  // Any other running copy of the same start is left out, so it can't keep a
+  // second fast running from the old start time.
+  for (const d of matches.filter((x) => x !== existing && x.end == null && !x.leaveOut)) {
+    updates.push({ range: `${tab(name)}!A${d.row}:${last}${d.row}`, values: [fastToRow({ ...d, note: d.note || 'Start saved twice', leaveOut: true })] });
+  }
+  if (updates.length) await batchUpdateValues(sheetId, updates);
+  if (!existing) await append(sheetId, `${tab(name)}!A:${last}`, [fastToRow(f)]);
   await writeTracking(sheetId, model, f);
 }
 

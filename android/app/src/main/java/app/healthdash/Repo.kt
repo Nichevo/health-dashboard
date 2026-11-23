@@ -1,6 +1,8 @@
 package app.healthdash
 
 import android.content.Context
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -20,6 +22,18 @@ class Repo(private val context: Context) {
         const val SUPP_LOG = "Supplement log"
         private const val ONE_MINUTE = 1.0 / 1440
 
+        /** One sync at a time in this app, so a queued tap is never sent twice. */
+        private val syncLock = Mutex()
+
+        /** Fasts under this many hours are short: kept, but not counted (Settings fast_short_hours). */
+        const val SHORT_FAST_H = 6.0
+
+        fun shortHours(settings: Map<String, String>) = settings["fast_short_hours"]?.toDoubleOrNull()?.takeIf { it >= 0 } ?: SHORT_FAST_H
+
+        /** A finished fast under the cut-off that wasn't marked to count anyway ("no" in Leave out). */
+        fun isShort(start: Double, end: Double?, countAnyway: Boolean, shortH: Double) =
+            end != null && !countAnyway && (end - start) * 24 < shortH
+
         private fun norm(v: Any?) = (v?.toString() ?: "").trim().lowercase().replace(Regex("\\s+"), " ")
 
         /** Header row (first row) of a table, as name -> index. */
@@ -29,8 +43,11 @@ class Repo(private val context: Context) {
         fun cell(r: List<Any?>, i: Int?): Any? = if (i == null) null else r.getOrNull(i)
 
         fun yes(v: Any?) = v == true || norm(v) in setOf("yes", "y", "true", "1", "x")
+        fun no(v: Any?) = norm(v) in setOf("no", "n", "false", "0", "count")
 
-        data class Fast(val row: Int, val start: Double, val end: Double?, val target: Double?, val leaveOut: Boolean)
+        data class Fast(val row: Int, val start: Double, val end: Double?, val target: Double?, val leaveOut: Boolean, val countAnyway: Boolean = false) {
+            fun short(shortH: Double) = isShort(start, end, countAnyway, shortH)
+        }
 
         fun parseFasts(rows: List<List<Any?>>): List<Fast> {
             val h = header(rows)
@@ -39,7 +56,7 @@ class Repo(private val context: Context) {
                 val end = Time.parseDateTime(cell(r, h["ended"]))?.takeIf { it > start }
                 val target = (cell(r, h["target (h)"]) as? Number)?.toDouble()?.takeIf { it > 0 }
                     ?: cell(r, h["target (h)"])?.toString()?.toDoubleOrNull()?.takeIf { it > 0 }
-                Fast(i + 2, start, end, target, yes(cell(r, h["leave out"])))
+                Fast(i + 2, start, end, target, yes(cell(r, h["leave out"])), no(cell(r, h["leave out"])))
             }.sortedBy { it.start }
         }
 
@@ -90,16 +107,16 @@ class Repo(private val context: Context) {
             }.sorted()
         }
 
-        fun fastRow(start: Double, end: Double?, target: Double?, brokeWith: String, source: String): List<Any?> = listOf(
+        fun fastRow(start: Double, end: Double?, target: Double?, brokeWith: String, source: String, note: String = "", leaveOut: String = ""): List<Any?> = listOf(
             Time.sheetDateTime(start),
             end?.let { Time.sheetDateTime(it) } ?: "",
             end?.let { Math.round((it - start) * 24 * 100) / 100.0 } ?: "",
             target ?: "",
             Sheets.safeText(brokeWith),
-            "",
+            Sheets.safeText(note),
             Sheets.safeText(source),
             "",
-            "",
+            leaveOut,
         )
     }
 
@@ -108,13 +125,13 @@ class Repo(private val context: Context) {
     private fun tabName(settings: Map<String, String>, key: String, default: String) = settings["tab.$key"]?.takeIf { it.isNotBlank() } ?: default
 
     /** Sends queued taps, then reads the sheet and saves the new state. */
-    suspend fun sync(): State {
+    suspend fun sync(): State = syncLock.withLock {
         val s = sheets()
         for (op in store.pending()) {
             send(s, op)
             store.dequeue(op)
         }
-        return refresh(s)
+        refresh(s)
     }
 
     private suspend fun readSettings(s: Sheets): Map<String, String> {
@@ -170,13 +187,18 @@ class Repo(private val context: Context) {
 
         val goal = settings["fast_goal_hours"]?.toDoubleOrNull()?.takeIf { it > 0 } ?: 18.0
         val running = fasts.lastOrNull { it.end == null && !it.leaveOut }
-        val last = fasts.lastOrNull { it.end != null && !it.leaveOut }
+        val shortH = shortHours(settings)
+        // "Last fast" skips short fasts; "since" counts from the last end of any fast.
+        val ended = fasts.lastOrNull { it.end != null && !it.leaveOut }
+        val last = fasts.lastOrNull { it.end != null && !it.leaveOut && !it.short(shortH) }
         val rules = Drinks.Rules(settings)
         val st = State(
             fastStart = running?.start,
             fastTarget = running?.target ?: goal,
             lastStart = last?.start,
             lastEnd = last?.end,
+            eatSince = ended?.end,
+            shortHours = ended?.takeIf { it.short(shortH) }?.let { (it.end!! - it.start) * 24 },
             day = Time.isoDate(today),
             drinksMl = drinks,
             drinkParts = parts,
@@ -238,11 +260,21 @@ class Repo(private val context: Context) {
                 val tab = tabName(settings, "fasts", "Fasts")
                 ensureTab(s, tab, FAST_COLUMNS)
                 val fasts = parseFasts(s.batchGet(listOf("${s.tab(tab)}!A:I")).first())
-                val existing = fasts.firstOrNull { Math.abs(it.start - op.start) < ONE_MINUTE }
-                val row = fastRow(op.start, op.at, op.target ?: existing?.target, op.brokeWith, "App")
-                if (existing != null) s.update(listOf("${s.tab(tab)}!A${existing.row}:I${existing.row}" to listOf(row)))
-                else s.append("${s.tab(tab)}!A:I", listOf(row))
-                writeTracking(s, settings, op.start, op.at)
+                val matches = fasts.filter { Math.abs(it.start - op.start) < ONE_MINUTE }
+                // A start saved twice: end the running copy, not one already ended.
+                val existing = matches.firstOrNull { it.end == null } ?: matches.firstOrNull()
+                val countAnyway = existing?.countAnyway == true
+                val row = fastRow(op.start, op.at, op.target ?: existing?.target, op.brokeWith, "App", leaveOut = if (countAnyway) "no" else "")
+                val updates = mutableListOf<Pair<String, List<List<Any?>>>>()
+                if (existing != null) updates += "${s.tab(tab)}!A${existing.row}:I${existing.row}" to listOf(row)
+                // Other running copies are left out so none keeps a fast going from the old start.
+                for (d in matches.filter { it !== existing && it.end == null && !it.leaveOut }) {
+                    updates += "${s.tab(tab)}!A${d.row}:I${d.row}" to listOf(fastRow(d.start, null, d.target, "", "App", "Start saved twice", "yes"))
+                }
+                if (updates.isNotEmpty()) s.update(updates)
+                if (existing == null) s.append("${s.tab(tab)}!A:I", listOf(row))
+                // A short fast never replaces the day's real fast in Tracking.
+                if (!isShort(op.start, op.at, countAnyway, shortHours(settings))) writeTracking(s, settings, op.start, op.at)
             }
             is Op.Sleep -> sendSleep(s, settings, op)
             is Op.CheckIn -> sendCheckIn(s, settings, op)
@@ -396,7 +428,9 @@ class Repo(private val context: Context) {
         val start = st.fastStart ?: return
         val serial = Math.max(Time.toSerial(at), start + ONE_MINUTE)
         store.enqueue(Op.FastEnd(Op.newId(), start, serial, brokeWith, null))
-        store.state = st.copy(fastStart = null, lastStart = start, lastEnd = serial)
+        store.state = if (isShort(start, serial, false, shortHours(store.settings)))
+            st.copy(fastStart = null, eatSince = serial, shortHours = (serial - start) * 24)
+        else st.copy(fastStart = null, lastStart = start, lastEnd = serial, eatSince = serial, shortHours = null)
     }
 
     // ---------- sleep taps ----------

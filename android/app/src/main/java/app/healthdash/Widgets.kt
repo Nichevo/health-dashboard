@@ -100,11 +100,12 @@ object Widgets {
             v.setOnClickPendingIntent(R.id.button, fastPopup(c, 12))
         } else {
             val last = if (st.lastStart != null && st.lastEnd != null) (st.lastEnd - st.lastStart) * 24 else null
-            val since = st.lastEnd?.let { (now - it) * 24 }
+            val since = (st.eatSince ?: st.lastEnd)?.let { (now - it) * 24 }
             v.setImageViewBitmap(R.id.ring, ring(c, if (last != null && last >= st.fastTarget) 1.0 else (last ?: 0.0) / st.fastTarget, color(c, R.color.fast), color(c, R.color.fast_soft), "Eating", last?.let { "last ${Time.hoursMinutes(it).replace(" m", "")}" } ?: ""))
             v.setViewVisibility(R.id.timer, View.GONE)
             v.setViewVisibility(R.id.note, if (since != null) View.VISIBLE else View.GONE)
-            if (since != null) v.setTextViewText(R.id.note, "${Time.hoursMinutes(since).replace(" m", "")} since fast")
+            if (since != null) v.setTextViewText(R.id.note, st.shortHours?.let { "Short ${Time.hoursMinutes(it).replace(" m", "")}, ${Time.hoursMinutes(since).replace(" m", "")} ago" }
+                ?: "${Time.hoursMinutes(since).replace(" m", "")} since fast")
             v.setTextViewText(R.id.button, "Start fast")
             v.setOnClickPendingIntent(R.id.button, action(c, ActionReceiver.START_FAST, 13))
         }

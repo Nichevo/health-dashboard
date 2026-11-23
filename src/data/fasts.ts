@@ -25,6 +25,13 @@ export interface Fast {
   source: string;
   check: string;
   leaveOut: boolean;
+  /**
+   * Counts even though it's short ("no" in Leave out). A short fast (under the
+   * Settings cut-off) is kept but doesn't count, unless this is set.
+   */
+  countAnyway?: boolean;
+  /** Set by markShort: ended, under the cut-off and not counted anyway. */
+  short?: boolean;
   /** Sheet row (1-based); 0 for a fast that is only queued on this device. */
   row: number;
 }
@@ -72,6 +79,7 @@ export function toDateTime(v: unknown): number | null {
   return null;
 }
 
+const no = (v: unknown) => ['no', 'n', 'false', '0', 'count'].includes(String(v ?? '').trim().toLowerCase());
 const yes = (v: unknown) => v === true || ['yes', 'y', 'true', '1', 'x'].includes(String(v ?? '').trim().toLowerCase());
 
 export function parseFasts(rows: unknown[][]): Fast[] {
@@ -91,6 +99,7 @@ export function parseFasts(rows: unknown[][]): Fast[] {
       source: String(get('Source') ?? '').trim(),
       check: String(get('Check') ?? '').trim(),
       leaveOut: yes(get('Leave out')),
+      countAnyway: no(get('Leave out')),
       row: i + 2,
     });
   });
@@ -99,6 +108,26 @@ export function parseFasts(rows: unknown[][]): Fast[] {
 
 /** Hours from start to end (or to `now` while running). */
 export const fastLength = (f: Pick<Fast, 'start' | 'end'>, now = nowSerial()) => Math.max(0, ((f.end ?? now) - f.start) * 24);
+
+/** Fasts under this many hours are short: kept, but not counted. Settings: fast_short_hours. */
+export const SHORT_FAST_H = 6;
+
+/** A finished fast under the cut-off that wasn't marked to count anyway. */
+export const isShortFast = (f: Pick<Fast, 'start' | 'end' | 'countAnyway'>, shortH = SHORT_FAST_H) =>
+  f.end != null && !f.countAnyway && fastLength(f) < shortH;
+
+/** Marks short fasts (see isShortFast) so every figure can skip them. */
+export const markShort = (fasts: Fast[], shortH = SHORT_FAST_H): Fast[] =>
+  fasts.map((f) => ({ ...f, short: isShortFast(f, shortH) }));
+
+/** A finished fast that counts: not left out and not short. */
+export const counts = (f: Fast) => f.end != null && !f.leaveOut && !f.short;
+
+/** The last finished fast that counts. */
+export const lastCounted = (fasts: Fast[]) => [...fasts].reverse().find(counts) ?? null;
+
+/** The last finished fast, short or not (for "eating since"). */
+export const lastEnded = (fasts: Fast[]) => [...fasts].reverse().find((f) => f.end != null && !f.leaveOut) ?? null;
 
 /** The fast still running: the latest one with no end. */
 export const runningFast = (fasts: Fast[]) => [...fasts].reverse().find((f) => f.end == null && !f.leaveOut) ?? null;
@@ -113,7 +142,7 @@ export function fastToRow(f: Omit<Fast, 'row'>): (string | number)[] {
     safeText(f.note),
     safeText(f.source),
     safeText(f.check),
-    f.leaveOut ? 'yes' : '',
+    f.leaveOut ? 'yes' : f.countAnyway ? 'no' : '',
   ];
 }
 

@@ -34,6 +34,8 @@ export interface Settings {
   fastGoalHours: number;
   /** Misses a week (Monday to Sunday) that still keep a fasting streak going. */
   fastMissesPerWeek: number;
+  /** Fasts shorter than this are kept but don't count (a short one before a longer fast). */
+  fastShortHours: number;
   netCarbsLimit: number;
   bigDayKcal: number;
   /** Up to 3 goal kinds, comma separated (see calc/goals). */
@@ -123,6 +125,7 @@ export const SETTING_SPECS: SettingSpec[] = [
   { section: 'Blood pressure', key: 'bp_baseline_end', label: 'Baseline week to', note: 'Last day of the BP baseline', kind: 'date' },
   { section: 'Blood pressure', key: 'bp_schedule', label: 'When to measure', note: 'Weekdays and/or "first full week of the month" (every morning that Monday to Sunday), separated by semicolons. Or "3 a week" for any 3 mornings', kind: 'text', default: 'Sunday; first full week of the month' },
   { section: 'Status reminders', key: 'due_weight_days', label: 'Weigh-in every (days)', note: 'Status shows it as due after this many days', kind: 'number', default: '1' },
+  { section: 'Food', key: 'fast_short_hours', label: 'Short fast: under (hours)', note: 'A fast ended before this is kept as a short fast but not counted in daily hours, streaks, averages or Tracking', kind: 'number', default: '6' },
   { section: 'Status reminders', key: 'due_ketosis_days', label: 'Ketosis reading every (days)', note: 'Status shows it as due after this many days', kind: 'number', default: '2' },
   { section: 'Status reminders', key: 'due_measures_days', label: 'Body measures every (days)', note: 'Body fat and other scale measures', kind: 'number', default: '31' },
   { section: 'Status reminders', key: 'due_food_days', label: 'Food data behind after (days)', note: 'Calories come in automatically; flagged once this far behind', kind: 'number', default: '2' },
@@ -208,6 +211,7 @@ export function parseSettings(rows: unknown[][]): Settings {
     bpSchedule: raw.bp_schedule || 'Sunday; first full week of the month',
     fastGoalHours: pos(raw.fast_goal_hours) ?? 18,
     fastMissesPerWeek: Math.max(0, Math.floor(num(raw.fast_streak_misses) ?? 1)),
+    fastShortHours: Math.max(0, num(raw.fast_short_hours) ?? 6),
     netCarbsLimit: pos(raw.net_carbs_limit) ?? 50,
     bigDayKcal: pos(raw.big_day_kcal) ?? 600,
     goals: raw.goals || undefined,
