@@ -12,7 +12,7 @@ import { CHECK_ITEMS, checkHeader, checkInToRow, checkItemsFrom, parseCheckIns, 
 import { EXPERIMENT_COLUMNS, experimentToRow, parseExperiments, type Experiment } from './experiments';
 import { LIFE_EVENT_COLUMNS, eventToRow, leftOutDays, parseLifeEvents, type LifeEvent } from './lifeEvents';
 import { parseGlucose, type GlucoseDay } from './glucose';
-import { FAST_COLUMNS, fastToRow, isShortFast, markShort, parseFasts, trackingCells, type Fast } from './fasts';
+import { FAST_COLUMNS, fastLength, fastToRow, isShortFast, markShort, parseFasts, timeOf, trackingCells, type Fast } from './fasts';
 import { dailyFastHours } from '../calc/fasts';
 import { SLEEP_COLUMNS, openBed, parseSleepTimes, sleepToRow, type SleepTap } from './sleepTimes';
 import { bedToLightsByEvening, biteToBed, buildNights, type Night } from '../calc/day';
@@ -1444,6 +1444,49 @@ export function drinkBackfill(model: Model): { range: string; values: unknown[][
   if (!any) return [];
   const name = model.settings.tabs.drinks;
   return [{ range: `${tab(name)}!F1:G${rows.length}`, values: [['Caffeine (mg)', 'Alcohol (std drinks)'], ...values] }];
+}
+
+/**
+ * Tracking rows where Fast start / Fast end hold a short fast although a
+ * counted fast ended that day (written by an older phone app, or before short
+ * fasts were left out). Each gets the day's longest counted fast instead.
+ * Only cells that match a short fast exactly are changed, so typed values stay.
+ */
+export function trackingFastRepairs(model: Model, today: IsoDate = todayIso(), days = 21): { range: string; values: string[][] }[] {
+  const cs = model.cols.fields.fastStart;
+  const ce = model.cols.fields.fastEnd;
+  if (!cs || !ce) return [];
+  const from = addDays(today, -days);
+  const counted = new Map<IsoDate, Fast>();
+  const shorts = new Map<IsoDate, Fast[]>();
+  for (const f of model.fasts) {
+    if (f.end == null || f.leaveOut) continue;
+    const date = trackingCells(f)!.date;
+    if (date < from) continue;
+    if (f.short) shorts.set(date, [...(shorts.get(date) ?? []), f]);
+    else if (!counted.has(date) || fastLength(f) > fastLength(counted.get(date)!)) counted.set(date, f);
+  }
+  const out: { range: string; values: string[][] }[] = [];
+  for (const [date, list] of shorts) {
+    const good = counted.get(date);
+    const row = model.byDate.get(date);
+    if (!good || !row) continue;
+    const s = toMin(row.f.fastStart);
+    const e = toMin(row.f.fastEnd);
+    if (!list.some((f) => toMin(timeOf(f.start)) === s && toMin(timeOf(f.end!)) === e)) continue;
+    const cells = trackingCells(good)!;
+    out.push({ range: `${tab(TRACKING_TAB)}!${cs.letter}${row.row}`, values: [[cells.fastStart]] });
+    out.push({ range: `${tab(TRACKING_TAB)}!${ce.letter}${row.row}`, values: [[cells.fastEnd]] });
+  }
+  return out;
+}
+
+/** Puts the day's counted fast back in Tracking where a short fast replaced it; true when it wrote. */
+export async function saveTrackingFastRepairs(sheetId: string, model: Model): Promise<boolean> {
+  const writes = trackingFastRepairs(model);
+  if (!writes.length) return false;
+  await batchUpdateValues(sheetId, writes);
+  return true;
 }
 
 export async function saveDrinkBackfill(sheetId: string, model: Model): Promise<boolean> {
