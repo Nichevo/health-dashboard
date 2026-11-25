@@ -11,7 +11,7 @@ import {
   flushSleepOps, pendingSleepOps, saveSleepOp, withPendingSleep, saveSleepTap as storeSaveSleepTap, type SleepOp,
   saveBottle as storeSaveBottle, finishBottle as storeFinishBottle,
   addLevelRows as storeAddLevelRows, addExLog as storeAddExLog,
-  flushDrinkOps, pendingDrinkOps, saveDrinkOp, saveDrinkBackfill, withPendingDrinks, importDrinks as storeImportDrinks,
+  flushDrinkOps, pendingDrinkOps, saveDrinkOp, saveDrinkBackfill, saveTrackingFastRepairs, withPendingDrinks, importDrinks as storeImportDrinks,
   buildSupps, flushSuppOps, pendingSuppOps, saveSuppOp, saveSuppSettings as storeSaveSuppSettings, uniqueOps, withPendingSupps, withSuppChanges, withXMarks, type SuppChange, type SuppOp,
 } from './data/store';
 import { buildNights } from './calc/day';
@@ -186,7 +186,9 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       const drinkSent = await flushDrinkOps(sheetId, fresh);
       // Caffeine and alcohol for drinks imported before the app logged them, written once.
       const filled = await saveDrinkBackfill(sheetId, stale ? await fresh() : m).catch(() => false);
-      if (sent || fastSent || sleepSent || suppSent || drinkSent || filled) {
+      // Short fasts saved by an older phone app over the day's real fast in Tracking.
+      const repaired = await saveTrackingFastRepairs(sheetId, stale ? await fresh() : m).catch(() => false);
+      if (sent || fastSent || sleepSent || suppSent || drinkSent || filled || repaired) {
         if (sent) toast(`Synced ${sent} saved ${sent === 1 ? 'entry' : 'entries'}`);
         m = buildModel(await fetchSnapshot(sheetId));
       }

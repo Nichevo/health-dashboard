@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fastToRow, fromSerial, isShortFast, lastCounted, lastEnded, markShort, parseFasts, runningFast, serialFrom, sheetDateTime, toDateTime, toSerial, trackingCells, type Fast } from '../src/data/fasts';
 import { dailyFastHours, fastMarkers, fastStreak, hm, usualEndAfter, usualFast } from '../src/calc/fasts';
-import { withPendingFasts } from '../src/data/store';
+import { trackingFastRepairs, withPendingFasts, type Model } from '../src/data/store';
 import { fastHours } from '../src/calc/food';
 import { addDays, type IsoDate } from '../src/data/dates';
 
@@ -180,5 +180,27 @@ describe('short fasts', () => {
     const out = withPendingFasts([ended, copy], [{ kind: 'end', start: s, end: at('2026-11-23', '19:40'), brokeWith: 'Food', note: '', target: null }]);
     expect(out.find((f) => f.row === 3)!.end).toBe(at('2026-11-23', '19:20'));
     expect(out.find((f) => f.row === 4)!.end).toBe(at('2026-11-23', '19:40'));
+  });
+});
+
+describe('trackingFastRepairs', () => {
+  const morning = fast(['2026-11-23', '19:40'], ['2026-11-24', '07:23']);
+  const shortOne = fast(['2026-11-24', '15:06'], ['2026-11-24', '19:59'], { row: 3 });
+  const fake = (start: string, end: string) => ({
+    cols: { fields: { fastStart: { letter: 'CX', index: 101 }, fastEnd: { letter: 'CY', index: 102 } } },
+    fasts: markShort([morning, shortOne]),
+    byDate: new Map([['2026-11-24', { date: '2026-11-24', row: 2483, f: { fastStart: start, fastEnd: end }, ex: {}, supps: {} }]]),
+  }) as unknown as Model;
+
+  it('puts the counted fast back where a short one replaced it', () => {
+    expect(trackingFastRepairs(fake('15:06', '19:59'), '2026-11-25')).toEqual([
+      { range: "'Tracking'!CX2483", values: [['19:40']] },
+      { range: "'Tracking'!CY2483", values: [['07:23']] },
+    ]);
+  });
+
+  it('leaves the row alone when it already holds the counted fast or a typed value', () => {
+    expect(trackingFastRepairs(fake('19:40', '07:23'), '2026-11-25')).toEqual([]);
+    expect(trackingFastRepairs(fake('20:00', '07:00'), '2026-11-25')).toEqual([]);
   });
 });
