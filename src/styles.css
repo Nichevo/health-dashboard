@@ -572,6 +572,8 @@ ul.plan-lines li { display: grid; grid-template-columns: 28px minmax(0, 1fr); ga
 .check-item { display: flex; flex-direction: column; gap: 6px; }
 .check-scale { display: flex; gap: 6px; flex-wrap: wrap; }
 .check-scale .chip { min-width: 44px; min-height: 44px; padding: 0 10px; font-variant-numeric: tabular-nums; }
+.check-scale.words { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.check-scale.words .chip { min-width: 0; padding: 0 4px; font-size: 13px; }
 .stool-pics-btn { min-height: 36px; padding: 0 12px; font-size: 13px; color: var(--accent); }
 .stool-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .stool-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 92px; padding: 8px 2px 6px; border-radius: 14px; border: 2px solid var(--line); background: var(--card); color: var(--ink); font: inherit; cursor: pointer; touch-action: manipulation; }
@@ -796,3 +798,33 @@ ul.plan-lines li { display: grid; grid-template-columns: 28px minmax(0, 1fr); ga
 .key.m1 { background: var(--accent); }
 .key.m2 { background: var(--goal); }
 .mini.faded .key.m1 { background: var(--muted); }
+
+/* Allergy page */
+:root { --al1: #f6c7a5; --al2: #e07b2e; --al3: #8a3e10; }
+@media (prefers-color-scheme: dark) { :root { --al1: #6e4426; --al2: #c8692a; --al3: #f5a86e; } }
+.allergy-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.allergy-dow { font-size: 11px; color: var(--muted); text-align: center; }
+.allergy-cell { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.allergy-cell .allergy-sq { width: 100%; height: 26px; }
+.allergy-sq { display: inline-block; width: 12px; height: 12px; border-radius: 4px; background: var(--grid); }
+.allergy-sq.lvx { background: transparent; border: 1px dashed var(--input-line); box-sizing: border-box; }
+.allergy-sq.lv0 { background: var(--grid); }
+.allergy-sq.lv1 { background: var(--al1); }
+.allergy-sq.lv2 { background: var(--al2); }
+.allergy-sq.lv3 { background: var(--al3); }
+.allergy-dot { display: inline-block; width: 6px; height: 6px; border-radius: 3px; }
+.allergy-dot.on { background: var(--accent); }
+.allergy-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; color: var(--ink-2); }
+.allergy-legend > span { display: inline-flex; align-items: center; gap: 4px; }
+.allergy-split { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--grid); }
+.allergy-split .clear { background: var(--good); }
+.allergy-split .still { background: var(--al2); }
+.allergy-months { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; align-items: end; }
+.allergy-month { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.allergy-month .bar { width: 100%; max-width: 22px; border-radius: 3px; background: var(--al2); min-height: 1px; }
+.allergy-month .muted { font-size: 10px; }
+.allergy-syms { display: flex; flex-direction: column; gap: 6px; }
+.allergy-sym { display: grid; grid-template-columns: 110px 1fr 28px; gap: 10px; align-items: center; font-size: 13px; }
+.allergy-sym .bar { height: 10px; border-radius: 5px; background: var(--grid); overflow: hidden; }
+.allergy-sym .bar > span { display: block; height: 100%; background: var(--al2); }
+.allergy-sym b { text-align: right; }

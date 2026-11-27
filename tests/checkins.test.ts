@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_WHEN, answerOf, checkHeader, checkInToRow, checkItemsFrom, itemsFor, parseCheckIns, parseWhen, partNow, partsInUse, partsOf } from '../src/data/checkins';
+import { DEFAULT_WHEN, answerOf, answerText, checkHeader, checkInToRow, checkItemsFrom, itemsFor, parseCheckIns, parseWhen, partNow, partsInUse, partsOf } from '../src/data/checkins';
 import { mergeCheckIns } from '../src/data/store';
 import { addDays } from '../src/data/dates';
 import type { DayRow } from '../src/data/tracking';
@@ -13,7 +13,8 @@ const day = (date: string, f: Record<string, number> = {}): DayRow => ({ date, r
 describe('check-ins', () => {
   it('reads known items by name and keeps their scales; others are 1-5', () => {
     const items = checkItemsFrom('Mood, Stool, Eczema, Bloating');
-    expect(items.map((i) => i.key)).toEqual(['mood', 'stool', 'eczema', 'bloating']);
+    // Allergy is added even to a list saved before it existed.
+    expect(items.map((i) => i.key)).toEqual(['mood', 'stool', 'eczema', 'bloating', 'allergy']);
     expect(items[1].max).toBe(7);
     expect(items[2].min).toBe(0);
     expect(items[3].max).toBe(5);
@@ -26,8 +27,8 @@ describe('check-ins', () => {
     expect(cs[1].values).toEqual({ eczema: 2, stool: 5 });
     expect(cs[1].note).toBe('a note');
     const header = checkHeader(rows[0], checkItemsFrom('Mood, Eczema, Stool'));
-    expect(header).toEqual(['Date', 'Eczema', 'Stool (Bristol)', 'Note', 'Time', 'Mood', 'Tags']);
-    expect(checkInToRow({ date: '2026-11-19', time: '07:10', values: { mood: 4, stool: 4 }, tags: ['Office day'], note: '' }, header)).toEqual(['2026-11-19', '', '4', '', '07:10', '4', 'Office day']);
+    expect(header).toEqual(['Date', 'Eczema', 'Stool (Bristol)', 'Note', 'Time', 'Mood', 'Allergy', 'Allergy symptoms', 'Tags']);
+    expect(checkInToRow({ date: '2026-11-19', time: '07:10', values: { mood: 4, stool: 4 }, tags: ['Office day'], note: '' }, header)).toEqual(['2026-11-19', '', '4', '', '07:10', '4', '', '', 'Office day']);
   });
 
   it('puts answers and tags on the day; no stool is left out of the stool reading', () => {
@@ -81,14 +82,44 @@ describe('check-ins', () => {
   it('gives later parts their own columns so earlier answers stay apart', () => {
     const w = parseWhen(DEFAULT_WHEN);
     const header = checkHeader(['Date', 'Time', 'Mood', 'Energy', 'Stool (Bristol)', 'Tags', 'Note'], checkItemsFrom('Mood, Energy, Stool'), w);
-    expect(header).toEqual(['Date', 'Time', 'Mood', 'Energy', 'Stool (Bristol)', 'Tags', 'Note', 'Mood evening', 'Energy evening', 'Stool midday', 'Midday time', 'Evening time']);
+    expect(header).toEqual(['Date', 'Time', 'Mood', 'Energy', 'Stool (Bristol)', 'Tags', 'Note', 'Mood evening', 'Energy evening', 'Stool midday', 'Allergy midday', 'Allergy symptoms', 'Midday time', 'Evening time']);
     const row = checkInToRow({ date: '2026-11-21', time: '07:10', eveTime: '21:00', values: { mood: 4, mood_evening: 3, energy_evening: 2, stool_midday: 4 }, tags: [], note: '' }, header);
-    expect(row).toEqual(['2026-11-21', '07:10', '4', '', '', '', '', '3', '2', '4', '', '21:00']);
+    expect(row).toEqual(['2026-11-21', '07:10', '4', '', '', '', '', '3', '2', '4', '', '', '', '21:00']);
     const back = parseCheckIns([header, row])[0];
     expect(back.values).toEqual({ mood: 4, mood_evening: 3, energy_evening: 2, stool_midday: 4 });
     expect(back.eveTime).toBe('21:00');
     expect(answerOf(back, 'energy')).toBe(2);
     expect(answerOf(back, 'mood')).toBe(4);
+  });
+
+  it('asks allergy at midday, 0-3, with symptoms in their own column', () => {
+    // A when setting saved before allergy existed still puts it at midday.
+    const old = parseWhen('Sleep felt: morning; Mood: morning + evening; Stool: midday; Everything else: evening');
+    expect(partsOf(old, 'allergy')).toEqual(['midday']);
+    expect(partsOf(parseWhen(DEFAULT_WHEN), 'allergy')).toEqual(['midday']);
+    const items = checkItemsFrom('Mood, Stool');
+    expect(itemsFor(items, old, 'midday').map((i) => i.key)).toEqual(['stool', 'allergy']);
+    // "Allergy: off" stops it, and no allergy columns are added.
+    const off = parseWhen('Allergy: off; Everything else: evening');
+    expect(itemsFor(items, off, 'midday')).toEqual([]);
+    expect(checkHeader(['Date'], items, off)).not.toContain('Allergy symptoms');
+    const header = checkHeader(['Date', 'Time'], items, old);
+    expect(header).toEqual(['Date', 'Time', 'Mood', 'Mood evening', 'Stool midday', 'Allergy midday', 'Allergy symptoms', 'Midday time', 'Evening time', 'Tags', 'Note']);
+    const row = checkInToRow({ date: '2026-11-28', time: '', midTime: '12:40', values: { allergy_midday: 2 }, symptoms: ['Sneezing', 'Itchy eyes'], tags: [], note: '' }, header);
+    expect(row).toEqual(['2026-11-28', '', '', '', '', '2', 'Sneezing, Itchy eyes', '12:40', '', '', '']);
+    const back = parseCheckIns([header, row])[0];
+    expect(back.values).toEqual({ allergy_midday: 2 });
+    expect(back.symptoms).toEqual(['Sneezing', 'Itchy eyes']);
+    expect(answerText(items.find((i) => i.key === 'allergy')!, 2)).toBe('moderate');
+  });
+
+  it('reads a midday allergy answer as about that same day', () => {
+    const days = [day('2026-11-27'), day('2026-11-28')];
+    mergeCheckIns(days, [{ date: '2026-11-28', time: '', midTime: '12:40', values: { allergy_midday: 0 }, tags: [], note: '', row: 2 }]);
+    const b = new Map(days.map((d) => [d.date, d]));
+    expect(OUTCOMES.find((o) => o.id === 'check_allergy_next')!.value(b, '2026-11-28')).toBe(0);
+    expect(OUTCOMES.find((o) => o.id === 'check_allergy_next')!.value(b, '2026-11-27')).toBeNull();
+    expect(days[1].f['check.allergy']).toBe(0);
   });
 });
 

@@ -1,12 +1,13 @@
 // Categories for filtering findings: what was measured, and what kind of habit.
 import { isBodySource } from './findings';
 
-export const MEASURE_CATS = ['Sleep', 'Weight', 'Ketosis', 'Heart and stress', 'Activity', 'Food', 'Glucose', 'How you feel', 'Skin and gut'] as const;
+export const MEASURE_CATS = ['Sleep', 'Weight', 'Ketosis', 'Heart and stress', 'Activity', 'Food', 'Glucose', 'How you feel', 'Skin and gut', 'Allergy'] as const;
 export const HABIT_CATS = ['Your body', 'Supplements', 'Exercise and walking', 'Food and fasting', 'Drinks', 'Evening and bedtime', 'Weekends and events', 'Day tags'] as const;
 export type MeasureCat = (typeof MEASURE_CATS)[number];
 export type HabitCat = (typeof HABIT_CATS)[number];
 
 export function measureCat(outcome: string): MeasureCat {
+  if (outcome.startsWith('check_allergy')) return 'Allergy';
   if (/^check_(eczema|stool|digestion)/.test(outcome)) return 'Skin and gut';
   if (outcome.startsWith('check_')) return 'How you feel';
   if (outcome.startsWith('glucose')) return 'Glucose';
