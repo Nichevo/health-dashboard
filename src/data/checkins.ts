@@ -20,6 +20,8 @@ export interface CheckItem {
   ideal?: number;
   /** Extra answer stored as 0, e.g. "None" for no stool that day. */
   skip?: string;
+  /** A word for each answer from min up, shown on the buttons instead of numbers. */
+  words?: string[];
 }
 
 /** Items the app knows how to ask and read. Others named in the setting are asked 1-5 and saved, not read. */
@@ -38,7 +40,23 @@ export const CHECK_ITEMS: CheckItem[] = [
   { key: 'aches', label: 'Aches', min: 1, max: 5, low: 'None', high: 'Sore', better: 'lower' },
   { key: 'libido', label: 'Libido', min: 1, max: 5, low: 'Low', high: 'High', better: 'higher' },
   { key: 'headache', label: 'Headache', min: 1, max: 5, low: 'None', high: 'Bad', better: 'lower' },
+  // Sneezing, runny nose, itchy eyes… 0 to 3. Symptoms go in their own text column.
+  { key: 'allergy', label: 'Allergy', min: 0, max: 3, low: 'None', high: 'Bad', better: 'lower', words: ['None', 'Mild', 'Moderate', 'Bad'] },
 ];
+
+/** Items asked even when the items setting was saved before they existed; "Allergy: off" in the when setting stops one. */
+const ALWAYS_ASK = ['allergy'];
+
+/** Allergy symptoms offered once allergy is Mild or worse. */
+export const ALLERGY_SYMPTOMS = ['Sneezing', 'Runny nose', 'Blocked nose', 'Itchy eyes', 'Itchy throat', 'Cough or wheeze'];
+export const ALLERGY_SYMPTOMS_COL = 'Allergy symptoms';
+
+/** An answer as a word where the item has words ("Mild"), else the number. */
+export function answerText(it: CheckItem, v: number): string {
+  if (v === 0 && it.skip) return it.skip.toLowerCase();
+  const w = it.words?.[v - it.min];
+  return w ? w.toLowerCase() : String(v);
+}
 
 export const DEFAULT_CHECK_ITEMS = CHECK_ITEMS.map((x) => x.label.replace(' (Bristol)', '')).join(', ');
 
@@ -53,6 +71,7 @@ export function checkItemsFrom(setting: string | undefined): CheckItem[] {
     if (!k || out.some((x) => x.key === k)) continue;
     out.push(CHECK_ITEMS.find((x) => x.key === k || slug(x.label) === k) ?? { key: k, label: n, min: 1, max: 5, low: 'Low', high: 'High', better: 'higher' });
   }
+  for (const k of ALWAYS_ASK) if (!out.some((x) => x.key === k)) out.push(CHECK_ITEMS.find((x) => x.key === k)!);
   return out;
 }
 
@@ -70,6 +89,8 @@ export interface CheckIn {
   values: Record<string, number>;
   /** Day tags, e.g. Office day, Travel. */
   tags: string[];
+  /** Allergy symptoms ticked that day, e.g. Sneezing, Itchy eyes. */
+  symptoms?: string[];
   note: string;
   row: number;
 }
@@ -91,14 +112,15 @@ export function parseCheckIns(rows: unknown[][]): CheckIn[] {
     const tags = String(get('Tags') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
     const mid = String(get(MID_TIME) ?? '').trim();
     const eve = String(get(EVE_TIME) ?? '').trim();
-    out.push({ date, time: String(get('Time') ?? '').trim(), ...(mid ? { midTime: mid } : {}), ...(eve ? { eveTime: eve } : {}), values, tags, note: String(get('Note') ?? '').trim(), row: i + 2 });
+    const symptoms = String(get(ALLERGY_SYMPTOMS_COL) ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+    out.push({ date, time: String(get('Time') ?? '').trim(), ...(mid ? { midTime: mid } : {}), ...(eve ? { eveTime: eve } : {}), values, tags, ...(symptoms.length ? { symptoms } : {}), note: String(get('Note') ?? '').trim(), row: i + 2 });
   });
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
 const MID_TIME = 'Midday time';
 const EVE_TIME = 'Evening time';
-const FIXED = ['Date', 'Time', MID_TIME, EVE_TIME, 'Tags', 'Note'];
+const FIXED = ['Date', 'Time', MID_TIME, EVE_TIME, 'Tags', 'Note', ALLERGY_SYMPTOMS_COL];
 
 /** The header the tab needs: what it has (in its order), plus anything missing added at the end. */
 export function checkHeader(existing: string[], items: CheckItem[], when?: CheckWhen): string[] {
@@ -106,7 +128,8 @@ export function checkHeader(existing: string[], items: CheckItem[], when?: Check
   const heads = when ? items.flatMap((it) => partsOf(when, it.key).map((p) => partHeader(it, p))) : items.map(headerOf);
   const usesMid = when ? items.some((it) => partsOf(when, it.key).includes('midday')) : false;
   const usesEve = when ? items.some((it) => partsOf(when, it.key).includes('evening')) || when.tags !== 'morning' : false;
-  const want = ['Date', 'Time', ...heads, ...(usesMid ? [MID_TIME] : []), ...(usesEve ? [EVE_TIME] : []), 'Tags', 'Note'];
+  const allergy = items.some((it) => it.key === 'allergy') && (!when || partsOf(when, 'allergy').length > 0);
+  const want = ['Date', 'Time', ...heads, ...(allergy ? [ALLERGY_SYMPTOMS_COL] : []), ...(usesMid ? [MID_TIME] : []), ...(usesEve ? [EVE_TIME] : []), 'Tags', 'Note'];
   for (const h of want) if (!base.includes(h)) base.push(h);
   return base;
 }
@@ -127,7 +150,10 @@ export interface CheckWhen {
   tags: Part;
 }
 
-export const DEFAULT_WHEN = 'Sleep felt: morning; Mood: morning + evening; Stool: midday; Headache: morning; Day tags: evening; Everything else: evening';
+export const DEFAULT_WHEN = 'Sleep felt: morning; Mood: morning + evening; Stool: midday; Allergy: midday; Headache: morning; Day tags: evening; Everything else: evening';
+
+/** Where an item goes when the when setting doesn't name it (one saved before the item existed). */
+const OWN_DEFAULT: Record<string, Part[]> = { allergy: ['midday'] };
 
 const partWord = (w: string): Part | null => {
   const t = w.trim().toLowerCase();
@@ -143,6 +169,11 @@ export function parseWhen(setting: string | undefined): CheckWhen {
   for (const part of (setting || DEFAULT_WHEN).split(/[;\n]/)) {
     const [name, list] = part.split(':');
     if (!name || list == null) continue;
+    // "Allergy: off" stops asking it.
+    if (/^\s*(off|never|no|none)\s*$/i.test(list) && !/^(everything else|everything|the rest|rest|others|other|day tags|tags|note|tags and note)$/.test(name.trim().toLowerCase())) {
+      out.items[slug(name)] = [];
+      continue;
+    }
     const parts = [...new Set(list.split(/\+|,|&|\band\b/).map(partWord).filter((p): p is Part => !!p))].sort((a, b) => PARTS.indexOf(a) - PARTS.indexOf(b));
     if (!parts.length) continue;
     const n = name.trim().toLowerCase();
@@ -154,7 +185,7 @@ export function parseWhen(setting: string | undefined): CheckWhen {
 }
 
 /** The parts a question is asked in. */
-export const partsOf = (w: CheckWhen, key: string): Part[] => w.items[key] ?? w.rest;
+export const partsOf = (w: CheckWhen, key: string): Part[] => w.items[key] ?? OWN_DEFAULT[key] ?? w.rest;
 
 /** Answer key for an item in one part: the item key in the morning, key_midday / key_evening later. */
 export const partKey = (key: string, p: Part) => (p === 'morning' ? key : `${key}_${p}`);
@@ -190,6 +221,7 @@ export function checkInToRow(c: Omit<CheckIn, 'row'>, header: string[]): string[
     if (h === MID_TIME) return c.midTime ?? '';
     if (h === EVE_TIME) return c.eveTime ?? '';
     if (h === 'Tags') return c.tags.join(', ');
+    if (h === ALLERGY_SYMPTOMS_COL) return (c.symptoms ?? []).join(', ');
     const key = CHECK_ITEMS.find((x) => x.label === h)?.key ?? slug(h);
     const v = c.values[key];
     return v == null ? '' : String(v);

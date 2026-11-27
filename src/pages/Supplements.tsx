@@ -37,7 +37,7 @@ export function currentBottle(model: Model, it: SuppItem): Bottle | null {
   return lastOf(main) ?? main[0] ?? lastOf(open) ?? open[0];
 }
 
-function useTicks() {
+export function useTicks() {
   const { model, supp, toast } = useApp();
   const today = todayIso();
   const run = async (f: () => Promise<void>) => {

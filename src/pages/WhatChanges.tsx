@@ -24,6 +24,7 @@ export const TOPIC_OUTCOME: Record<string, string> = {
   food: 'ketosis_next',
   fasting: 'ketosis_next',
   bp: 'bp_am_sys_next',
+  allergy: 'check_allergy_next',
 };
 
 /** A link card for the top of a Trends page. */

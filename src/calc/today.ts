@@ -1,6 +1,6 @@
 import { addDays, daysBetween, type IsoDate } from '../data/dates';
 import type { Model } from '../data/store';
-import { PART_FROM, PART_LABEL, answerOf, checkItemsFrom, parseWhen, partsInUse, type Part } from '../data/checkins';
+import { PART_FROM, PART_LABEL, answerOf, answerText, checkItemsFrom, parseWhen, partsInUse, partsOf, type Part } from '../data/checkins';
 import { bpPage, overLabel } from './bp';
 import { walkMinutesByDay } from './oura';
 import { activityTargets, strengthLevels } from './exerciseModel';
@@ -106,12 +106,12 @@ export function todayTodo(model: Model, today: IsoDate, hour: number, minute?: n
   const items = checkItemsFrom(s.checkinItems);
   const when = parseWhen(s.checkinWhen);
   for (const part of partsInUse(items, when)) {
-    const asked = items.filter((it) => (when.items[it.key] ?? when.rest).includes(part));
+    const asked = items.filter((it) => partsOf(when, it.key).includes(part));
     const key = (k: string) => (part === 'morning' ? k : `${k}_${part}`);
     const got = ci ? asked.filter((it) => ci.values[key(it.key)] != null) : [];
     const tagsHere = when.tags === part && !!ci && (ci.tags.length > 0 || !!ci.note);
     const done = got.length > 0 || tagsHere;
-    const summary = got.slice(0, 4).map((it) => `${it.label.replace(' (Bristol)', '')} ${ci!.values[key(it.key)] === 0 && it.skip ? it.skip.toLowerCase() : ci!.values[key(it.key)]}`).concat(when.tags === part && ci ? ci.tags : []).join(' · ');
+    const summary = got.slice(0, 4).map((it) => `${it.label.replace(' (Bristol)', '')} ${answerText(it, ci!.values[key(it.key)])}`).concat(when.tags === part && ci ? ci.tags : []).join(' · ');
     const names = asked.slice(0, 5).map((it) => it.label.replace(' (Bristol)', '').toLowerCase()).join(', ') + (when.tags === part ? ', day tags' : '');
     const later = hour < PART_FROM[part] ? `from ${hh(PART_FROM[part])}` : undefined;
     out.push({ key: `checkin-${part}`, label: `${PART_LABEL[part]} check-in`, detail: done ? summary || 'Saved' : later ? `${names} · ${later}` : `${names[0].toUpperCase()}${names.slice(1)}. All optional.`, done, action: 'checkin', part, cta: 'Check in', href: '#/quick/checkin', when: PART_WHEN[part], later: done ? undefined : later });

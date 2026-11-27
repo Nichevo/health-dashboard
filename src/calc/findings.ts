@@ -239,14 +239,16 @@ function series(def: OutcomeDef, dates: IsoDate[], byDate: Map<IsoDate, DayRow>)
  */
 export const DAILY_OUTCOMES = [...IDEA_OUTCOMES, 'weight_change_3', 'ketosis_2', 'readiness_next', 'latency_night', 'daytime_hr_same', 'steps_next', 'net_carbs_same', 'kcal_same', 'glucose_avg_same', 'glucose_in_range_same', ...CHECK_OUTCOMES];
 /** What a habit 2 or 3 days before is read against. */
-export const LATER_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'readiness_next', 'stress_same', 'weight_change_next', 'ketosis_next', 'check_eczema_next', 'check_digestion_next', 'check_stool_next'];
+export const LATER_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'readiness_next', 'stress_same', 'weight_change_next', 'ketosis_next', 'check_eczema_next', 'check_digestion_next', 'check_stool_next', 'check_allergy_next'];
 export const LAGS = [2, 3];
 /** What the weeks after a life event are read against (plain values). */
 export const EVENT_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'readiness_next', 'stress_same', 'steps_same'];
 /** What a body state is read against: the rest of that day, that night and next morning. */
 export const BODY_OUTCOMES = ['stress_same', 'daytime_hr_same', 'steps_same', 'walk_same', 'net_carbs_same', 'kcal_same', 'caffeine_same', 'caffeine_next', 'alcohol_same', 'sleep_score_night', 'sleep_hours_night', 'hrv_night', 'weight_change_next', 'ketosis_next'];
 /** What build-ups are read against: slow-moving measures, as plain values (not trend-adjusted). */
-export const BUILDUP_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'awake_night', 'stress_same', 'readiness_next', 'ketosis_next', 'check_eczema_next'];
+export const BUILDUP_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'awake_night', 'stress_same', 'readiness_next', 'ketosis_next', 'check_eczema_next', 'check_allergy_next'];
+/** What an allergy day is read against: the rest of that day, that night and next morning, and how you felt. */
+export const ALLERGY_DAY_OUTCOMES = [...BODY_OUTCOMES, 'lowest_hr_night', 'readiness_next', 'check_eczema_next', 'check_mood_next', 'check_energy_next', 'check_focus_next'];
 export const FINDING_OUTCOMES = [...new Set([...DAILY_OUTCOMES, ...BODY_OUTCOMES, ...BUILDUP_OUTCOMES, ...LATER_OUTCOMES, ...EVENT_OUTCOMES])];
 
 export function prepare(byDate: Map<IsoDate, DayRow>, today: IsoDate, outcomeIds = FINDING_OUTCOMES, settings?: Record<string, string>, tau?: number): Prepared {
@@ -369,7 +371,7 @@ const pct = (a: number, b: number) => `${Math.round((a / b) * 100)}%`;
  */
 // ---------- your body as the starting point ----------
 
-const BODY_FIELDS = ['oura.sleepHours', 'oura.sleepScore', 'oura.hrv', 'oura.stressMin'];
+const BODY_FIELDS = ['oura.sleepHours', 'oura.sleepScore', 'oura.hrv', 'oura.stressMin', 'check.allergy'];
 export const isBodySource = (source: string) => BODY_FIELDS.some((f) => source === `field:${f}`);
 /** Outcomes that just restate the habit or starting state (or follow from it by definition). */
 const BODY_SKIP: Record<string, string[]> = {
@@ -389,9 +391,16 @@ const BODY_SKIP: Record<string, string[]> = {
   'field:drink.caffeineMg': ['caffeine_same', 'caffeine_next', 'caffeine_bed_same'],
   'field:drink.caffeineBed': ['caffeine_same', 'caffeine_next', 'caffeine_bed_same'],
   'field:drink.alcoholDay': ['alcohol_same'],
+  'field:check.allergy': ['check_allergy_next'],
 };
 /** Outcomes a habit isn't read against. Glucose habits skip every glucose outcome. */
-export const skipFor = (source: string): string[] => (source.startsWith('field:glucose.') ? ['glucose_avg_same', 'glucose_in_range_same', 'glucose_high_same', 'glucose_low_same'] : BODY_SKIP[source] ?? []);
+export const skipFor = (source: string): string[] => {
+  if (source.startsWith('field:glucose.')) return ['glucose_avg_same', 'glucose_in_range_same', 'glucose_high_same', 'glucose_low_same'];
+  // An antihistamine is taken because of symptoms, so against allergy it would look like the cause.
+  // Whether it works is on the Allergy page instead (symptoms still there on the days it was taken).
+  if (/^supp:.*antihist/i.test(source)) return ['check_allergy_next'];
+  return BODY_SKIP[source] ?? [];
+};
 
 function quantile(xs: number[], q: number): number | null {
   if (xs.length < 60) return null;
@@ -420,6 +429,11 @@ export function bodyHabits(byDate: Map<IsoDate, DayRow>, today: IsoDate): Habit[
   add('field:oura.sleepScore', 'at_least', r(quantile(vals('oura.sleepScore'), 2 / 3)), (v) => `Sleep score ${v}+`, (v) => `had a sleep score of ${v}+ the night before`);
   add('field:oura.hrv', 'at_least', r(quantile(vals('oura.hrv'), 2 / 3)), (v) => `High HRV night (${v} ms+)`, (v) => `had HRV of ${v} ms+ the night before`);
   add('field:oura.stressMin', 'at_least', r(quantile(vals('oura.stressMin'), 2 / 3), 5), (v) => `Stressful day (${v}+ min)`, (v) => `had ${v}+ high-stress minutes`);
+  // An allergy day (Mild or worse at the check-in) against clear days, once both have been seen.
+  const allergy = vals('check.allergy');
+  if (allergy.some((v) => v >= 1) && allergy.some((v) => v < 1)) {
+    out.push({ source: 'field:check.allergy', rule: 'at_least', value: '1', name: 'Allergy day', phrase: 'had allergy symptoms', outcomes: ALLERGY_DAY_OUTCOMES.filter((o) => !skipFor('field:check.allergy').includes(o)) });
+  }
   return out;
 }
 

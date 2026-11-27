@@ -2,7 +2,9 @@ import { useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { todayIso } from '../data/dates';
 import type { Model } from '../data/store';
-import { PART_LABEL, checkItemsFrom, itemsFor, parseWhen, partKey, partNow, tagsFrom, type CheckItem, type Part } from '../data/checkins';
+import { ALLERGY_SYMPTOMS, PART_LABEL, answerText, checkItemsFrom, itemsFor, parseWhen, partKey, partNow, tagsFrom, type CheckItem, type Part } from '../data/checkins';
+import { keyOf } from '../calc/supplements';
+import { useTicks } from './Supplements';
 import { STOOL_TYPES, StoolPic } from '../ui/StoolPics';
 
 // The morning check-in: every item optional, tap what you feel like and save.
@@ -16,6 +18,18 @@ const scale = (it: CheckItem) => {
 
 function ItemRow({ it, value, onPick }: { it: CheckItem; value: number | undefined; onPick: (v: number | undefined) => void }) {
   if (it.key === 'stool') return <StoolRow it={it} value={value} onPick={onPick} />;
+  if (it.words) {
+    return (
+      <div class="check-item">
+        <div class="between small"><b>{it.label}</b>{value != null && <span class="muted">{it.words[value - it.min]}</span>}</div>
+        <div class="check-scale words" role="group" aria-label={it.label}>
+          {scale(it).map((v) => (
+            <button key={v} type="button" class="chip" aria-pressed={value === v ? 'true' : 'false'} onClick={() => onPick(value === v ? undefined : v)}>{it.words![v - it.min]}</button>
+          ))}
+        </div>
+      </div>
+    );
+  }
   return (
     <div class="check-item">
       <div class="between small"><b>{it.label}</b><span class="muted">{it.min} {it.low} · {it.max} {it.high}</span></div>
@@ -73,6 +87,36 @@ function StoolRow({ it, value, onPick }: { it: CheckItem; value: number | undefi
   );
 }
 
+// Allergy, Mild or worse: what's going on (symptom chips) and an antihistamine
+// tick that goes to the supplements like any other tick.
+function AllergyExtras({ model, date, symptoms, setSymptoms }: { model: Model; date: string; symptoms: string[]; setSymptoms: (s: string[]) => void }) {
+  const ticks = useTicks();
+  const item = model.supps.items.find((i) => /antihist/i.test(i.name));
+  const taken = !!item && (model.supps.log.some((t) => t.date === date && keyOf(t.name) === item.key) || !!(item.column && model.byDate.get(date)?.supps[item.column.name]));
+  const [busy, setBusy] = useState(false);
+  const toggle = async () => {
+    if (!item) return;
+    setBusy(true);
+    try { await (taken ? ticks.untake(item, null) : ticks.takeUsual(item, 'any')); } finally { setBusy(false); }
+  };
+  return (
+    <div class="stack" style={{ gap: '8px' }}>
+      <div class="small muted">What's going on? (tap any)</div>
+      <div class="chips">
+        {ALLERGY_SYMPTOMS.map((t) => {
+          const on = symptoms.includes(t);
+          return <button key={t} type="button" class="chip" aria-pressed={on ? 'true' : 'false'} onClick={() => setSymptoms(on ? symptoms.filter((x) => x !== t) : [...symptoms, t])}>{t}</button>;
+        })}
+      </div>
+      {item && date === todayIso() ? (
+        <button type="button" class="chip" aria-pressed={taken ? 'true' : 'false'} disabled={busy} onClick={toggle} style={{ justifyContent: 'flex-start' }}>
+          {taken ? 'Antihistamine taken today' : 'Took an antihistamine'}
+        </button>
+      ) : !item ? <div class="small muted">Add Antihistamine to My supplements to tick it here.</div> : null}
+    </div>
+  );
+}
+
 export function CheckInForm({ model, date, part: part0, onSaved }: { model: Model; date: string; part?: Part; onSaved?: () => void }) {
   const { saveCheckIn, toast } = useApp();
   const all = checkItemsFrom(model.settings.checkinItems);
@@ -90,6 +134,8 @@ export function CheckInForm({ model, date, part: part0, onSaved }: { model: Mode
     return out;
   });
   const [tags, setTags] = useState<string[]>(saved?.tags ?? []);
+  const [symptoms, setSymptoms] = useState<string[]>(saved?.symptoms ?? []);
+  const asksAllergy = items.some((it) => it.key === 'allergy');
   const [note, setNote] = useState(saved?.note ?? '');
   const [busy, setBusy] = useState(false);
   const offered = [...new Set([...tagsFrom(model.settings.checkinTags), ...tags])];
@@ -117,6 +163,7 @@ export function CheckInForm({ model, date, part: part0, onSaved }: { model: Mode
         ...(part === 'evening' ? { eveTime: saved?.eveTime || hm } : saved?.eveTime ? { eveTime: saved.eveTime } : {}),
         values: merged,
         tags: withTags ? tags : saved?.tags ?? [],
+        symptoms: asksAllergy ? ((values.allergy ?? 0) > 0 ? symptoms : []) : saved?.symptoms ?? [],
         note: withTags ? note.trim() : saved?.note ?? '',
       });
       toast(`${PART_LABEL[part]} check-in saved`);
@@ -129,7 +176,12 @@ export function CheckInForm({ model, date, part: part0, onSaved }: { model: Mode
   };
   return (
     <div class="stack" style={{ gap: '12px' }}>
-      {items.map((it) => <ItemRow key={it.key} it={it} value={values[it.key]} onPick={pick(it.key)} />)}
+      {items.map((it) => (
+        <div key={it.key} class="stack" style={{ gap: '8px' }}>
+          <ItemRow it={it} value={values[it.key]} onPick={pick(it.key)} />
+          {it.key === 'allergy' && (values.allergy ?? 0) > 0 && <AllergyExtras model={model} date={date} symptoms={symptoms} setSymptoms={setSymptoms} />}
+        </div>
+      ))}
       {withTags && (
         <>
           <div class="small"><b>Today is</b> <span class="muted">(tap any)</span></div>
@@ -156,7 +208,7 @@ export function partSummary(model: Model, date: string, part: Part): string {
   const items = itemsFor(checkItemsFrom(model.settings.checkinItems), when, part);
   const bits = items.filter((it) => saved.values[partKey(it.key, part)] != null).slice(0, 4).map((it) => {
     const v = saved.values[partKey(it.key, part)];
-    return `${it.label.replace(' (Bristol)', '')} ${v === 0 && it.skip ? it.skip.toLowerCase() : v}`;
+    return `${it.label.replace(' (Bristol)', '')} ${answerText(it, v)}${it.key === 'allergy' && v > 0 && saved.symptoms?.length ? ` (${saved.symptoms.join(', ').toLowerCase()})` : ''}`;
   });
   if (when.tags === part) bits.push(...saved.tags);
   return bits.join(' · ');
