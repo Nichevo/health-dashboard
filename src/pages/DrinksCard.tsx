@@ -3,7 +3,7 @@ import { useApp } from '../state';
 import { addDays, todayIso } from '../data/dates';
 import type { Model } from '../data/store';
 import type { Drink } from '../data/food';
-import { DRINK_KINDS, caffeineOf, groupOfDrink, keyOf, paceShare, stdDrinksOf, balanceOf, type DrinkGroup, type NewDrink } from '../data/drinks';
+import { caffeineOf, kindOf, sizesFor, suggestDrinks, groupOfDrink, keyOf, paceShare, stdDrinksOf, balanceOf, type DrinkGroup, type NewDrink } from '../data/drinks';
 import { dayDrinks } from '../calc/drinks';
 
 // Logging drinks in the app: one-tap buttons, any other drink, today's list
@@ -22,31 +22,54 @@ const nowTime = (minusMin = 0) => {
 };
 const asNew = (d: Drink): NewDrink => ({ date: d.date, time: d.time ?? '', name: d.name, ml: d.ml });
 
-/** Drink names you have logged, most used first, then the rest of the usual list. */
-function pickList(model: Model): string[] {
+/** Drinks you've had in the last 60 days, most used first (at most 6), as the phone app shows them. */
+function yourDrinks(model: Model): string[] {
   const count = new Map<string, { name: string; n: number }>();
-  const from = addDays(todayIso(), -180);
+  const today = todayIso();
+  const from = addDays(today, -60);
   for (const d of model.food.drinks) {
-    if (d.date < from || !d.name) continue;
+    if (d.date < from || d.date > today || !d.name) continue;
     const k = keyOf(d.name);
-    count.set(k, { name: count.get(k)?.name ?? d.name, n: (count.get(k)?.n ?? 0) + 1 });
+    count.set(k, { name: kindOf(d.name)?.name ?? d.name, n: (count.get(k)?.n ?? 0) + 1 });
   }
-  const used = [...count.values()].sort((a, b) => b.n - a.n).map((x) => x.name);
-  const rest = DRINK_KINDS.map((k) => k.name).filter((n) => !count.has(keyOf(n)));
-  return [...used, ...rest];
+  const used = [...count.values()].sort((a, b) => b.n - a.n).map((x) => x.name).slice(0, 6);
+  return used.length ? used : ['Water', 'Coffee', 'Tea'];
+}
+
+/** Where a drink's size starts: your one-tap size for it, else the usual one. */
+function startSize(name: string, buttons: { name: string; ml: number }[]): number {
+  const { sizes, start } = sizesFor(name);
+  const tap = buttons.find((b) => keyOf(b.name) === keyOf(name))?.ml;
+  return sizes.find((x) => x.ml === tap)?.ml ?? sizes[start].ml;
 }
 
 function DrinkForm({ model, start, onDone, title }: { model: Model; start?: Drink; onDone: () => void; title: string }) {
   const { drink, saveSettings, toast } = useApp();
   const rules = model.settings.drinks;
-  const names = pickList(model);
-  const [name, setName] = useState(start?.name ?? names.find((n) => !['water', 'coffee', 'tea'].includes(keyOf(n))) ?? 'Water');
+  const mine = yourDrinks(model);
+  if (start && !mine.some((n) => keyOf(n) === keyOf(start.name))) mine.push(start.name);
+  const [name, setName] = useState(start?.name ?? mine[0]);
   const [custom, setCustom] = useState('');
-  const [ml, setMl] = useState(String(start?.ml ?? 300));
+  const [picked, setPicked] = useState<string | null>(null);
+  const [ml, setMl] = useState(String(start?.ml ?? startSize(mine[0], rules.buttons)));
+  const choose = (n: string) => {
+    if (keyOf(n) !== keyOf(name)) setMl(String(startSize(n, rules.buttons)));
+    setName(n);
+  };
+  const typeDrink = (v: string) => {
+    setCustom(v);
+    const t = v.trim();
+    if (!t) return choose(mine[0]);
+    const best = suggestDrinks(t, mine).find((n) => keyOf(n).startsWith(keyOf(t))) ?? null;
+    setPicked(best);
+    choose(best ?? t);
+  };
+  const suggestions = custom.trim() ? suggestDrinks(custom, mine) : [];
+  const { sizes } = sizesFor(name);
   const [time, setTime] = useState(start?.time ?? nowTime());
   const [keep, setKeep] = useState(false);
   const [busy, setBusy] = useState(false);
-  const real = (custom.trim() || name).trim();
+  const real = name.trim().replace(/^./, (c) => c.toUpperCase());
   const vol = Number(ml);
   const okVol = Number.isFinite(vol) && vol > 0 && vol <= 3000;
   const caf = okVol ? caffeineOf(real, vol, rules) : 0;
@@ -86,16 +109,22 @@ function DrinkForm({ model, start, onDone, title }: { model: Model; start?: Drin
     <div class="stack" style={{ gap: '12px', borderTop: '1px solid var(--line)', paddingTop: '12px' }}>
       <div class="between"><b>{title}</b><button type="button" class="btn small-btn soft" onClick={onDone}>Close</button></div>
       <div class="stack" style={{ gap: '6px' }}>
-        <div class="section-label">What</div>
+        <div class="section-label">Your drinks</div>
         <div class="chips">
-          {names.map((n) => <button key={n} type="button" class="chip" aria-pressed={!custom.trim() && keyOf(n) === keyOf(name) ? 'true' : 'false'} onClick={() => { setName(n); setCustom(''); }}>{n}</button>)}
+          {mine.map((n) => <button key={n} type="button" class="chip" aria-pressed={!custom.trim() && keyOf(n) === keyOf(name) ? 'true' : 'false'} onClick={() => { setCustom(''); setPicked(null); choose(n); }}>{n}</button>)}
         </div>
-        <label class="field">Something else<input type="text" value={custom} placeholder="Type a drink" onInput={(e) => setCustom((e.target as HTMLInputElement).value)} /></label>
+        <label class="field">Something else<input type="text" value={custom} placeholder="Type a drink" onInput={(e) => typeDrink((e.target as HTMLInputElement).value)} /></label>
+        {suggestions.length > 0 || custom.trim() ? (
+          <div class="chips">
+            {suggestions.map((n) => <button key={n} type="button" class="chip" aria-pressed={picked && keyOf(picked) === keyOf(n) ? 'true' : 'false'} onClick={() => { setPicked(n); choose(n); }}>{n}</button>)}
+            {!suggestions.some((n) => keyOf(n) === keyOf(custom)) && <button type="button" class="chip" aria-pressed={picked ? 'false' : 'true'} onClick={() => { setPicked(null); choose(custom.trim()); }}>Use "{custom.trim()}"</button>}
+          </div>
+        ) : null}
       </div>
       <div class="stack" style={{ gap: '6px' }}>
         <div class="section-label">How much (ml)</div>
         <div class="chips">
-          {[150, 250, 300, 500, 750].map((n) => <button key={n} type="button" class="chip" aria-pressed={String(n) === ml ? 'true' : 'false'} onClick={() => setMl(String(n))}>{n}</button>)}
+          {sizes.map((x) => <button key={x.ml} type="button" class="chip" aria-pressed={String(x.ml) === ml ? 'true' : 'false'} onClick={() => setMl(String(x.ml))}>{x.label}</button>)}
           <input type="text" inputMode="numeric" aria-label="Millilitres" value={ml} onInput={(e) => setMl((e.target as HTMLInputElement).value)} style={{ width: '80px', minHeight: '40px' }} />
         </div>
       </div>

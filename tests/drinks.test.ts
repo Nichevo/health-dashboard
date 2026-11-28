@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { addDays } from '../src/data/dates';
 import { buildModel, drinkBackfill, withPendingDrinks } from '../src/data/store';
-import { balanceOf, caffeineLeft, caffeineOf, drinkRow, drinkRules, paceShare, parseAmounts, parseButtons, stdDrinksOf } from '../src/data/drinks';
+import { balanceOf, caffeineLeft, caffeineOf, drinkRow, drinkRules, paceShare, parseAmounts, parseButtons, stdDrinksOf, sizesFor, suggestDrinks, groupOfDrink } from '../src/data/drinks';
 import { parseDrinks } from '../src/data/food';
 import { mergeDrinks, parseWaterExport } from '../src/data/drinkImport';
 import { todayTodo } from '../src/calc/today';
@@ -173,5 +173,24 @@ describe('caffeine and alcohol over time', () => {
     expect(h.caffeine).toBe(150);
     expect(h.drinksMl).toBe(450);
     expect(h.alcoholDays).toBeNull(); // under 7 logged days
+  });
+});
+
+describe('Add a drink: sizes and suggestions', () => {
+  const startMl = (n: string) => { const s = sizesFor(n); return s.sizes[s.start].ml; };
+  it('offers sizes that suit the drink', () => {
+    expect(startMl('Wine')).toBe(150);
+    expect(startMl('Cider')).toBe(330);
+    expect(startMl('Strong alcohol')).toBe(30);
+    expect(startMl('Kombucha')).toBe(300);
+  });
+  it('suggests drinks as you type', () => {
+    expect(suggestDrinks('wi', ['Water'])).toEqual(['Wine']);
+    expect(suggestDrinks('be', [])[0]).toBe('Beer');
+    expect(suggestDrinks('', [])).toEqual([]);
+  });
+  it("doesn't count ginger ale as alcohol", () => {
+    expect(groupOfDrink('Ginger ale')).toBe('Other');
+    expect(groupOfDrink('Gin and tonic')).toBe('Alcohol');
   });
 });

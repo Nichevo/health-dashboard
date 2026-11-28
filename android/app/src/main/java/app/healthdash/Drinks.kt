@@ -67,7 +67,9 @@ object Drinks {
         val waterMl: Int = buttons.firstOrNull { key(it.name) == "water" }?.ml ?: 300
     }
 
-    private fun isAlcohol(name: String) = kind(name)?.alcohol ?: Regex("wine|beer|cider|spirit|whisk|vodka|gin|rum|alcohol|cocktail", RegexOption.IGNORE_CASE).containsMatchIn(name)
+    private val ALCOHOL_WORDS = Regex("wine|beer|cider|lager|stout|spirit|whisk|vodka|\\bgin\\b|\\brum\\b|tequila|brandy|liqueur|alcohol|cocktail|prosecco|champagne", RegexOption.IGNORE_CASE)
+
+    fun isAlcohol(name: String) = kind(name)?.alcohol ?: ALCOHOL_WORDS.containsMatchIn(name)
 
     fun balance(name: String, ml: Int): Int = Math.round((kind(name)?.water ?: if (isAlcohol(name)) -1.6 else 1.0) * ml).toInt()
 
@@ -91,6 +93,33 @@ object Drinks {
             k == "water" || "sparkling" in k || "electrolyte" in k -> "water"
             else -> "other"
         }
+    }
+
+    /** A size you can pick for a drink: a short label and the ml. */
+    data class Size(val label: String, val ml: Int)
+
+    /** Sizes that suit the drink, and which one to start on. */
+    fun sizesFor(name: String): Pair<List<Size>, Int> {
+        val k = key(name)
+        fun plain(vararg ml: Int) = ml.map { Size("$it ml", it) }
+        return when {
+            k.isEmpty() -> plain(200, 250, 300, 500, 750) to 2
+            "wine" in k -> listOf(Size("Small glass 100", 100), Size("Glass 150", 150), Size("Large 250", 250), Size("Bottle 750", 750)) to 1
+            Regex("beer|cider|lager|stout").containsMatchIn(k) -> listOf(Size("Can 330", 330), Size("440 ml", 440), Size("500 ml", 500), Size("Pint 568", 568)) to 0
+            k == "strong alcohol" || Regex("spirit|whisk|vodka|\\bgin\\b|\\brum\\b|tequila|brandy|liqueur|shot").containsMatchIn(k) -> listOf(Size("Single 30", 30), Size("45 ml", 45), Size("Double 60", 60)) to 0
+            isAlcohol(name) -> plain(150, 200, 300) to 0
+            else -> plain(200, 250, 300, 500, 750) to 2
+        }
+    }
+
+    /** Names that match what's typed: the usual list plus your own drinks, starting matches first. */
+    fun suggest(typed: String, own: List<String>, max: Int = 4): List<String> {
+        val q = key(typed)
+        if (q.isEmpty()) return emptyList()
+        val all = (own + KINDS.map { it.name }).distinctBy { key(it) }
+        val starts = all.filter { key(it).startsWith(q) || key(it).split(' ').any { w -> w.startsWith(q) } }
+        val within = all.filter { q in key(it) && it !in starts }
+        return (starts + within).take(max)
     }
 
     val RING_ORDER = listOf("water", "coffee", "tea", "other")

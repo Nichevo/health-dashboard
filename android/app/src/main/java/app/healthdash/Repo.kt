@@ -81,6 +81,22 @@ class Repo(private val context: Context) {
             return out
         }
 
+        /** Drinks had in the `days` before `today`, most used first (usual spelling, else the latest row). */
+        fun recentDrinks(rows: List<List<Any?>>, today: LocalDate, days: Long = 60, max: Int = 6): List<String> {
+            val h = header(rows)
+            val from = today.minusDays(days)
+            val count = linkedMapOf<String, Pair<String, Int>>()
+            for (r in rows.drop(1)) {
+                val d = Time.parseDate(cell(r, h["date"])) ?: continue
+                if (d.isBefore(from) || d.isAfter(today)) continue
+                val name = cell(r, h["drink"])?.toString()?.trim().orEmpty()
+                if (name.isEmpty()) continue
+                val k = Drinks.key(name)
+                count[k] = (Drinks.kind(name)?.name ?: name) to ((count[k]?.second ?: 0) + 1)
+            }
+            return count.values.sortedByDescending { it.second }.map { it.first }.take(max)
+        }
+
         fun drinksOn(rows: List<List<Any?>>, day: LocalDate): Int = drinkPartsOn(rows, day).values.sum()
 
         /** Today's ml by ring colour group (water, coffee, tea, other). */
@@ -203,6 +219,7 @@ class Repo(private val context: Context) {
             drinksMl = drinks,
             drinkParts = parts,
             drinkSeq = seq,
+            recentDrinks = recentDrinks(drinkRows, today),
             bedOpen = openNight?.bed,
             lightsOpen = openNight?.lights,
             lastBed = lastNight?.bed,
@@ -412,6 +429,9 @@ class Repo(private val context: Context) {
             val seq = mergeSeq((if (st.day == today) st.drinkSeq else emptyList()) + (g to ml))
             store.state = st.copy(day = today, drinksMl = (if (st.day == today) st.drinksMl else 0) + ml, drinkParts = parts, drinkSeq = seq)
         }
+        // A new drink joins "Your drinks" straight away; the next sync puts the list in order.
+        val recent = store.state.recentDrinks
+        if (recent.none { Drinks.key(it) == Drinks.key(name) }) store.state = store.state.copy(recentDrinks = (recent.take(5) + name))
     }
 
     fun startFast(at: LocalDateTime = LocalDateTime.now()) {

@@ -64,6 +64,30 @@ class LogicTest {
     }
 
     @Test
+    fun drinkPopUpShowsYourDrinksAndFittingSizes() {
+        val today = LocalDate.of(2026, 11, 28)
+        val rows = listOf<List<Any?>>(
+            listOf("Date", "Time", "Drink", "Volume (ml)"),
+            listOf("2026-11-27", "08:00", "Coffee", 500),
+            listOf("2026-11-27", "09:00", "Water", 300),
+            listOf("2026-11-27", "10:00", "water", 300),
+            listOf("2026-11-26", "19:00", "Wine", 150),
+            listOf("2026-08-01", "19:00", "Beer", 330), // too long ago
+        )
+        assertEquals(listOf("Water", "Coffee", "Wine"), Repo.recentDrinks(rows, today))
+        assertEquals(150, Drinks.sizesFor("Wine").let { it.first[it.second].ml })
+        assertEquals(330, Drinks.sizesFor("Cider").let { it.first[it.second].ml })
+        assertEquals(30, Drinks.sizesFor("Strong alcohol").let { it.first[it.second].ml })
+        assertEquals(300, Drinks.sizesFor("Kombucha").let { it.first[it.second].ml })
+        assertEquals(listOf("Wine"), Drinks.suggest("wi", listOf("Water")))
+        assertEquals("Beer", Drinks.suggest("be", emptyList()).first())
+        assertTrue(Drinks.suggest("", emptyList()).isEmpty())
+        // Ginger ale and rum-free drinks aren't alcohol.
+        assertEquals(0.0, Drinks.stdDrinks("Ginger ale", 330, Drinks.Rules(emptyMap())), 0.0)
+        assertTrue(Drinks.stdDrinks("Gin and tonic", 200, Drinks.Rules(emptyMap())) > 0)
+    }
+
+    @Test
     fun drinksSplitByRingColour() {
         assertEquals("coffee", Drinks.ringGroup("Decaf coffee"))
         assertEquals("tea", Drinks.ringGroup("Herbal tea"))

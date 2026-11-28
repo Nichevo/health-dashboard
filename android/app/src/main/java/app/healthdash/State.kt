@@ -22,6 +22,8 @@ data class State(
     val drinkParts: Map<String, Int> = emptyMap(),
     /** Today's drinks in the order you had them, as (group, ml); next drinks of the same group are merged. */
     val drinkSeq: List<Pair<String, Int>> = emptyList(),
+    /** Drinks you've had in the last 60 days, most used first (at most 6). */
+    val recentDrinks: List<String> = emptyList(),
     /** Tonight's bed tap (sheet serial) while still in bed, and its lights out. */
     val bedOpen: Double? = null,
     val lightsOpen: Double? = null,
@@ -58,6 +60,7 @@ data class State(
         .put("drinksMl", drinksMl)
         .put("drinkParts", JSONObject(drinkParts))
         .put("drinkSeq", org.json.JSONArray(drinkSeq.map { org.json.JSONArray().put(it.first).put(it.second) }))
+        .put("recentDrinks", org.json.JSONArray(recentDrinks))
         .put("bedOpen", bedOpen ?: JSONObject.NULL)
         .put("lightsOpen", lightsOpen ?: JSONObject.NULL)
         .put("lastBed", lastBed ?: JSONObject.NULL)
@@ -87,6 +90,7 @@ data class State(
             drinksMl = o.optInt("drinksMl"),
             drinkParts = o.optJSONObject("drinkParts")?.let { p -> p.keys().asSequence().associateWith { p.optInt(it) } } ?: emptyMap(),
             drinkSeq = o.optJSONArray("drinkSeq")?.let { a -> (0 until a.length()).map { a.getJSONArray(it).let { p -> p.getString(0) to p.getInt(1) } } } ?: emptyList(),
+            recentDrinks = o.optJSONArray("recentDrinks")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
             bedOpen = o.dbl("bedOpen"),
             lightsOpen = o.dbl("lightsOpen"),
             lastBed = o.dbl("lastBed"),
