@@ -146,7 +146,14 @@ class LogicTest {
         val items = CheckIns.items(null)
         assertEquals(12, items.size)
         val w = CheckIns.parseWhen(null)
-        assertEquals(listOf("mood", "sleep_felt", "headache"), CheckIns.itemsFor(items, w, "morning").map { it.key })
+        assertEquals(listOf("mood", "sleep_felt"), CheckIns.itemsFor(items, w, "morning").map { it.key })
+        assertEquals(listOf("headache"), CheckIns.itemsFor(items, w, "mid_morning").map { it.key })
+        assertEquals("Headache mid-morning", CheckIns.header(items.first { it.key == "headache" }, "mid_morning"))
+        assertEquals("Mid-morning time", CheckIns.timeHeader("mid_morning"))
+        assertEquals("Wake up", CheckIns.label("morning"))
+        // An old setting naming morning keeps it there; "wake up" reads as morning.
+        assertEquals(listOf("morning"), CheckIns.parseWhen("Headache: morning").items["headache"])
+        assertEquals(listOf("morning", "mid_morning"), CheckIns.parseWhen("Mood: wake up + mid-morning").items["mood"])
         assertEquals(listOf("stool"), CheckIns.itemsFor(items, w, "midday").map { it.key })
         assertTrue(CheckIns.itemsFor(items, w, "evening").any { it.key == "mood" })
         val stool = items.first { it.key == "stool" }

@@ -66,9 +66,10 @@ describe('Today: one To do list', () => {
   it('has a check-in row for each part of the day, later ones greyed until their time', () => {
     const m = model();
     const morning = todayTodo(m, addDays(START, 9), 8).filter((i) => i.action === 'checkin');
-    expect(morning.map((i) => i.key)).toEqual(['checkin-morning', 'checkin-midday', 'checkin-evening']);
-    expect(morning.map((i) => i.later)).toEqual([undefined, 'from 11:00', 'from 17:00']);
-    expect(morning.map((i) => i.when)).toEqual(['morning', 'day', 'evening']);
+    expect(morning.map((i) => i.key)).toEqual(['checkin-morning', 'checkin-mid_morning', 'checkin-midday', 'checkin-evening']);
+    expect(morning.map((i) => i.label)).toEqual(['Wake up check-in', 'Mid-morning check-in', 'Midday check-in', 'Evening check-in']);
+    expect(morning.map((i) => i.later)).toEqual([undefined, 'from 09:00', 'from 11:00', 'from 17:00']);
+    expect(morning.map((i) => i.when)).toEqual(['morning', 'morning', 'day', 'evening']);
     const evening = todayTodo(m, addDays(START, 9), 19).filter((i) => i.action === 'checkin');
     expect(evening.every((i) => !i.later)).toBe(true);
   });

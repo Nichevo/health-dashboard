@@ -8,7 +8,7 @@ import { parseHistory, parseOuraDaily, parseWorkouts, toDate, type HistoryDay, t
 import { parseRoadmap, type RoadmapItem } from './roadmap';
 import { REVIEW_COLUMNS, parseReviews, reviewToRow, type Review } from './reviews';
 import { LAB_COLUMNS, labToRow, parseLabs, type LabResult } from './labs';
-import { CHECK_ITEMS, checkHeader, checkInToRow, checkItemsFrom, parseCheckIns, parseWhen, scoreOf, splitKey, type CheckIn } from './checkins';
+import { CHECK_ITEMS, checkHeader, checkInToRow, checkItemsFrom, parseCheckIns, parseWhen, PARTS, scoreOf, splitKey, type CheckIn } from './checkins';
 import { EXPERIMENT_COLUMNS, experimentToRow, parseExperiments, type Experiment } from './experiments';
 import { LIFE_EVENT_COLUMNS, eventToRow, leftOutDays, parseLifeEvents, type LifeEvent } from './lifeEvents';
 import { parseGlucose, type GlucoseDay } from './glucose';
@@ -250,7 +250,7 @@ export function mergeCheckIns(days: DayRow[], checkins: CheckIn[]): void {
   const allTags = [...new Set(checkins.flatMap((c) => c.tags.map(tagKey)))];
   const stool = CHECK_ITEMS.find((x) => x.key === 'stool')!;
   // checkFor.* holds each answer on the day it is about: a morning answer is about the
-  // day and night before, a midday or evening answer about that same day. Later parts win.
+  // day and night before, a mid-morning, midday or evening answer about that same day. Later parts win.
   const forDay = new Map<IsoDate, Map<string, { v: number; rank: number }>>();
   const put = (date: IsoDate, key: string, v: number, rank: number) => {
     if (!forDay.has(date)) forDay.set(date, new Map());
@@ -263,7 +263,7 @@ export function mergeCheckIns(days: DayRow[], checkins: CheckIn[]): void {
     for (const [k, v] of Object.entries(c.values)) {
       const { key, part } = splitKey(k);
       const about = part === 'morning' ? addDays(c.date, -1) : c.date;
-      const rank = part === 'morning' ? 0 : part === 'midday' ? 1 : 2;
+      const rank = PARTS.indexOf(part);
       if (key === 'stool') {
         if (v > 0) {
           const off = -scoreOf(stool, v);
