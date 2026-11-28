@@ -115,10 +115,40 @@ export function kindOf(name: string): DrinkKind | undefined {
   return DRINK_KINDS.find((k) => keyOf(k.name) === keyOf(name));
 }
 
+const ALCOHOL_WORDS = /wine|beer|cider|lager|stout|spirit|whisk|vodka|\bgin\b|\brum\b|tequila|brandy|liqueur|alcohol|cocktail|prosecco|champagne/i;
+
+export interface DrinkSize {
+  label: string;
+  ml: number;
+}
+
+/** Sizes that suit the drink, and which one to start on (same as the phone app). */
+export function sizesFor(name: string): { sizes: DrinkSize[]; start: number } {
+  const k = keyOf(name);
+  const plain = (...ml: number[]) => ml.map((n) => ({ label: `${n} ml`, ml: n }));
+  if (!k) return { sizes: plain(200, 250, 300, 500, 750), start: 2 };
+  if (k.includes('wine')) return { sizes: [{ label: 'Small glass 100', ml: 100 }, { label: 'Glass 150', ml: 150 }, { label: 'Large 250', ml: 250 }, { label: 'Bottle 750', ml: 750 }], start: 1 };
+  if (/beer|cider|lager|stout/.test(k)) return { sizes: [{ label: 'Can 330', ml: 330 }, { label: '440 ml', ml: 440 }, { label: '500 ml', ml: 500 }, { label: 'Pint 568', ml: 568 }], start: 0 };
+  if (k === 'strong alcohol' || /spirit|whisk|vodka|\bgin\b|\brum\b|tequila|brandy|liqueur|shot/.test(k)) return { sizes: [{ label: 'Single 30', ml: 30 }, { label: '45 ml', ml: 45 }, { label: 'Double 60', ml: 60 }], start: 0 };
+  if (groupOfDrink(name) === 'Alcohol') return { sizes: plain(150, 200, 300), start: 0 };
+  return { sizes: plain(200, 250, 300, 500, 750), start: 2 };
+}
+
+/** Names that match what's typed: your own drinks plus the usual list, starting matches first. */
+export function suggestDrinks(typed: string, own: string[], max = 4): string[] {
+  const q = keyOf(typed);
+  if (!q) return [];
+  const seen = new Set<string>();
+  const all = [...own, ...DRINK_KINDS.map((k) => k.name)].filter((n) => !seen.has(keyOf(n)) && !!seen.add(keyOf(n)));
+  const starts = all.filter((n) => keyOf(n).startsWith(q) || keyOf(n).split(' ').some((w) => w.startsWith(q)));
+  const within = all.filter((n) => keyOf(n).includes(q) && !starts.includes(n));
+  return [...starts, ...within].slice(0, max);
+}
+
 export function groupOfDrink(name: string): DrinkGroup {
   const k = kindOf(name);
   if (k) return k.group;
-  if (/wine|beer|cider|spirit|whisk|vodka|gin|rum|alcohol|cocktail/i.test(name)) return 'Alcohol';
+  if (ALCOHOL_WORDS.test(name)) return 'Alcohol';
   return 'Other';
 }
 

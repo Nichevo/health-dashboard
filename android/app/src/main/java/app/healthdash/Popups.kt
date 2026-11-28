@@ -150,8 +150,57 @@ abstract class PopupActivity : Activity() {
     }
 }
 
-/** Add any drink: kind, size and when. The buttons from Settings sit on top for one tap. */
+/** Lays chips out in rows, starting a new row when the next one doesn't fit. */
+class FlowLayout(context: android.content.Context, private val gap: Int) : ViewGroup(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val maxW = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+        var x = 0
+        var y = 0
+        var rowH = 0
+        for (i in 0 until childCount) {
+            val c = getChildAt(i)
+            if (c.visibility == View.GONE) continue
+            measureChild(c, MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.AT_MOST), MeasureSpec.UNSPECIFIED)
+            if (x > 0 && x + c.measuredWidth > maxW) { x = 0; y += rowH + gap; rowH = 0 }
+            x += c.measuredWidth + gap
+            rowH = maxOf(rowH, c.measuredHeight)
+        }
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), y + rowH + paddingTop + paddingBottom)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val maxW = r - l - paddingLeft - paddingRight
+        var x = 0
+        var y = 0
+        var rowH = 0
+        for (i in 0 until childCount) {
+            val c = getChildAt(i)
+            if (c.visibility == View.GONE) continue
+            if (x > 0 && x + c.measuredWidth > maxW) { x = 0; y += rowH + gap; rowH = 0 }
+            c.layout(paddingLeft + x, paddingTop + y, paddingLeft + x + c.measuredWidth, paddingTop + y + c.measuredHeight)
+            x += c.measuredWidth + gap
+            rowH = maxOf(rowH, c.measuredHeight)
+        }
+    }
+}
+
+/**
+ * Add a drink: the drinks you've had lately, a box to type any other drink
+ * (with suggestions as you type), sizes that suit the drink, and when.
+ */
 class DrinkPopupActivity : PopupActivity() {
+    private fun chip(text: String, on: Boolean, click: () -> Unit) = TextView(this).apply {
+        this.text = text
+        textSize = 14f
+        setPadding(dp(14), dp(8), dp(14), dp(8))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(999).toFloat()
+            if (on) setColor(col(R.color.chip_fg)) else { setColor(0); setStroke(dp(1), col(R.color.widget_muted)) }
+        }
+        setTextColor(if (on) col(R.color.widget_bg) else col(R.color.widget_fg))
+        setOnClickListener { click() }
+    }
+
     override fun build() {
         val rules = Drinks.Rules(store.settings)
         title("Add a drink")
@@ -159,49 +208,113 @@ class DrinkPopupActivity : PopupActivity() {
         val today = Time.isoDate(java.time.LocalDate.now())
         note("${Widgets.litres(if (st.day == today) st.drinksMl else 0)} of ${Widgets.litres(st.goalMl)} so far today")
 
-        label("One tap")
-        chips(rules.buttons, { "${it.name} ${it.ml}" }, start = -1) { i ->
-            val b = rules.buttons[i]
-            Repo(this).addDrink(b.name, b.ml)
-            done("${b.name} ${b.ml} ml saved")
-        }
+        val mine = st.recentDrinks.ifEmpty { listOf("Water", "Coffee", "Tea") }
+        var name = mine.first()
+        var picked: String? = null // a suggestion picked under the box
+        var sizes = Drinks.sizesFor(name)
+        var size = sizes.second
+        var otherMl = false
 
-        label("Or choose")
-        val kinds = Drinks.KINDS
-        val info = TextView(this)
-        val sizes = listOf(200, 250, 300, 330, 500, 750)
-        var kind = 0
-        var size = 2
+        val mineRow = FlowLayout(this, dp(6))
+        val typed = EditText(this).apply {
+            hint = "Something else… (type a drink)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            textSize = 14f
+            setTextColor(col(R.color.widget_fg))
+        }
+        val suggestRow = FlowLayout(this, dp(6)).apply { setPadding(0, dp(4), 0, 0) }
+        val sizeRow = FlowLayout(this, dp(6))
         val custom = EditText(this).apply {
-            hint = "Other amount (ml)"
+            hint = "Amount (ml)"
             inputType = InputType.TYPE_CLASS_NUMBER
             textSize = 14f
             setTextColor(col(R.color.widget_fg))
         }
-        fun ml() = custom.text.toString().toIntOrNull()?.takeIf { it in 1..5000 } ?: sizes[size]
-        fun refresh() {
-            val name = kinds[kind].name
-            val m = ml()
-            val caf = Drinks.caffeine(name, m, rules)
-            val alc = Drinks.stdDrinks(name, m, rules)
-            info.text = "Counts as ${Drinks.balance(name, m)} ml of water" + (if (caf > 0) " · caffeine about $caf mg" else "") + (if (alc > 0) " · $alc standard drinks" else "")
+        val info = TextView(this).apply {
+            textSize = 13f
+            setTextColor(col(R.color.widget_muted))
+            setPadding(0, dp(10), 0, 0)
         }
-        chips(kinds, { it.name }) { kind = it; refresh() }
-        chips(sizes, { "$it ml" }, start = 2) { size = it; custom.setText(""); refresh() }
+
+        fun ml(): Int? = if (otherMl) custom.text.toString().toIntOrNull()?.takeIf { it in 1..5000 } else sizes.first.getOrNull(size)?.ml
+        fun showInfo() {
+            val m = ml()
+            info.text = if (m == null) "Type an amount in ml" else {
+                val caf = Drinks.caffeine(name, m, rules)
+                val alc = Drinks.stdDrinks(name, m, rules)
+                "$name $m ml · counts as ${Drinks.balance(name, m)} ml of water" + (if (caf > 0) " · caffeine about $caf mg" else "") + (if (alc > 0) " · $alc standard drinks" else "")
+            }
+        }
+
+        lateinit var redraw: () -> Unit
+        fun choose(n: String, fresh: Boolean = false) {
+            if (fresh || Drinks.key(n) != Drinks.key(name)) {
+                name = n
+                sizes = Drinks.sizesFor(n)
+                // Start on your one-tap size for this drink when there is one.
+                val tap = rules.buttons.firstOrNull { Drinks.key(it.name) == Drinks.key(n) }?.ml
+                size = sizes.first.indexOfFirst { it.ml == tap }.takeIf { it >= 0 } ?: sizes.second
+                otherMl = false
+            }
+            redraw()
+        }
+        redraw = {
+            val text = typed.text.toString().trim()
+            mineRow.removeAllViews()
+            mine.forEach { n -> mineRow.addView(chip(n, text.isEmpty() && Drinks.key(n) == Drinks.key(name)) { typed.setText(""); picked = null; choose(n) }) }
+            suggestRow.removeAllViews()
+            suggestRow.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+            if (text.isNotEmpty()) {
+                val list = Drinks.suggest(text, mine)
+                list.forEach { n -> suggestRow.addView(chip(n, Drinks.key(picked ?: "") == Drinks.key(n)) { picked = n; choose(n) }) }
+                if (list.none { Drinks.key(it) == Drinks.key(text) }) suggestRow.addView(chip("Use \"$text\"", picked == null) { picked = null; choose(text) })
+            }
+            sizeRow.removeAllViews()
+            sizes.first.forEachIndexed { i, sz -> sizeRow.addView(chip(sz.label, !otherMl && i == size) { size = i; otherMl = false; custom.setText(""); redraw() }) }
+            sizeRow.addView(chip("Other ml", otherMl) { otherMl = true; redraw(); custom.requestFocus() })
+            custom.visibility = if (otherMl) View.VISIBLE else View.GONE
+            showInfo()
+        }
+
+        label("Your drinks")
+        body.addView(mineRow)
+        body.addView(typed)
+        body.addView(suggestRow)
+        typed.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                val text = s.toString().trim()
+                picked = null
+                if (text.isEmpty()) choose(mine.first()) else {
+                    // Follow the best match while typing; "Use ..." keeps your own word.
+                    val best = Drinks.suggest(text, mine).firstOrNull { Drinks.key(it).startsWith(Drinks.key(text)) }
+                    if (best != null) picked = best
+                    choose(best ?: text)
+                }
+            }
+        })
+        label("How much")
+        body.addView(sizeRow)
         body.addView(custom)
-        custom.setOnFocusChangeListener { _, _ -> refresh() }
+        custom.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) = showInfo()
+        })
         label("When")
         val whenAt = whenChips()
-        info.textSize = 13f
-        info.setTextColor(col(R.color.widget_muted))
-        info.setPadding(0, dp(10), 0, 0)
         body.addView(info)
-        refresh()
+        choose(name, fresh = true)
         buttons("Save") {
-            val name = kinds[kind].name
             val m = ml()
-            Repo(this).addDrink(name, m, whenAt())
-            done("$name $m ml saved")
+            val n = name.trim().replaceFirstChar { it.uppercase() }
+            if (n.isEmpty() || m == null) {
+                Toast.makeText(this, "Pick a drink and an amount", Toast.LENGTH_SHORT).show()
+                return@buttons
+            }
+            Repo(this).addDrink(n, m, whenAt())
+            done("$n $m ml saved")
         }
     }
 }
