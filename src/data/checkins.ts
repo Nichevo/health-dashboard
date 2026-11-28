@@ -82,10 +82,11 @@ export interface CheckIn {
   date: IsoDate;
   /** When the morning part was first saved. */
   time: string;
-  /** When the midday and evening parts were saved. */
+  /** When the mid-morning, midday and evening parts were saved. */
+  mmTime?: string;
   midTime?: string;
   eveTime?: string;
-  /** Answer key -> answer. Morning answers use the item key; midday and evening ones add _midday / _evening. */
+  /** Answer key -> answer. Wake-up answers use the item key; later ones add _mid_morning / _midday / _evening. */
   values: Record<string, number>;
   /** Day tags, e.g. Office day, Travel. */
   tags: string[];
@@ -110,37 +111,43 @@ export function parseCheckIns(rows: unknown[][]): CheckIn[] {
       if (v != null) values[slug(CHECK_ITEMS.find((x) => x.label === h)?.key ?? h)] = v;
     }
     const tags = String(get('Tags') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+    const mm = String(get(MM_TIME) ?? '').trim();
     const mid = String(get(MID_TIME) ?? '').trim();
     const eve = String(get(EVE_TIME) ?? '').trim();
     const symptoms = String(get(ALLERGY_SYMPTOMS_COL) ?? '').split(',').map((x) => x.trim()).filter(Boolean);
-    out.push({ date, time: String(get('Time') ?? '').trim(), ...(mid ? { midTime: mid } : {}), ...(eve ? { eveTime: eve } : {}), values, tags, ...(symptoms.length ? { symptoms } : {}), note: String(get('Note') ?? '').trim(), row: i + 2 });
+    out.push({ date, time: String(get('Time') ?? '').trim(), ...(mm ? { mmTime: mm } : {}), ...(mid ? { midTime: mid } : {}), ...(eve ? { eveTime: eve } : {}), values, tags, ...(symptoms.length ? { symptoms } : {}), note: String(get('Note') ?? '').trim(), row: i + 2 });
   });
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
+const MM_TIME = 'Mid-morning time';
 const MID_TIME = 'Midday time';
 const EVE_TIME = 'Evening time';
-const FIXED = ['Date', 'Time', MID_TIME, EVE_TIME, 'Tags', 'Note', ALLERGY_SYMPTOMS_COL];
+const FIXED = ['Date', 'Time', MM_TIME, MID_TIME, EVE_TIME, 'Tags', 'Note', ALLERGY_SYMPTOMS_COL];
 
 /** The header the tab needs: what it has (in its order), plus anything missing added at the end. */
 export function checkHeader(existing: string[], items: CheckItem[], when?: CheckWhen): string[] {
   const base = existing.filter(Boolean);
   const heads = when ? items.flatMap((it) => partsOf(when, it.key).map((p) => partHeader(it, p))) : items.map(headerOf);
+  const usesMm = when ? items.some((it) => partsOf(when, it.key).includes('mid_morning')) || when.tags === 'mid_morning' : false;
   const usesMid = when ? items.some((it) => partsOf(when, it.key).includes('midday')) : false;
   const usesEve = when ? items.some((it) => partsOf(when, it.key).includes('evening')) || when.tags !== 'morning' : false;
   const allergy = items.some((it) => it.key === 'allergy') && (!when || partsOf(when, 'allergy').length > 0);
-  const want = ['Date', 'Time', ...heads, ...(allergy ? [ALLERGY_SYMPTOMS_COL] : []), ...(usesMid ? [MID_TIME] : []), ...(usesEve ? [EVE_TIME] : []), 'Tags', 'Note'];
+  const want = ['Date', 'Time', ...heads, ...(allergy ? [ALLERGY_SYMPTOMS_COL] : []), ...(usesMm ? [MM_TIME] : []), ...(usesMid ? [MID_TIME] : []), ...(usesEve ? [EVE_TIME] : []), 'Tags', 'Note'];
   for (const h of want) if (!base.includes(h)) base.push(h);
   return base;
 }
 
-// ---------- morning, midday and evening ----------
+// ---------- wake up, mid-morning, midday and evening ----------
 
-export type Part = 'morning' | 'midday' | 'evening';
-export const PARTS: Part[] = ['morning', 'midday', 'evening'];
-export const PART_LABEL: Record<Part, string> = { morning: 'Morning', midday: 'Midday', evening: 'Evening' };
+// 'morning' is the wake-up check-in (shown as "Wake up"); the key stays so its columns don't change.
+export type Part = 'morning' | 'mid_morning' | 'midday' | 'evening';
+export const PARTS: Part[] = ['morning', 'mid_morning', 'midday', 'evening'];
+export const PART_LABEL: Record<Part, string> = { morning: 'Wake up', mid_morning: 'Mid-morning', midday: 'Midday', evening: 'Evening' };
 /** From what hour each part is asked on Today. */
-export const PART_FROM: Record<Part, number> = { morning: 0, midday: 11, evening: 17 };
+export const PART_FROM: Record<Part, number> = { morning: 0, mid_morning: 9, midday: 11, evening: 17 };
+/** The word a part adds to its column names, e.g. "Headache mid-morning". */
+const PART_COL: Record<Part, string> = { morning: '', mid_morning: 'mid-morning', midday: 'midday', evening: 'evening' };
 
 /** Which part(s) of the day each question is asked in; anything not named uses `rest`. */
 export interface CheckWhen {
@@ -150,14 +157,15 @@ export interface CheckWhen {
   tags: Part;
 }
 
-export const DEFAULT_WHEN = 'Sleep felt: morning; Mood: morning + evening; Stool: midday; Allergy: midday; Headache: morning; Day tags: evening; Everything else: evening';
+export const DEFAULT_WHEN = 'Sleep felt: wake up; Mood: wake up + evening; Headache: mid-morning; Allergy: mid-morning; Stool: midday; Day tags: evening; Everything else: evening';
 
 /** Where an item goes when the when setting doesn't name it (one saved before the item existed). */
-const OWN_DEFAULT: Record<string, Part[]> = { allergy: ['midday'] };
+const OWN_DEFAULT: Record<string, Part[]> = { allergy: ['mid_morning'] };
 
 const partWord = (w: string): Part | null => {
   const t = w.trim().toLowerCase();
-  if (/^(morning|am|wake|waking)/.test(t)) return 'morning';
+  if (/^(mid[- ]?morning|late morning|morning tea)/.test(t)) return 'mid_morning';
+  if (/^(morning|am|wake|waking|up\b|early)/.test(t)) return 'morning';
   if (/^(midday|mid-day|noon|lunch|middle|day)/.test(t)) return 'midday';
   if (/^(evening|pm|night|bed|end)/.test(t)) return 'evening';
   return null;
@@ -187,10 +195,10 @@ export function parseWhen(setting: string | undefined): CheckWhen {
 /** The parts a question is asked in. */
 export const partsOf = (w: CheckWhen, key: string): Part[] => w.items[key] ?? OWN_DEFAULT[key] ?? w.rest;
 
-/** Answer key for an item in one part: the item key in the morning, key_midday / key_evening later. */
+/** Answer key for an item in one part: the item key at wake up, key_mid_morning / key_midday / key_evening later. */
 export const partKey = (key: string, p: Part) => (p === 'morning' ? key : `${key}_${p}`);
-/** Sheet column for an item in one part: its label in the morning, "Mood evening" later. */
-export const partHeader = (it: Pick<CheckItem, 'label'>, p: Part) => (p === 'morning' ? headerOf(it) : `${it.label.replace(/\s*\(.*?\)/g, '')} ${p}`);
+/** Sheet column for an item in one part: its label at wake up, "Headache mid-morning" or "Mood evening" later. */
+export const partHeader = (it: Pick<CheckItem, 'label'>, p: Part) => (p === 'morning' ? headerOf(it) : `${it.label.replace(/\s*\(.*?\)/g, '')} ${PART_COL[p]}`);
 
 /** Items asked in one part of the day. */
 export const itemsFor = (items: CheckItem[], w: CheckWhen, p: Part) => items.filter((it) => partsOf(w, it.key).includes(p));
@@ -209,7 +217,7 @@ export function answerOf(c: Pick<CheckIn, 'values'>, key: string): number | unde
 
 /** Splits an answer key into its item and part. */
 export function splitKey(k: string): { key: string; part: Part } {
-  const m = k.match(/^(.*)_(midday|evening)$/);
+  const m = k.match(/^(.*)_(mid_morning|midday|evening)$/);
   return m ? { key: m[1], part: m[2] as Part } : { key: k, part: 'morning' };
 }
 
@@ -218,6 +226,7 @@ export function checkInToRow(c: Omit<CheckIn, 'row'>, header: string[]): string[
     if (h === 'Date') return c.date;
     if (h === 'Time') return c.time;
     if (h === 'Note') return c.note;
+    if (h === MM_TIME) return c.mmTime ?? '';
     if (h === MID_TIME) return c.midTime ?? '';
     if (h === EVE_TIME) return c.eveTime ?? '';
     if (h === 'Tags') return c.tags.join(', ');

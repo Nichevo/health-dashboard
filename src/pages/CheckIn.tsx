@@ -7,7 +7,7 @@ import { keyOf } from '../calc/supplements';
 import { useTicks } from './Supplements';
 import { STOOL_TYPES, StoolPic } from '../ui/StoolPics';
 
-// The morning check-in: every item optional, tap what you feel like and save.
+// The check-in (wake up, mid-morning, midday, evening): every item optional, tap what you feel like and save.
 // Saved to the Check-ins tab; once saved the card folds to one line.
 
 const scale = (it: CheckItem) => {
@@ -159,6 +159,7 @@ export function CheckInForm({ model, date, part: part0, onSaved }: { model: Mode
       await saveCheckIn({
         date,
         time: part === 'morning' ? saved?.time || hm : saved?.time ?? '',
+        ...(part === 'mid_morning' ? { mmTime: saved?.mmTime || hm } : saved?.mmTime ? { mmTime: saved.mmTime } : {}),
         ...(part === 'midday' ? { midTime: saved?.midTime || hm } : saved?.midTime ? { midTime: saved.midTime } : {}),
         ...(part === 'evening' ? { eveTime: saved?.eveTime || hm } : saved?.eveTime ? { eveTime: saved.eveTime } : {}),
         values: merged,

@@ -48,7 +48,7 @@ export interface TodoItem {
 export type TodoWhen = 'morning' | 'day' | 'evening';
 export const WHEN_LABEL: Record<TodoWhen, string> = { morning: 'Morning', day: 'Daytime', evening: 'Evening' };
 export const WHEN_FROM: Record<TodoWhen, number> = { morning: 0, day: 11, evening: 17 };
-const PART_WHEN: Record<Part, TodoWhen> = { morning: 'morning', midday: 'day', evening: 'evening' };
+const PART_WHEN: Record<Part, TodoWhen> = { morning: 'morning', mid_morning: 'morning', midday: 'day', evening: 'evening' };
 export const SLOT_WHEN: Record<Slot, TodoWhen> = { fasting: 'morning', am: 'morning', any: 'day', lunch: 'day', bed: 'evening' };
 const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
 

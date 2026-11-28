@@ -68,23 +68,28 @@ describe('check-ins', () => {
     expect(partsOf(w, 'mood')).toEqual(['morning', 'evening']);
     expect(partsOf(w, 'stool')).toEqual(['midday']);
     expect(partsOf(w, 'sleep_felt')).toEqual(['morning']);
+    expect(partsOf(w, 'headache')).toEqual(['mid_morning']);
+    expect(partsOf(w, 'allergy')).toEqual(['mid_morning']);
     expect(partsOf(w, 'energy')).toEqual(['evening']);
     expect(w.tags).toBe('evening');
     const items = checkItemsFrom('Mood, Energy, Stool, Sleep felt');
-    expect(partsInUse(items, w)).toEqual(['morning', 'midday', 'evening']);
+    expect(partsInUse(items, w)).toEqual(['morning', 'mid_morning', 'midday', 'evening']);
     expect(itemsFor(items, w, 'evening').map((i) => i.key)).toEqual(['mood', 'energy']);
     expect(partNow(items, w, 8)).toBe('morning');
+    expect(partNow(items, w, 9)).toBe('mid_morning');
     expect(partNow(items, w, 13)).toBe('midday');
     expect(partNow(items, w, 19)).toBe('evening');
     expect(parseWhen('Mood: morning and evening; rest: midday').rest).toEqual(['midday']);
+    // "Wake up" is the morning part; "mid-morning" is its own.
+    expect(parseWhen('Mood: wake up + mid-morning; Headache: Mid morning').items).toEqual({ mood: ['morning', 'mid_morning'], headache: ['mid_morning'] });
   });
 
   it('gives later parts their own columns so earlier answers stay apart', () => {
     const w = parseWhen(DEFAULT_WHEN);
     const header = checkHeader(['Date', 'Time', 'Mood', 'Energy', 'Stool (Bristol)', 'Tags', 'Note'], checkItemsFrom('Mood, Energy, Stool'), w);
-    expect(header).toEqual(['Date', 'Time', 'Mood', 'Energy', 'Stool (Bristol)', 'Tags', 'Note', 'Mood evening', 'Energy evening', 'Stool midday', 'Allergy midday', 'Allergy symptoms', 'Midday time', 'Evening time']);
+    expect(header).toEqual(['Date', 'Time', 'Mood', 'Energy', 'Stool (Bristol)', 'Tags', 'Note', 'Mood evening', 'Energy evening', 'Stool midday', 'Allergy mid-morning', 'Allergy symptoms', 'Mid-morning time', 'Midday time', 'Evening time']);
     const row = checkInToRow({ date: '2026-11-21', time: '07:10', eveTime: '21:00', values: { mood: 4, mood_evening: 3, energy_evening: 2, stool_midday: 4 }, tags: [], note: '' }, header);
-    expect(row).toEqual(['2026-11-21', '07:10', '4', '', '', '', '', '3', '2', '4', '', '', '', '21:00']);
+    expect(row).toEqual(['2026-11-21', '07:10', '4', '', '', '', '', '3', '2', '4', '', '', '', '', '21:00']);
     const back = parseCheckIns([header, row])[0];
     expect(back.values).toEqual({ mood: 4, mood_evening: 3, energy_evening: 2, stool_midday: 4 });
     expect(back.eveTime).toBe('21:00');
@@ -92,11 +97,11 @@ describe('check-ins', () => {
     expect(answerOf(back, 'mood')).toBe(4);
   });
 
-  it('asks allergy at midday, 0-3, with symptoms in their own column', () => {
-    // A when setting saved before allergy existed still puts it at midday.
-    const old = parseWhen('Sleep felt: morning; Mood: morning + evening; Stool: midday; Everything else: evening');
+  it('asks allergy 0-3, with symptoms in their own column', () => {
+    // A when setting saved before allergy existed puts it mid-morning; one naming midday keeps midday.
+    expect(partsOf(parseWhen('Sleep felt: morning; Everything else: evening'), 'allergy')).toEqual(['mid_morning']);
+    const old = parseWhen('Sleep felt: morning; Mood: morning + evening; Stool: midday; Allergy: midday; Everything else: evening');
     expect(partsOf(old, 'allergy')).toEqual(['midday']);
-    expect(partsOf(parseWhen(DEFAULT_WHEN), 'allergy')).toEqual(['midday']);
     const items = checkItemsFrom('Mood, Stool');
     expect(itemsFor(items, old, 'midday').map((i) => i.key)).toEqual(['stool', 'allergy']);
     // "Allergy: off" stops it, and no allergy columns are added.
@@ -111,6 +116,35 @@ describe('check-ins', () => {
     expect(back.values).toEqual({ allergy_midday: 2 });
     expect(back.symptoms).toEqual(['Sneezing', 'Itchy eyes']);
     expect(answerText(items.find((i) => i.key === 'allergy')!, 2)).toBe('moderate');
+  });
+
+  it('saves mid-morning answers in their own columns and joins them with older ones', () => {
+    const w = parseWhen(DEFAULT_WHEN);
+    const items = checkItemsFrom('Headache');
+    const existing = ['Date', 'Time', 'Headache', 'Allergy midday', 'Allergy symptoms', 'Midday time', 'Tags', 'Note'];
+    const header = checkHeader(existing, items, w);
+    expect(header).toEqual([...existing, 'Headache mid-morning', 'Allergy mid-morning', 'Mid-morning time', 'Evening time']);
+    const old = checkInToRow({ date: '2026-11-27', time: '07:00', midTime: '12:00', values: { headache: 2, allergy_midday: 1 }, tags: [], note: '' }, header);
+    const now = checkInToRow({ date: '2026-11-29', time: '', mmTime: '09:30', values: { headache_mid_morning: 3, allergy_mid_morning: 2 }, symptoms: ['Sneezing'], tags: [], note: '' }, header);
+    expect(now).toEqual(['2026-11-29', '', '', '', 'Sneezing', '', '', '', '3', '2', '09:30', '']);
+    const [a, b] = parseCheckIns([header, old, now]);
+    expect(b.values).toEqual({ headache_mid_morning: 3, allergy_mid_morning: 2 });
+    expect(b.mmTime).toBe('09:30');
+    expect(answerOf(a, 'headache')).toBe(2);
+    expect(answerOf(b, 'headache')).toBe(3);
+    const days = [day('2026-11-26'), day('2026-11-27'), day('2026-11-28'), day('2026-11-29')];
+    mergeCheckIns(days, [a, b]);
+    const by = new Map(days.map((d) => [d.date, d]));
+    const out = (id: string, d: string) => OUTCOMES.find((o) => o.id === id)!.value(by, d);
+    // Old wake-up headache is about the day before; a mid-morning one about that day.
+    expect(out('check_headache_next', '2026-11-26')).toBe(2);
+    expect(out('check_headache_next', '2026-11-29')).toBe(3);
+    expect(out('check_allergy_next', '2026-11-27')).toBe(1);
+    expect(out('check_allergy_next', '2026-11-29')).toBe(2);
+    // Charts read one series per item.
+    expect(days[1].f['check.allergy']).toBe(1);
+    expect(days[3].f['check.allergy']).toBe(2);
+    expect(days[3].f['check.headache']).toBe(3);
   });
 
   it('reads a midday allergy answer as about that same day', () => {

@@ -1,11 +1,13 @@
 package app.healthdash
 
 // The Check-ins tab, as in the web app (src/data/checkins.ts): one row per day,
-// a column per question and part of the day ("Mood" in the morning, "Mood
-// evening" later), plus Time / Midday time / Evening time, Tags and Note.
+// a column per question and part of the day ("Mood" at wake up, "Headache
+// mid-morning" or "Mood evening" later), plus Time / Mid-morning time / Midday
+// time / Evening time, Tags and Note. "morning" is the wake-up check-in.
 // Which questions are asked comes from checkin_items and checkin_when.
 object CheckIns {
     const val TAB = "Check-ins"
+    const val MM_TIME = "Mid-morning time"
     const val MID_TIME = "Midday time"
     const val EVE_TIME = "Evening time"
 
@@ -26,7 +28,7 @@ object CheckIns {
         Item("headache", "Headache", 1, 5, "None", "Bad"),
     )
 
-    const val DEFAULT_WHEN = "Sleep felt: morning; Mood: morning + evening; Stool: midday; Headache: morning; Day tags: evening; Everything else: evening"
+    const val DEFAULT_WHEN = "Sleep felt: wake up; Mood: wake up + evening; Headache: mid-morning; Allergy: mid-morning; Stool: midday; Day tags: evening; Everything else: evening"
 
     fun slug(s: String) = s.lowercase().replace(Regex("""\(.*?\)"""), "").trim().replace(Regex("[^a-z0-9]+"), "_").trim('_')
 
@@ -42,12 +44,21 @@ object CheckIns {
         return out
     }
 
-    val PARTS = listOf("morning", "midday", "evening")
+    val PARTS = listOf("morning", "mid_morning", "midday", "evening")
+
+    /** What each part is called on screen. */
+    fun label(part: String) = when (part) {
+        "morning" -> "Wake up"
+        "mid_morning" -> "Mid-morning"
+        "midday" -> "Midday"
+        else -> "Evening"
+    }
 
     private fun partWord(w: String): String? {
         val t = w.trim().lowercase()
         return when {
-            Regex("^(morning|am|wake|waking)").containsMatchIn(t) -> "morning"
+            Regex("^(mid[- ]?morning|late morning|morning tea)").containsMatchIn(t) -> "mid_morning"
+            Regex("^(morning|am|wake|waking|up\\b|early)").containsMatchIn(t) -> "morning"
             Regex("^(midday|mid-day|noon|lunch|middle|day)").containsMatchIn(t) -> "midday"
             Regex("^(evening|pm|night|bed|end)").containsMatchIn(t) -> "evening"
             else -> null
@@ -76,10 +87,11 @@ object CheckIns {
 
     fun itemsFor(items: List<Item>, w: When, part: String) = items.filter { (w.items[it.key] ?: w.rest).contains(part) }
 
-    /** Sheet column: the label in the morning, "Mood evening" later. */
-    fun header(it: Item, part: String) = if (part == "morning") it.label else "${it.label.replace(Regex("""\s*\(.*?\)"""), "")} $part"
+    /** Sheet column: the label at wake up, "Headache mid-morning" or "Mood evening" later. */
+    fun header(it: Item, part: String) = if (part == "morning") it.label else "${it.label.replace(Regex("""\s*\(.*?\)"""), "")} ${part.replace('_', '-')}"
 
     fun timeHeader(part: String) = when (part) {
+        "mid_morning" -> MM_TIME
         "midday" -> MID_TIME
         "evening" -> EVE_TIME
         else -> "Time"

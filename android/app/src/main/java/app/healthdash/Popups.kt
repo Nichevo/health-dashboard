@@ -432,7 +432,7 @@ class CheckInPopupActivity : PopupActivity() {
             finish()
             return
         }
-        title(if (part == "morning") "Morning check-in" else if (part == "midday") "Midday check-in" else "Evening check-in")
+        title("${CheckIns.label(part)} check-in")
         if (saved != null) note("$saved. Answer what you like and skip the rest.")
         val picks = items.map { item ->
             label(item.label.replace(" (Bristol)", " (Bristol 1 to 7)"))

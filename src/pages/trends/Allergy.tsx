@@ -6,7 +6,7 @@ import { ALLERGY_WORDS, allergyDays, byMonth, summarise } from '../../calc/aller
 import { Card } from './common';
 import { CheckInCard } from '../CheckIn';
 
-// Allergy: days with sneezing, runny nose, itchy eyes… from the midday check-in.
+// Allergy: days with sneezing, runny nose, itchy eyes… from the mid-morning check-in (midday on older days).
 // How many lately, the last 4 weeks day by day, each month, which symptoms, and
 // whether the antihistamine seems to be working (symptoms still there on the days it was taken).
 
@@ -26,7 +26,7 @@ export function AllergyTopic() {
   return (
     <div class="stack">
       <CheckInCard model={model} />
-      {!first && <div class="card muted">No allergy answers yet. It's asked in the midday check-in on Today, from 11:00: None, Mild, Moderate or Bad.</div>}
+      {!first && <div class="card muted">No allergy answers yet. It's asked in the mid-morning check-in on Today, from 9:00: None, Mild, Moderate or Bad.</div>}
       {first && (
         <>
           <div class="tiles three">
@@ -35,7 +35,7 @@ export function AllergyTopic() {
             <Tile label="Answered" value={`${last30.answered}`} sub="of the last 30 days" />
           </div>
 
-          <Card title="Last 4 weeks" note="Each square is a day's midday answer. A dot underneath means an antihistamine was ticked that day.">
+          <Card title="Last 4 weeks" note="Each square is that day's answer (mid-morning, or midday on older days). A dot underneath means an antihistamine was ticked that day.">
             <div class="allergy-grid" role="img" aria-label={`Allergy each day for the last 4 weeks: ${grid.filter((d) => (d.level ?? 0) > 0).length} days with symptoms`}>
               {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((w, i) => <span key={`h${i}`} class="allergy-dow" aria-hidden="true">{w}</span>)}
               {Array.from({ length: lead }, (_, i) => <span key={`b${i}`} aria-hidden="true" />)}
@@ -53,12 +53,12 @@ export function AllergyTopic() {
             </div>
           </Card>
 
-          <Card title="Is the antihistamine working?" note="Antihistamine days in the last year that have a midday answer. If you took one and still ticked symptoms, it likely didn't do the job that day.">
+          <Card title="Is the antihistamine working?" note="Antihistamine days in the last year that have an allergy answer. If you took one and still ticked symptoms, it likely didn't do the job that day.">
             {yearSum.antiStill + yearSum.antiClear === 0 ? (
               <div class="small muted">No antihistamine days with an allergy answer yet. Tick it in the check-in (Mild or worse) or in your supplements.</div>
             ) : (
               <div class="stack" style={{ gap: '6px' }}>
-                <div><b>{yearSum.antiClear}</b> of {yearSum.antiStill + yearSum.antiClear} days clear by midday · <b>{yearSum.antiStill}</b> still with symptoms</div>
+                <div><b>{yearSum.antiClear}</b> of {yearSum.antiStill + yearSum.antiClear} days clear · <b>{yearSum.antiStill}</b> still with symptoms</div>
                 <div class="allergy-split" aria-hidden="true">
                   <span class="clear" style={{ flex: yearSum.antiClear }} />
                   <span class="still" style={{ flex: yearSum.antiStill }} />
