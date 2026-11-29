@@ -5,12 +5,14 @@ import { SeriesChart } from '../../ui/SeriesChart';
 import { Tile } from '../../ui/Tile';
 import { fmt, shortDate, signed, tone } from '../../ui/format';
 import { Card, dayX, xDate } from './common';
+import { Calendar, ViewSwitch, useCalendarView } from '../../ui/Calendar';
 
 const shift = (a: number | null, b: number | null) => (a != null && b != null ? Math.round(a - b) : null);
 const shiftText = (m: number | null) => (m == null ? '' : m === 0 ? 'about the same' : `${Math.abs(m)} min ${m < 0 ? 'earlier' : 'later'}`);
 
 export function FastingTopic() {
   const { model } = useApp();
+  const [cal, setCal] = useCalendarView('fasting');
   if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
   if (!model.cols.fields.fastHours) return <div class="card muted">No "Fast hours" column found in the Tracking tab.</div>;
   const s = model.settings;
@@ -23,6 +25,10 @@ export function FastingTopic() {
   const nights = lastMealNights(model.days, model.oura.byDate, addDays(today, -180));
   const change = h.avg != null && h.prev != null ? h.avg - h.prev : null;
   const lm = shift(h.lastMeal, h.lastMealPrev);
+  // Fast hours per day: the Fasts tab where it has them, else the Tracking column.
+  const fastCal = new Map<string, number>();
+  for (const d of model.days) { const v = d.f.fastHours; if (typeof v === 'number' && d.date >= addDays(today, -371)) fastCal.set(d.date, v); }
+  for (const [d, v] of model.fastDaily) if (d >= addDays(today, -371)) fastCal.set(d, v);
 
   return (
     <>
@@ -33,8 +39,8 @@ export function FastingTopic() {
         <Tile label="Typical break-fast" value={clock(h.breakFast)} sub={shiftText(shift(h.breakFast, h.breakFastPrev))} />
       </div>
 
-      <Card title="Average fast each week" note={`Last 26 weeks. Faded weeks have under 4 fasts. Dashed line is your ${goal} h goal (set in Settings). Each fast counts on the day it ended.`}>
-        <SeriesChart
+      <Card title={cal ? 'Fasting, day by day' : 'Average fast each week'} right={<ViewSwitch calendar={cal} set={setCal} />} note={cal ? `Hours fasted each day against your ${goal} h goal. Long fasts are split across the days they ran.` : `Last 26 weeks. Faded weeks have under 4 fasts. Dashed line is your ${goal} h goal (set in Settings). Each fast counts on the day it ended.`}>
+        {cal ? <Calendar label="Fasting calendar" values={fastCal} mode={{ kind: 'target', target: goal }} today={today} unit="h" format={(n) => n.toFixed(1)} /> : <SeriesChart
           label="Average fast per week"
           series={[{ name: 'Average fast', tone: 's1', kind: 'bars', points: recent.filter((w) => w.avg != null).map((w) => ({ x: dayX(w.week), y: w.avg!, faded: w.fasts < 4 })) }]}
           yLines={[{ y: goal }]}
@@ -44,7 +50,7 @@ export function FastingTopic() {
           unit="h"
           zero
           height={190}
-        />
+        />}
       </Card>
 
       <div class="two-col">
