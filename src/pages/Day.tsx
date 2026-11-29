@@ -86,7 +86,7 @@ export function DayPage({ date: raw }: { date?: string }) {
       {!model && <div class="card muted">Your sheet hasn't loaded yet.</div>}
       {v && (
         <>
-          {(v.event || v.checkin?.tags.length) && (
+          {(v.event || (v.checkin?.tags.length ?? 0) > 0) && (
             <div class="chips">
               {v.event && <span class="status-pill warn">{v.event}</span>}
               {v.checkin?.tags.map((t) => <span key={t} class="status-pill">{t}</span>)}
