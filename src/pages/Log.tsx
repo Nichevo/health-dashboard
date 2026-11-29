@@ -182,6 +182,7 @@ export function LogPage({ date: param }: { date?: string }) {
           <button class="btn" aria-label="Next day" disabled={date >= today} onClick={() => go(addDays(date, 1))}>›</button>
         </div>
       </div>
+      <a class="small" href={`#/day/${date}`} style={{ fontWeight: 600, alignSelf: 'flex-end' }}>See the whole day ›</a>
       <StatusBar />
       <LogForm date={date} />
       <LifeEventsCard date={date} />

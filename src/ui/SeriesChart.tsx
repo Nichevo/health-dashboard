@@ -40,11 +40,13 @@ interface Props {
   xDates?: boolean;
   /** "Your normal" band behind one series (see calc/normal.ts); that series' points outside it are ringed. */
   normal?: { of: string; band: BandPoint[]; better?: 'high' | 'low' };
+  /** x values are single days: offer "Open this day" for the tapped day. */
+  dayLink?: boolean;
 }
 
 const PAD = { l: 40, r: 10, t: 12, b: 22 };
 
-export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n) => String(Math.round(n * 10) / 10), unit = '', yLines = [], xLines = [], zero, stack, bands = [], xDates, normal }: Props) {
+export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n) => String(Math.round(n * 10) / 10), unit = '', yLines = [], xLines = [], zero, stack, bands = [], xDates, normal, dayLink }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
@@ -211,6 +213,7 @@ export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n
           const b = geo.bandAt.get(hx);
           return b ? <span class="muted"> · usual {yFormat(b.lo)}–{yFormat(b.hi)}</span> : null;
         })()}
+        {dayLink && <a class="open-day" href={`#/day/${serialToIso(hx)}`}>Open this day ›</a>}
       </div>
     </div>
   );

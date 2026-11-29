@@ -38,6 +38,7 @@ export function NormalChart({ label, name, history, from, daily, per, better, un
         yFormat={format}
         unit={unit}
         height={height}
+        dayLink={daily}
       />
       <Legend items={[{ name: daily ? `Each ${per}` : 'Weekly average', tone, kind: daily ? 'line' : 'line' }, { name: 'Your usual range', tone, kind: 'normal' }]} />
       <div class="small muted" style={{ marginTop: '6px' }}>{normalNote(daily ? per : 'week')}</div>

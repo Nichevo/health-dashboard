@@ -194,7 +194,7 @@ function WeightTopic() {
         <div class="two-col">
           <div class="card">
             <h2>BMI by week</h2>
-            <LineChart label="Weekly BMI" points={bmiWeeks.filter((b) => b.week >= from).map((b, i, arr) => ({ date: b.week, line: b.bmi, breakBefore: i > 0 && addDays(arr[i - 1].week, 35) < b.week }))} goal={25} zones={BMI_ZONES} format={(n) => n.toFixed(1)} height={200} />
+            <LineChart dayLink={false} label="Weekly BMI" points={bmiWeeks.filter((b) => b.week >= from).map((b, i, arr) => ({ date: b.week, line: b.bmi, breakBefore: i > 0 && addDays(arr[i - 1].week, 35) < b.week }))} goal={25} zones={BMI_ZONES} format={(n) => n.toFixed(1)} height={200} />
             <div class="small muted">Shading shows the standard adult BMI ranges: under 18.5 underweight, 18.5 to 25 healthy, 25 to 30 overweight, then obese classes I to III. The dashed line is BMI 25. BMI can't tell fat from muscle, so read it alongside body fat.</div>
           </div>
           <div class="stack">

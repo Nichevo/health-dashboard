@@ -112,6 +112,7 @@ export function ActivityTopic() {
             unit="min"
             zero
             height={180}
+            dayLink={range.daily}
           />
         </Card>
         <Card title={`Steps by ${per}`} note={`Steps a day; dashed line is ${fmt(targets.steps, 0)}.`}>
@@ -123,6 +124,7 @@ export function ActivityTopic() {
             xDates
             yFormat={(n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : n.toFixed(0))}
             height={180}
+            dayLink={range.daily}
           />
         </Card>
       </div>

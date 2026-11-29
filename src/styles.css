@@ -846,3 +846,25 @@ ul.plan-lines li { display: grid; grid-template-columns: 28px minmax(0, 1fr); ga
 .new-card { border-color: var(--accent-faint); background: var(--accent-soft); display: flex; flex-direction: column; gap: 8px; }
 .new-card .new-row { display: block; color: inherit; text-decoration: none; padding-top: 8px; border-top: 1px solid var(--line); }
 .new-card .new-row:first-of-type { border-top: 0; padding-top: 0; }
+
+/* One-day view (#/day/<date>). */
+.seg .seg-link { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; min-width: 44px; padding: 0 10px; border-radius: 8px; color: var(--ink); font-weight: 600; font-size: 13px; text-decoration: none; }
+.seg .seg-link.off { color: var(--muted); opacity: 0.4; }
+.day-strip .lane-label { fill: var(--ink); font-size: 12px; }
+.day-strip .lane-line { stroke: var(--grid); }
+.day-strip .now-line { stroke: var(--goal); stroke-dasharray: 3 3; }
+.day-strip .lane-bar.sleep.sleep { fill: var(--sleep-ring); }
+.day-strip .lane-bar.sleep.bed { fill: var(--sleep-light); }
+.day-strip .lane-bar.eat.eat { fill: var(--fast-ring); }
+.day-strip .lane-bar.eat.fast { fill: var(--fast-light); }
+.day-strip .lane-bar.move { fill: var(--good); }
+.day-strip .lane-mark { stroke: var(--card); stroke-width: 1.5; }
+.day-strip .lane-mark.drinks.water { fill: var(--accent-faint); }
+.day-strip .lane-mark.drinks.caffeine { fill: var(--stool); }
+.day-strip .lane-mark.drinks.alcohol { fill: var(--bad); }
+.day-strip .lane-mark.supps { fill: var(--sleep); }
+.day-strip .lane-mark.checkin { fill: var(--card); stroke: var(--accent); stroke-width: 2; }
+.day-groups { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.day-nums td { padding: 5px 0; }
+.day-nums td.num { text-align: right; white-space: nowrap; }
+a.open-day { font-weight: 600; margin-left: 6px; }

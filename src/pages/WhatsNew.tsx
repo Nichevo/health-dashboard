@@ -17,6 +17,14 @@ export const NEW_THINGS: NewThing[] = [
     href: '#/trends/heart',
     link: 'See heart, night by night',
   },
+  {
+    id: 'one-day',
+    date: '2026-11-30',
+    title: 'One day, everything',
+    text: 'Any day on one page: sleep, eating, drinks, supplements, walks and check-ins on a 24-hour strip, then that day\'s numbers. Tap "Open this day" under a chart, or "See the whole day" in Track.',
+    href: '#/day',
+    link: 'Open today',
+  },
 ];
 
 const SHOW_DAYS = 21;

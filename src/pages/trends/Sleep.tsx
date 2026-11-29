@@ -61,6 +61,7 @@ export function SleepTopic() {
             series={[{ name: 'Score', tone: 's1', kind: 'line', points: chartPoints, gap: range.daily ? 2 : 14, withDots: range.daily }]}
             yLines={[{ y: 80 }]}
             normal={{ of: 'Score', band: scoreBand, better: 'high' }}
+            dayLink={range.daily}
             bands={eventBands(model.lifeEvents)}
             xFormat={xDate}
             xDates

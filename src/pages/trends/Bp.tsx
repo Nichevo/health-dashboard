@@ -68,6 +68,7 @@ export function BpTopic() {
             xDates
           yFormat={(n) => n.toFixed(0)}
           height={220}
+          dayLink
         />
         <Legend items={[{ name: 'Top (systolic)', tone: 's1', kind: 'dot' }, { name: 'Bottom (diastolic)', tone: 's3', kind: 'dot' }, { name: 'Evening', tone: 's1', kind: 'open' }]} />
       </Card>

@@ -22,6 +22,8 @@ interface Props {
   bands?: Band[];
   /** Shaded value ranges across the whole chart, such as BMI categories. */
   zones?: Zone[];
+  /** Offer "Open this day" for the tapped point (off for weekly points). */
+  dayLink?: boolean;
 }
 
 export interface Zone {
@@ -41,7 +43,7 @@ export interface Band {
 const PAD = { l: 36, r: 10, t: 10, b: 22 };
 
 /** Dots plus a line with gaps, an optional dashed goal, and tap/hover to read values. */
-export function LineChart({ points, goal, height = 220, unit = '', label, format = (n) => n.toFixed(1), bands = [], zones = [] }: Props) {
+export function LineChart({ points, goal, height = 220, unit = '', label, format = (n) => n.toFixed(1), bands = [], zones = [], dayLink = true }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -164,6 +166,7 @@ export function LineChart({ points, goal, height = 220, unit = '', label, format
             <b>{shortDate(h.date)}{geo.x1 - geo.x0 > 300 ? ` ${h.date.slice(0, 4)}` : ''}</b>
             {h.dot != null && <> · {format(h.dot)}{unit && ` ${unit}`}</>}
             {h.line != null && <span class="muted"> · avg {format(h.line)}</span>}
+            {dayLink && <a class="open-day" href={`#/day/${h.date}`}>Open this day ›</a>}
           </span>
         )}
       </div>
