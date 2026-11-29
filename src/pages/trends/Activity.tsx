@@ -7,6 +7,7 @@ import { mean } from '../../calc/stats';
 import { SeriesChart } from '../../ui/SeriesChart';
 import { Tile } from '../../ui/Tile';
 import { fmt, shortDate, signed } from '../../ui/format';
+import { Calendar, ViewSwitch, useCalendarView } from '../../ui/Calendar';
 import { Card, Meter, NoOura, RangePicker, dayX, useChartRange, xDate } from './common';
 
 const DAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -15,6 +16,7 @@ export function ActivityTopic() {
   const { model } = useApp();
   const [weekBack, setWeekBack] = useState(0);
   const range = useChartRange('6M');
+  const [cal, setCal] = useCalendarView('walking');
   if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
   if (!model.oura.days.length && !model.oura.workouts.length) return <NoOura />;
   const s = model.settings;
@@ -53,6 +55,8 @@ export function ActivityTopic() {
     ? daily.filter((d) => d.steps != null).map((d) => ({ x: dayX(d.date), y: d.steps! }))
     : weeks.filter((w) => w.steps != null).map((w) => ({ x: dayX(w.week), y: w.steps! }));
   const per = range.daily ? 'day' : 'week';
+  // Walking for the calendar: every day Oura synced, a year back.
+  const walkCal = new Map(activityDays(model.oura.byDate, walks, model.byDate, addDays(today, -371), yesterday, targets).filter((d) => model.oura.byDate.has(d.date) || d.walkMin > 0).map((d) => [d.date, d.walkMin]));
   const ws = walkSleep(model.oura.byDate, walks, evening, s.baselineStart ?? addDays(today, -120), addDays(today, -2));
 
   const cell = (d: ActivityDay | null, hit: (d: ActivityDay) => Hit, text: (d: ActivityDay) => string) => {
@@ -101,8 +105,8 @@ export function ActivityTopic() {
         <RangePicker id={range.id} setId={range.setId} />
       </div>
       <div class="two-col">
-        <Card title={`Walking by ${per}`} note={range.daily ? `Minutes each day; dashed line is your ${targets.walkMin} min target.` : `Minutes a day; dashed line is your ${targets.walkMin} min target. Faded weeks have under 4 days of data.`}>
-          <SeriesChart
+        <Card title={cal ? 'Walking, day by day' : `Walking by ${per}`} right={<ViewSwitch calendar={cal} set={setCal} />} note={cal ? `Minutes walked each day against your ${targets.walkMin} min target.` : range.daily ? `Minutes each day; dashed line is your ${targets.walkMin} min target.` : `Minutes a day; dashed line is your ${targets.walkMin} min target. Faded weeks have under 4 days of data.`}>
+          {cal ? <Calendar label="Walking calendar" values={walkCal} mode={{ kind: 'target', target: targets.walkMin }} today={today} unit="min" /> : <SeriesChart
             label={`Walking minutes a day by ${per}`}
             series={[{ name: 'Walking', tone: 's1', kind: 'bars', points: walkPoints }]}
             yLines={[{ y: targets.walkMin }]}
@@ -113,7 +117,7 @@ export function ActivityTopic() {
             zero
             height={180}
             dayLink={range.daily}
-          />
+          />}
         </Card>
         <Card title={`Steps by ${per}`} note={`Steps a day; dashed line is ${fmt(targets.steps, 0)}.`}>
           <SeriesChart

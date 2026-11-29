@@ -6,6 +6,7 @@ import { Tile } from '../../ui/Tile';
 import { fmt, monthYear, signed, tone } from '../../ui/format';
 import { Card, NoOura, RangePicker, dayX, useChartRange, xMonth } from './common';
 import { NormalChart } from './NormalChart';
+import { Calendar, ViewSwitch, serialMap, useCalendarView } from '../../ui/Calendar';
 import { eventBands } from '../../ui/bands';
 import { isoToSerial } from '../../data/dates';
 
@@ -19,6 +20,7 @@ function curveSeries(curves: KetoCurve[]): Series[] {
 export function HeartTopic() {
   const { model } = useApp();
   const range = useChartRange('3M');
+  const [cal, setCal] = useCalendarView('heart-nights');
   if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
   const days = model.oura.days;
   if (!days.length) return <NoOura />;
@@ -54,15 +56,15 @@ export function HeartTopic() {
         <Tile label="Days into the restart" value={latest ? String(Math.max(0, daysBetween(latest, today))) : '–'} sub={latest ? `since ${monthYear(latest)}` : 'Add keto starts in Settings'} />
       </div>
 
-      <Card title={range.daily ? 'Night by night' : 'Week by week'} right={<RangePicker id={range.id} setId={range.setId} />}>
+      <Card title={cal || range.daily ? 'Night by night' : 'Week by week'} right={<div class="card-controls"><ViewSwitch calendar={cal} set={setCal} />{!cal && <RangePicker id={range.id} setId={range.setId} />}</div>} note={cal ? 'Each night against the 60 nights before it. Tap a square to read it.' : undefined}>
         <div class="two-col">
           <div>
             <div class="small" style={{ fontWeight: 600, marginBottom: '4px' }}>Overnight HRV</div>
-            <NormalChart label="Overnight HRV with your usual range" name="HRV" history={nightly((d) => d.hrv)} from={rangeFrom} daily={range.daily} per="night" better="high" unit="ms" bands={lifeBands} />
+            {cal ? <Calendar label="Overnight HRV calendar" values={serialMap(nightly((d) => d.hrv))} mode={{ kind: 'normal', better: 'high' }} today={today} unit="ms" /> : <NormalChart label="Overnight HRV with your usual range" name="HRV" history={nightly((d) => d.hrv)} from={rangeFrom} daily={range.daily} per="night" better="high" unit="ms" bands={lifeBands} />}
           </div>
           <div>
             <div class="small" style={{ fontWeight: 600, marginBottom: '4px' }}>Lowest overnight heart rate</div>
-            <NormalChart label="Lowest overnight heart rate with your usual range" name="Lowest HR" history={nightly((d) => d.lowestHr)} from={rangeFrom} daily={range.daily} per="night" better="low" unit="bpm" tone="s3" bands={lifeBands} />
+            {cal ? <Calendar label="Lowest overnight heart rate calendar" values={serialMap(nightly((d) => d.lowestHr))} mode={{ kind: 'normal', better: 'low' }} today={today} unit="bpm" /> : <NormalChart label="Lowest overnight heart rate with your usual range" name="Lowest HR" history={nightly((d) => d.lowestHr)} from={rangeFrom} daily={range.daily} per="night" better="low" unit="bpm" tone="s3" bands={lifeBands} />}
           </div>
         </div>
       </Card>

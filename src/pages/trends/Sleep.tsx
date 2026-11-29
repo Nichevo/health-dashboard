@@ -8,12 +8,14 @@ import { fmt, shortDate } from '../../ui/format';
 import { Card, CompareTable, NoOura, RangePicker, dayX, normalNote, useChartRange, xDate } from './common';
 import { eventBands } from '../../ui/bands';
 import { CutoffSleepCard } from './CutoffSleep';
+import { Calendar, ViewSwitch, serialMap, useCalendarView } from '../../ui/Calendar';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export function SleepTopic() {
   const { model } = useApp();
   const range = useChartRange('6M');
+  const [cal, setCal] = useCalendarView('sleep-score');
   if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
   const days = model.oura.days;
   if (!days.length) return <NoOura />;
@@ -52,11 +54,11 @@ export function SleepTopic() {
 
       <div class="two-col">
         <Card
-          title={range.daily ? 'Nightly sleep score' : 'Weekly sleep score'}
-          right={<RangePicker id={range.id} setId={range.setId} />}
-          note={`${range.daily ? 'Each night.' : 'Weekly average, weeks with 4+ nights.'} Dashed line at 80. ${normalNote(range.daily ? 'night' : 'week')}`}
+          title={cal ? 'Sleep score, day by day' : range.daily ? 'Nightly sleep score' : 'Weekly sleep score'}
+          right={<div class="card-controls"><ViewSwitch calendar={cal} set={setCal} />{!cal && <RangePicker id={range.id} setId={range.setId} />}</div>}
+          note={cal ? 'Each night against the 60 nights before it. Tap a square to read it.' : `${range.daily ? 'Each night.' : 'Weekly average, weeks with 4+ nights.'} Dashed line at 80. ${normalNote(range.daily ? 'night' : 'week')}`}
         >
-          <SeriesChart
+          {cal ? <Calendar label="Sleep score calendar" values={serialMap(allNightly)} mode={{ kind: 'normal', better: 'high' }} today={today} /> : <SeriesChart
             label={range.daily ? 'Nightly sleep score' : 'Weekly average sleep score'}
             series={[{ name: 'Score', tone: 's1', kind: 'line', points: chartPoints, gap: range.daily ? 2 : 14, withDots: range.daily }]}
             yLines={[{ y: 80 }]}
@@ -66,7 +68,7 @@ export function SleepTopic() {
             xFormat={xDate}
             xDates
             yFormat={(n) => n.toFixed(0)}
-          />
+          />}
         </Card>
         <Card title="Sleep by night of the week" note="Last 26 weeks, by the night sleep started. The two shortest are dark.">
           <SeriesChart

@@ -25,6 +25,14 @@ export const NEW_THINGS: NewThing[] = [
     href: '#/day',
     link: 'Open today',
   },
+  {
+    id: 'calendar',
+    date: '2026-11-30',
+    title: 'Calendar view',
+    text: 'Sleep score, night-by-night heart, walking and fasting cards have a Chart / Calendar switch: a square per day, coloured against your usual or your target. Tap a square to open that day.',
+    href: '#/trends/sleep',
+    link: 'See the sleep calendar',
+  },
 ];
 
 const SHOW_DAYS = 21;
