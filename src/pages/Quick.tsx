@@ -3,6 +3,7 @@ import { useApp } from '../state';
 import { todayIso } from '../data/dates';
 import { nowSerial, runningFast, timeOf } from '../data/fasts';
 import type { Model } from '../data/store';
+import type { Part } from '../data/checkins';
 import { strengthLevels } from '../calc/exerciseModel';
 import { BUILT_IN } from '../calc/exercises';
 import { CheckInForm } from './CheckIn';
@@ -37,10 +38,12 @@ function QuickDrink({ model, name }: { model: Model; name: string }) {
 }
 
 // Quick add, opened from the home-screen shortcuts (long-press the app icon):
-// #/quick/fast-start, #/quick/fast-end, #/quick/strength, #/quick/meal, #/quick/checkin,
+// #/quick/fast-start, #/quick/fast-end, #/quick/strength, #/quick/meal, #/quick/checkin[/part],
 // #/quick/water, #/quick/coffee.
 
 const WAIT_S = 4;
+
+const isPart = (p?: string): p is Part => p === 'morning' || p === 'mid_morning' || p === 'midday' || p === 'evening';
 
 /** Start or end a fast after a short countdown, so a mistaken tap can be cancelled. */
 function QuickFast({ model, end }: { model: Model; end: boolean }) {
@@ -200,7 +203,7 @@ function QuickMeal({ model }: { model: Model }) {
   );
 }
 
-export function QuickPage({ sub }: { sub?: string }) {
+export function QuickPage({ sub, arg }: { sub?: string; arg?: string }) {
   const { model } = useApp();
   return (
     <div class="page">
@@ -212,7 +215,7 @@ export function QuickPage({ sub }: { sub?: string }) {
         : sub === 'meal' ? <QuickMeal model={model} />
         : sub === 'water' ? <QuickDrink model={model} name="Water" />
         : sub === 'coffee' ? <QuickDrink model={model} name="Coffee" />
-        : sub === 'checkin' ? <div class="card"><CheckInForm model={model} date={todayIso()} onSaved={() => { location.hash = '#/today'; }} /></div>
+        : sub === 'checkin' ? <div class="card"><CheckInForm model={model} date={todayIso()} part={isPart(arg) ? arg : undefined} onSaved={() => { location.hash = '#/today'; }} /></div>
         : (
           <div class="card stack">
             <a class="btn block" href="#/quick/fast-start">Start fast</a>
