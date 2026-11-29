@@ -59,6 +59,7 @@ export interface Settings {
     suppLog: string;
     suppBottles: string;
     glucose: string;
+    glucoseReadings: string;
     foodDaily: string;
     foodEntries: string;
     foodFeed: string;
@@ -231,6 +232,7 @@ export function parseSettings(rows: unknown[][]): Settings {
       suppLog: raw['tab.supplement_log'] || 'Supplement log',
       suppBottles: raw['tab.supplement_bottles'] || 'Supplement bottles',
       glucose: raw['tab.glucose'] || 'Ottai Glucose',
+      glucoseReadings: raw['tab.glucose_readings'] || 'Glucose readings',
       foodDaily: raw['tab.fatsecret_daily'] || 'FatSecret Daily',
       foodEntries: raw['tab.fatsecret_entries'] || 'FatSecret Entries',
       foodFeed: raw['tab.food_feed'] || 'Dashboard feed',
