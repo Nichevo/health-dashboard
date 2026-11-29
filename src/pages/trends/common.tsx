@@ -97,3 +97,10 @@ export function Meter({ label, source, value, target, unit, done }: { label: str
 export const NoOura = () => (
   <div class="card muted">No Oura data found. The app reads the "Oura Daily" and "Oura Workouts" tabs; if yours are named differently, add <code>tab.oura_daily</code> or <code>tab.oura_workouts</code> rows to the Settings tab.</div>
 );
+
+/** The one wording used under every chart with a "your normal" band. */
+export function normalNote(per: 'night' | 'day' | 'week' | 'morning') {
+  return per === 'week'
+    ? 'Shaded: your usual range, the middle 80% of the 26 weeks before each week.'
+    : `Shaded: your usual range, the middle 80% of the 60 days before each ${per}. Ringed ${per === 'night' ? 'nights' : per === 'morning' ? 'mornings' : 'days'} were outside it.`;
+}

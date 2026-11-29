@@ -1,0 +1,57 @@
+import { useState } from 'preact/hooks';
+import { daysBetween, type IsoDate } from '../data/dates';
+
+// "New in the app": each new way of looking at your data is listed once at the
+// top of Insights, with a direct link, so it doesn't get lost. An item goes
+// once you've opened it, after "Got it", or three weeks after it arrived.
+// Which items you've seen is kept on this device only.
+
+export interface NewThing { id: string; date: IsoDate; title: string; text: string; href: string; link: string }
+
+export const NEW_THINGS: NewThing[] = [
+  {
+    id: 'normal-band',
+    date: '2026-11-30',
+    title: 'Your usual range on charts',
+    text: "Sleep score, overnight HRV and lowest heart rate now shade the range that's normal for you, and ring nights outside it. The Sleep tile says if last night was usual.",
+    href: '#/trends/heart',
+    link: 'See heart, night by night',
+  },
+];
+
+const SHOW_DAYS = 21;
+const KEY = 'hd.seenNew';
+
+function loadSeen(): string[] {
+  try { return JSON.parse(localStorage.getItem(KEY) ?? '[]') as string[]; } catch { return []; }
+}
+function saveSeen(ids: string[]) {
+  try { localStorage.setItem(KEY, JSON.stringify(ids)); } catch { /* storage off: shows again next time */ }
+}
+
+export function unseenNew(today: IsoDate, seen = loadSeen()): NewThing[] {
+  return NEW_THINGS.filter((n) => !seen.includes(n.id) && n.date <= today && daysBetween(n.date, today) < SHOW_DAYS);
+}
+
+export function WhatsNewCard({ today }: { today: IsoDate }) {
+  const [seen, setSeen] = useState(loadSeen);
+  const items = unseenNew(today, seen);
+  if (!items.length) return null;
+  const mark = (ids: string[]) => {
+    const next = [...new Set([...seen, ...ids])];
+    saveSeen(next);
+    setSeen(next);
+  };
+  return (
+    <div class="card new-card">
+      <div class="between"><b>New in the app</b><button class="btn small-btn" onClick={() => mark(items.map((i) => i.id))}>Got it</button></div>
+      {items.map((n) => (
+        <a key={n.id} class="new-row" href={n.href} onClick={() => mark([n.id])}>
+          <div style={{ fontWeight: 600 }}>{n.title}</div>
+          <div class="small muted">{n.text}</div>
+          <div class="small" style={{ fontWeight: 600, marginTop: '2px' }}>{n.link} ›</div>
+        </a>
+      ))}
+    </div>
+  );
+}
