@@ -41,6 +41,14 @@ export const NEW_THINGS: NewThing[] = [
     href: '#/trends/sleep',
     link: 'See your timing',
   },
+  {
+    id: 'evidence',
+    date: '2026-11-30',
+    title: 'The days behind a finding',
+    text: 'Open any finding and tap "Show the days": every day of the last year as a dot, with and without the habit, and whether the effect shows the same day or a few days later.',
+    href: '#/tests',
+    link: 'Open your findings',
+  },
 ];
 
 const SHOW_DAYS = 21;

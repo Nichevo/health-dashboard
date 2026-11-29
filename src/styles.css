@@ -893,3 +893,17 @@ a.open-day { font-weight: 600; margin-left: 6px; }
 .tbar.eat, .tkey.eat { fill: var(--fast-ring); background: var(--fast-ring); }
 .tbar.walk, .tkey.walk { fill: var(--good); background: var(--good); }
 .legend i.tkey { width: 12px; height: 8px; border-radius: 2px; }
+
+/* The days behind a finding (pages/Evidence.tsx). */
+.evidence-card summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.evidence-card summary::-webkit-details-marker { display: none; }
+.evidence-card summary::after { content: '›'; margin-left: auto; color: var(--muted); transform: rotate(90deg); }
+.evidence-card[open] summary::after { transform: rotate(-90deg); }
+.chart.evidence .lane-label { fill: var(--ink); font-size: 12px; }
+.edot.on { fill: var(--goal); opacity: 0.7; }
+.edot.off { fill: var(--accent); opacity: 0.45; }
+.edot.picked { stroke: var(--ink); stroke-width: 1.5; opacity: 1; }
+.emedian { stroke: var(--ink); stroke-width: 2.5; }
+.lagbar.good { fill: var(--good); }
+.lagbar.bad { fill: var(--goal); }
+.lagbar.found { stroke: var(--ink); stroke-width: 1.5; }
