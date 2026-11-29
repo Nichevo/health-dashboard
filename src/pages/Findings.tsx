@@ -15,6 +15,7 @@ import { OUTCOMES } from '../calc/testEngine';
 import { fmt, shortDate, signed } from '../ui/format';
 import { AnswerText, historyAnswer, sourceLabel } from './testViews';
 import { findingName, habitsFor, useFindings } from './useFindings';
+import { EvidenceCard } from './Evidence';
 
 // The Findings tab: natural tests the app runs by itself, combinations you
 // watch, history questions, and an archive where nothing is lost.
@@ -541,6 +542,7 @@ export function FindingDetail({ k }: { k: string }) {
             <div class="small muted">Gap is trend-adjusted: each day against your own 28 days before. Worth is how many separate days they count as.{f.kind === 'later' ? ' Only days with nothing done since count, so a habit done in runs doesn’t just repeat its same-day effect.' : ' A focused test on this habit and outcome adds its own row.'}</div>
           </>}
       </div>
+      {!focus && (plain || f.kind === 'later') && <EvidenceCard f={f} p={p} />}
       {f.kind === 'buildup' && <BuildUpChart f={f} p={p} />}
       {dose && <DoseCard f={f} bins={dose} />}
       {cuts.length >= 3 && <CutoffCard f={f} cuts={cuts} />}
