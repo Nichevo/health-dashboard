@@ -662,6 +662,9 @@ ul.plan-lines li { display: grid; grid-template-columns: 28px minmax(0, 1fr); ga
 .nav .right-now a.rn-box.between { flex-direction: row; align-items: center; justify-content: space-between; }
 .nav .right-now a.rn-row { display: flex; align-items: center; gap: 8px; min-height: 34px; font-size: 13px; }
 .rn-row .todo-dot { width: 18px; height: 18px; }
+.rn-group { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); padding: 8px 0 0; }
+.nav .right-now a.rn-later { opacity: .7; }
+.nav .nav-now { flex: none; }
 .nav .right-now .heads-up a { display: flex; justify-content: space-between; }
 
 /* Side effects on a focused test's card */

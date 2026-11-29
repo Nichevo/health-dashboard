@@ -131,13 +131,17 @@ export function RightNow() {
   if (!model) return null;
   const today = todayIso();
   const now = new Date();
-  const all0 = todayTodo(model, today, now.getHours(), now.getHours() * 60 + now.getMinutes());
-  const items = all0.filter((i) => !i.uncounted && i.action !== 'supps' && !(i.later && !i.done));
-  const suppRows = all0.filter((i) => i.action === 'supps');
-  const suppNowRow = suppRows.find((i) => !i.done && !i.later) ?? suppRows.find((i) => !i.done) ?? suppRows[suppRows.length - 1];
-  const supps = suppNowRow ? { ...suppNowRow, detail: `${suppNowRow.label.replace('Supplements · ', '')}: ${suppNowRow.detail}` } : undefined;
+  const hour = now.getHours();
+  const all = todayTodo(model, today, hour, hour * 60 + now.getMinutes());
   const water = quickWater(model, app);
-  const { done, total } = doneCount([...items, ...suppRows]);
+  const { done, total } = doneCount(all);
+  // Every To do row, grouped like Today, so each one can be tapped from here.
+  const groups = (['morning', 'day', 'evening'] as TodoWhen[]).map((w) => ({ w, rows: all.filter((i) => (i.when ?? 'day') === w) })).filter((g) => g.rows.length);
+  const hrefOf = (it: TodoItem) =>
+    it.action === 'checkin' ? `#/quick/checkin${it.part ? `/${it.part}` : ''}`
+    : it.action === 'supps' ? '#/supplements'
+    : it.action === 'review' ? '#/today'
+    : it.href ?? '#/today';
   return (
     <div class="right-now" aria-label="Right now">
       <div class="right-now-label">Right now</div>
@@ -145,20 +149,21 @@ export function RightNow() {
       <MiniFast model={model} />
       <div class="rn-box">
         <div class="between small" style={{ fontWeight: 600 }}><span>To do today</span><span class="muted">{done} of {total}</span></div>
-        {items.map((it) => (
-          <div key={it.key} class="between" style={{ gap: '6px' }}>
-            <a class="rn-row" href={it.action === 'review' ? '#/today' : it.href ?? '#/today'} style={{ color: 'inherit', flex: 1, minWidth: 0 }}>
-              <Tick on={it.done} /><span class={it.done ? 'muted' : ''}>{it.label}</span>
-            </a>
-            {it.action === 'water' && <button type="button" class="btn small-btn" aria-label={`Add ${water.button.name.toLowerCase()} ${water.button.ml} ml`} onClick={water.add}>+{water.button.ml}</button>}
+        {groups.map(({ w, rows }) => (
+          <div key={w}>
+            {groups.length > 1 && <div class="rn-group">{WHEN_LABEL[w]}</div>}
+            {rows.map((it) => (
+              <div key={it.key} class="between" style={{ gap: '6px' }}>
+                <a class={`rn-row${it.later && !it.done ? ' rn-later' : ''}`} href={hrefOf(it)} style={{ color: 'inherit', flex: 1, minWidth: 0 }}>
+                  <Tick on={it.done} />
+                  <span class={it.done ? 'muted' : ''}>{it.label}{it.later && !it.done && <span class="small muted"> · {it.later}</span>}</span>
+                </a>
+                {it.action === 'water' && <button type="button" class="btn small-btn" aria-label={`Add ${water.button.name.toLowerCase()} ${water.button.ml} ml`} onClick={water.add}>+{water.button.ml}</button>}
+              </div>
+            ))}
           </div>
         ))}
       </div>
-      {supps && (
-        <a class="rn-box between" href="#/supplements" style={{ color: 'inherit' }}>
-          <span><b>Supplements</b><span class="small muted" style={{ display: 'block' }}>{supps.detail}</span></span>
-        </a>
-      )}
     </div>
   );
 }
