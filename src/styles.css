@@ -907,3 +907,23 @@ a.open-day { font-weight: 600; margin-left: 6px; }
 .lagbar.good { fill: var(--good); }
 .lagbar.bad { fill: var(--goal); }
 .lagbar.found { stroke: var(--ink); stroke-width: 1.5; }
+
+/* Glucose from the 5-minute readings (trends/GlucoseCurves.tsx). */
+.chart.agp .agp-range { fill: var(--good); opacity: 0.08; }
+.chart.agp .agp-outer { fill: var(--goal); opacity: 0.15; }
+.chart.agp .agp-inner { fill: var(--goal); opacity: 0.35; }
+.chart.agp .agp-mid { fill: none; stroke: var(--goal); stroke-width: 2.2; }
+.chart.agp .grid.zero { stroke: var(--line); }
+.legend i.agpk { width: 12px; height: 9px; border-radius: 2px; }
+.legend i.agpk.mid { height: 3px; background: var(--goal); }
+.legend i.agpk.inner { background: color-mix(in srgb, var(--goal) 45%, var(--card)); }
+.legend i.agpk.outer { background: color-mix(in srgb, var(--goal) 18%, var(--card)); }
+.legend i.agpk.range { background: color-mix(in srgb, var(--good) 15%, var(--card)); }
+.tir { display: flex; flex-direction: column; gap: 4px; }
+.tir-bar { display: flex; height: 16px; border-radius: 6px; overflow: hidden; background: var(--grid); }
+.tir-bar span { display: block; height: 100%; }
+.tir-vlow { background: var(--bad); } .tir-low { background: color-mix(in srgb, var(--bad) 55%, var(--card)); }
+.tir-in { background: var(--good); } .tir-high { background: color-mix(in srgb, var(--goal) 60%, var(--card)); } .tir-vhigh { background: var(--goal); }
+.fb-line { fill: none; stroke: var(--accent-faint); stroke-width: 1.6; }
+.fb-line.big { stroke: var(--goal); }
+.fb-line.picked { stroke: var(--ink); stroke-width: 2.4; }

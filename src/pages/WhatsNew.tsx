@@ -49,6 +49,14 @@ export const NEW_THINGS: NewThing[] = [
     href: '#/tests',
     link: 'Open your findings',
   },
+  {
+    id: 'glucose-curves',
+    date: '2026-11-30',
+    title: 'Glucose from your 5-minute readings',
+    text: 'Your typical day (all sensor days folded onto one, overnight included), time in range, how steady it is, an estimated HbA1c, and the rise after each time you broke a fast.',
+    href: '#/trends/glucose',
+    link: 'See glucose',
+  },
 ];
 
 const SHOW_DAYS = 21;

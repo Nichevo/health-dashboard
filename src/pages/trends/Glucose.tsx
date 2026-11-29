@@ -7,6 +7,7 @@ import { fmt, shortDate, signed } from '../../ui/format';
 import { Card } from './common';
 import { useEntries } from './foodCommon';
 import { mealResponses } from '../../calc/mealGlucose';
+import { GlucoseCurves } from './GlucoseCurves';
 
 // CGM days from the Ottai Glucose tab. Full days only for averages.
 
@@ -55,6 +56,8 @@ export function GlucoseTopic() {
         <Tile label="Highest on a full day" value={fmt(latest.x.high, 1)} sub={first ? `sensor ${first.s}: ${fmt(first.x.high, 1)}` : 'mmol/L'} />
         <Tile label="Carbs on full days" value={fmt(latest.x.carbs, 0, 'g')} sub={first ? `sensor ${first.s}: ${fmt(first.x.carbs, 0, 'g')}` : 'a day'} />
       </div>
+
+      <GlucoseCurves />
 
       <Card title="Each sensor" note="Days = full days. Full days only: warm-up and part days skew the figures. Carbs are from your Tracking tab.">
         <div class="table-wrap">
