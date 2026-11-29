@@ -4,7 +4,10 @@ import { compare, ketoCurves, ketoTable, monthly, type KetoCurve } from '../../c
 import { SeriesChart, Legend, type Series } from '../../ui/SeriesChart';
 import { Tile } from '../../ui/Tile';
 import { fmt, monthYear, signed, tone } from '../../ui/format';
-import { Card, NoOura, dayX, xMonth } from './common';
+import { Card, NoOura, RangePicker, dayX, useChartRange, xMonth } from './common';
+import { NormalChart } from './NormalChart';
+import { eventBands } from '../../ui/bands';
+import { isoToSerial } from '../../data/dates';
 
 const TONES: Series['tone'][] = ['s1', 's3', 's2', 's4'];
 
@@ -15,6 +18,7 @@ function curveSeries(curves: KetoCurve[]): Series[] {
 
 export function HeartTopic() {
   const { model } = useApp();
+  const range = useChartRange('3M');
   if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
   const days = model.oura.days;
   if (!days.length) return <NoOura />;
@@ -35,6 +39,10 @@ export function HeartTopic() {
   const daytime = curveSeries(ketoCurves(days, starts, (d) => d.daytimeHr, today));
   const mNight = monthly(days, (d) => d.lowestHr);
   const mDay = monthly(days, (d) => d.daytimeHr);
+  const from = range.from(today);
+  const rangeFrom = from ? isoToSerial(from) : 0;
+  const nightly = (get: (d: (typeof days)[number]) => number | null) => days.flatMap((d) => { const v = get(d); return v == null ? [] : [{ x: dayX(d.date), y: v }]; });
+  const lifeBands = eventBands(model.lifeEvents);
   const dayX0 = (x: number) => (x === 0 ? 'start' : `day ${x}`);
 
   return (
@@ -45,6 +53,19 @@ export function HeartTopic() {
         <Tile label="Overnight HRV" value={fmt(hrv.now, 0, 'ms')} sub={hrvBefore != null ? `${signed(hrv.now != null ? hrv.now - hrvBefore : null, 1)} vs the week before the start` : '7-night average'} subClass={tone(hrv.now != null && hrvBefore != null ? hrv.now - hrvBefore : null, false)} />
         <Tile label="Days into the restart" value={latest ? String(Math.max(0, daysBetween(latest, today))) : '–'} sub={latest ? `since ${monthYear(latest)}` : 'Add keto starts in Settings'} />
       </div>
+
+      <Card title={range.daily ? 'Night by night' : 'Week by week'} right={<RangePicker id={range.id} setId={range.setId} />}>
+        <div class="two-col">
+          <div>
+            <div class="small" style={{ fontWeight: 600, marginBottom: '4px' }}>Overnight HRV</div>
+            <NormalChart label="Overnight HRV with your usual range" name="HRV" history={nightly((d) => d.hrv)} from={rangeFrom} daily={range.daily} per="night" better="high" unit="ms" bands={lifeBands} />
+          </div>
+          <div>
+            <div class="small" style={{ fontWeight: 600, marginBottom: '4px' }}>Lowest overnight heart rate</div>
+            <NormalChart label="Lowest overnight heart rate with your usual range" name="Lowest HR" history={nightly((d) => d.lowestHr)} from={rangeFrom} daily={range.daily} per="night" better="low" unit="bpm" tone="s3" bands={lifeBands} />
+          </div>
+        </div>
+      </Card>
 
       {starts.length === 0 ? (
         <div class="card muted">Add your keto start dates in Settings (latest restart, plus earlier starts) to compare heart rate after each one.</div>

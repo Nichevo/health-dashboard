@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Bands, type Band } from './LineChart';
 import { dateTicks } from './dateTicks';
 import { serialToIso } from '../data/dates';
+import { where, type BandPoint } from '../calc/normal';
 
 // A small chart for several series on a numeric x-axis (days since a start,
 // date serials, week numbers...). Series can be lines, dots or bars. Tap or
@@ -37,11 +38,13 @@ interface Props {
   bands?: Band[];
   /** x values are date serials: label the axis with spread-out dates (months and years on long views). */
   xDates?: boolean;
+  /** "Your normal" band behind one series (see calc/normal.ts); that series' points outside it are ringed. */
+  normal?: { of: string; band: BandPoint[]; better?: 'high' | 'low' };
 }
 
 const PAD = { l: 40, r: 10, t: 12, b: 22 };
 
-export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n) => String(Math.round(n * 10) / 10), unit = '', yLines = [], xLines = [], zero, stack, bands = [], xDates }: Props) {
+export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n) => String(Math.round(n * 10) / 10), unit = '', yLines = [], xLines = [], zero, stack, bands = [], xDates, normal }: Props) {
   const [hover, setHover] = useState<number | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
@@ -60,9 +63,10 @@ export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n
     const xs = [...new Set(pts.map((p) => p.x))].sort((a, b) => a - b);
     const sums = new Map<number, number>();
     if (stack) for (const sr of series) if (sr.kind === 'bars') for (const p of sr.points) sums.set(p.x, (sums.get(p.x) ?? 0) + p.y);
-    const ys = [...pts.map((p) => p.y), ...sums.values(), ...yLines.map((l) => l.y), ...(zero || stack ? [0] : [])];
     const x0 = xs[0];
     const x1 = Math.max(xs[xs.length - 1], x0 + 1);
+    const nb = normal ? normal.band.filter((b) => b.x >= x0 && b.x <= x1) : [];
+    const ys = [...pts.map((p) => p.y), ...sums.values(), ...yLines.map((l) => l.y), ...(zero || stack ? [0] : []), ...nb.flatMap((b) => [b.lo, b.hi])];
     let y0 = Math.min(...ys);
     let y1 = Math.max(...ys);
     const pad = Math.max((y1 - y0) * 0.08, 0.5);
@@ -79,8 +83,21 @@ export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n
     const right = W - PAD.r - bw / 2;
     const sx = (x: number) => left + ((x - x0) / (x1 - x0)) * (right - left);
     const sy = (y: number) => PAD.t + (1 - (y - y0) / (y1 - y0)) * (height - PAD.t - PAD.b);
-    return { xs, sx, sy, ticks, bw, base: sy(Math.max(y0, Math.min(0, y1))), x0, x1 };
-  }, [series, yLines, zero, stack, height, W]);
+    // The band as one or more shaded areas, split where the data has a gap.
+    const of = normal ? series.find((s) => s.name === normal.of) : undefined;
+    const gap = of?.gap ?? Infinity;
+    const runs: BandPoint[][] = [];
+    for (const b of nb) {
+      const run = runs[runs.length - 1];
+      if (!run || b.x - run[run.length - 1].x > gap) runs.push([b]);
+      else run.push(b);
+    }
+    const area = runs
+      .filter((r) => r.length > 1)
+      .map((r) => `M${r.map((b) => `${sx(b.x).toFixed(1)},${sy(b.hi).toFixed(1)}`).join('L')}L${[...r].reverse().map((b) => `${sx(b.x).toFixed(1)},${sy(b.lo).toFixed(1)}`).join('L')}Z`);
+    const bandAt = new Map(nb.map((b) => [b.x, b]));
+    return { xs, sx, sy, ticks, bw, base: sy(Math.max(y0, Math.min(0, y1))), x0, x1, area, bandAt };
+  }, [series, yLines, zero, stack, height, W, normal]);
 
   if (!geo) return <div ref={box} class="muted small">No data yet.</div>;
 
@@ -131,6 +148,7 @@ export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n
         ))}
         {xDates && dateTicks(geo.x0, geo.x1, W - PAD.l - PAD.r).map((t) => <line key={`g${t.x}`} class="grid xgrid" x1={geo.sx(t.x)} x2={geo.sx(t.x)} y1={PAD.t} y2={height - PAD.b} />)}
         <Bands bands={bands} x0={geo.x0} x1={geo.x1} sx={geo.sx} top={PAD.t} bottom={height - PAD.b} />
+        {geo.area.map((d, i) => <path key={`n${i}`} class="normal-band" d={d} />)}
         {xLines.map((l) => (
           <g key={`x${l.x}`}>
             <line class="mark" x1={geo.sx(l.x)} x2={geo.sx(l.x)} y1={PAD.t} y2={height - PAD.b} />
@@ -159,6 +177,14 @@ export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n
         {series.filter((s) => s.kind === 'dots' || s.kind === 'open' || (s.kind === 'line' && s.withDots)).map((s) =>
           s.points.map((p) => <circle key={`${s.name}${p.x}`} class={`sdot ${s.tone}${s.kind === 'open' ? ' open' : ''}`} cx={geo.sx(p.x)} cy={geo.sy(p.y)} r={3.5} />),
         )}
+        {normal && series.filter((s) => s.name === normal.of).map((s) =>
+          s.points.map((p) => {
+            const b = geo.bandAt.get(p.x);
+            const w = b && where(p.y, b);
+            const tone = !normal.better ? '' : w === normal.better ? ' good' : ' bad';
+            return w && w !== 'usual' ? <circle key={`o${p.x}`} class={`out-ring${tone}`} cx={geo.sx(p.x)} cy={geo.sy(p.y)} r={5.5} /> : null;
+          }),
+        )}
         {hover != null && <line class="cursor" x1={geo.sx(hx)} x2={geo.sx(hx)} y1={PAD.t} y2={height - PAD.b} />}
         {xDates ? (
           dateTicks(geo.x0, geo.x1, W - PAD.l - PAD.r).map((t) => {
@@ -181,12 +207,16 @@ export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n
       <div class="chart-tip" aria-live="polite">
         <b>{tipLabel(xFormat(hx), hx, !!xDates && geo.x1 - geo.x0 > 300)}</b>
         {readout.map(({ s, p }) => <span key={s.name}> · <span class="muted">{s.name}</span> {yFormat(p!.y)}{unit && ` ${unit}`}</span>)}
+        {(() => {
+          const b = geo.bandAt.get(hx);
+          return b ? <span class="muted"> · usual {yFormat(b.lo)}–{yFormat(b.hi)}</span> : null;
+        })()}
       </div>
     </div>
   );
 }
 
-export function Legend({ items }: { items: { name: string; tone: Series['tone']; kind?: 'line' | 'dot' | 'open' | 'bar' | 'goal' }[] }) {
+export function Legend({ items }: { items: { name: string; tone: Series['tone']; kind?: 'line' | 'dot' | 'open' | 'bar' | 'goal' | 'normal' }[] }) {
   return (
     <div class="legend">
       {items.map((i) => <span key={i.name}><i class={`${i.kind ?? 'line'} ${i.tone}`} />{i.name}</span>)}

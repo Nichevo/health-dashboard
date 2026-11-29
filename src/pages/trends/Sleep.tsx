@@ -2,9 +2,10 @@ import { useApp } from '../../state';
 import { addDays, todayIso } from '../../data/dates';
 import { SLEEP_ROWS, compare, dozeSummary, fromEveningMinutes, sleepByWeekday, sleepWeekly } from '../../calc/oura';
 import { SeriesChart } from '../../ui/SeriesChart';
-import { Tile } from '../../ui/Tile';
+import { Tile, WhereChip } from '../../ui/Tile';
+import { DAILY_NORMAL, WEEKLY_NORMAL, latestWhere, normalBand } from '../../calc/normal';
 import { fmt, shortDate } from '../../ui/format';
-import { Card, CompareTable, NoOura, RangePicker, dayX, useChartRange, xDate } from './common';
+import { Card, CompareTable, NoOura, RangePicker, dayX, normalNote, useChartRange, xDate } from './common';
 import { eventBands } from '../../ui/bands';
 import { CutoffSleepCard } from './CutoffSleep';
 
@@ -24,17 +25,22 @@ export function SleepTopic() {
   const rows = SLEEP_ROWS.map((r) => ({ label: r.label, c: compare(days, r.get, end, baseline), dp: r.dp, unit: r.unit, higherIsBetter: r.higherIsBetter }));
   const doze = dozeSummary(days, end);
   const weeks = sleepWeekly(days.filter((d) => d.date >= addDays(today, -26 * 7))).filter((w) => w.nights >= 4);
+  const last = days[days.length - 1];
   const from = range.from(today);
   const chartPoints = range.daily
     ? days.filter((d) => d.date >= from && d.sleepScore != null).map((d) => ({ x: dayX(d.date), y: d.sleepScore! }))
     : sleepWeekly(days.filter((d) => d.date >= from)).filter((w) => w.nights >= 4 && w.score != null).map((w) => ({ x: dayX(w.week), y: w.score! }));
+  // Your normal: from all history, so the band starts at the left edge of short ranges too.
+  const allNightly = days.filter((d) => d.sleepScore != null).map((d) => ({ x: dayX(d.date), y: d.sleepScore! }));
+  const scoreHistory = range.daily ? allNightly : sleepWeekly(days).filter((w) => w.nights >= 4 && w.score != null).map((w) => ({ x: dayX(w.week), y: w.score! }));
+  const scoreBand = normalBand(scoreHistory, range.daily ? DAILY_NORMAL : WEEKLY_NORMAL, chartPoints.map((p) => p.x));
+  const lastWhere = last.sleepScore != null ? latestWhere(allNightly.filter((p) => p.x <= dayX(last.date))) : null;
   const byDay = sleepByWeekday(days, addDays(today, -26 * 7));
-  const last = days[days.length - 1];
 
   return (
     <>
       <div class="tiles wide">
-        <Tile label="Last night" value={fmt(last.sleepScore, 0)} sub={`${shortDate(last.date)} · ${fmt(last.sleepMin != null ? last.sleepMin / 60 : null, 1, 'h')} asleep`} />
+        <Tile label="Last night" value={fmt(last.sleepScore, 0)} chip={lastWhere && <WhereChip {...lastWhere} better="high" />} sub={`${shortDate(last.date)} · ${fmt(last.sleepMin != null ? last.sleepMin / 60 : null, 1, 'h')} asleep`} />
         <Tile label="Evening dozes" value={`${doze.withDoze} of ${doze.nights}`} sub={doze.avgMin != null ? `nights · ${fmt(doze.avgMin, 0)} min on average` : 'nights in the last 7'} />
         <Tile label="Bedtime, last night" value={last.bedtime ?? '–'} sub={`Up at ${last.wake ?? '–'}`} />
         <Tile label="Readiness" value={fmt(last.readiness, 0)} sub="This morning" />
@@ -48,12 +54,13 @@ export function SleepTopic() {
         <Card
           title={range.daily ? 'Nightly sleep score' : 'Weekly sleep score'}
           right={<RangePicker id={range.id} setId={range.setId} />}
-          note={range.daily ? 'Each night. Dashed line at 80.' : 'Weekly average, weeks with 4+ nights. Dashed line at 80.'}
+          note={`${range.daily ? 'Each night.' : 'Weekly average, weeks with 4+ nights.'} Dashed line at 80. ${normalNote(range.daily ? 'night' : 'week')}`}
         >
           <SeriesChart
             label={range.daily ? 'Nightly sleep score' : 'Weekly average sleep score'}
             series={[{ name: 'Score', tone: 's1', kind: 'line', points: chartPoints, gap: range.daily ? 2 : 14, withDots: range.daily }]}
             yLines={[{ y: 80 }]}
+            normal={{ of: 'Score', band: scoreBand, better: 'high' }}
             bands={eventBands(model.lifeEvents)}
             xFormat={xDate}
             xDates

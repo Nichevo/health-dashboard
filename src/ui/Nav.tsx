@@ -3,6 +3,7 @@ import { todayIso } from '../data/dates';
 import { doneCount, suppNow, todayTodo } from '../calc/today';
 import { RightNow } from '../pages/TodayParts';
 import { findingNews } from '../pages/useFindings';
+import { unseenNew } from '../pages/WhatsNew';
 import { IconExercise, IconInsights, IconPill, IconSettings, IconToday, IconTrack } from './icons';
 
 // Bottom tabs on phones; an icon rail on mid-size screens; a labelled side
@@ -27,7 +28,7 @@ function useBadges(): Record<string, string> {
   if (total > done) out.today = `${total - done} left`;
   const sn = suppNow(model, today, hour);
   if (sn && sn.view.due) out.supplements = `${sn.view.done} of ${sn.view.due}`;
-  const news = findingNews(model, today).length;
+  const news = findingNews(model, today).length + unseenNew(today).length;
   if (news) out.insights = `${news} new`;
   return out;
 }
