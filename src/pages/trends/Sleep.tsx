@@ -8,6 +8,7 @@ import { fmt, shortDate } from '../../ui/format';
 import { Card, CompareTable, NoOura, RangePicker, dayX, normalNote, useChartRange, xDate } from './common';
 import { eventBands } from '../../ui/bands';
 import { CutoffSleepCard } from './CutoffSleep';
+import { TimingCard } from './Timing';
 import { Calendar, ViewSwitch, serialMap, useCalendarView } from '../../ui/Calendar';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -84,6 +85,8 @@ export function SleepTopic() {
           />
         </Card>
       </div>
+
+      <TimingCard />
 
       <CutoffSleepCard />
 

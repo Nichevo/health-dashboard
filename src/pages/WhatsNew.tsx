@@ -33,6 +33,14 @@ export const NEW_THINGS: NewThing[] = [
     href: '#/trends/sleep',
     link: 'See the sleep calendar',
   },
+  {
+    id: 'timing',
+    date: '2026-11-30',
+    title: 'Sleep and eating timing',
+    text: 'Weeks of nights and eating windows stacked noon to noon, so drift and late nights stand out, with how regular your sleep is and how much it shifts at weekends. On the Sleep and Fasting pages.',
+    href: '#/trends/sleep',
+    link: 'See your timing',
+  },
 ];
 
 const SHOW_DAYS = 21;

@@ -884,3 +884,12 @@ a.open-day { font-weight: 600; margin-left: 6px; }
 .cal.miss, .cal-key.miss { fill: var(--warn-line); background: var(--warn-line); }
 .cal.picked { stroke: var(--ink); stroke-width: 1.5; }
 .legend i.cal-key { width: 10px; height: 10px; border-radius: 2px; }
+
+/* Sleep and eating timing (trends/Timing.tsx). */
+.chart.timing text { font-size: 10px; }
+.chart.timing .midnight { stroke: var(--line); }
+.tbar.sleep, .tkey.sleep { fill: var(--sleep-ring); background: var(--sleep-ring); }
+.tbar.bed, .tkey.bed { fill: var(--sleep-light); background: var(--sleep-light); }
+.tbar.eat, .tkey.eat { fill: var(--fast-ring); background: var(--fast-ring); }
+.tbar.walk, .tkey.walk { fill: var(--good); background: var(--good); }
+.legend i.tkey { width: 12px; height: 8px; border-radius: 2px; }

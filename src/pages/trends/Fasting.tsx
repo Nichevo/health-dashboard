@@ -5,6 +5,7 @@ import { SeriesChart } from '../../ui/SeriesChart';
 import { Tile } from '../../ui/Tile';
 import { fmt, shortDate, signed, tone } from '../../ui/format';
 import { Card, dayX, xDate } from './common';
+import { TimingCard } from './Timing';
 import { Calendar, ViewSwitch, useCalendarView } from '../../ui/Calendar';
 
 const shift = (a: number | null, b: number | null) => (a != null && b != null ? Math.round(a - b) : null);
@@ -52,6 +53,8 @@ export function FastingTopic() {
           height={190}
         />}
       </Card>
+
+      <TimingCard />
 
       <div class="two-col">
         <Card title="Fast length and the next week" note="Next week's change in average weight, by this week's average fast. Weeks with 4+ fasts and 4+ weigh-ins in both weeks.">

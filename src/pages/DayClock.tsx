@@ -156,7 +156,7 @@ export function DayClockCard({ model, now, onEnd }: { model: Model; now: number;
           <span><i style={{ background: 'var(--sleep-ring)' }} />Asleep</span>
           <span><i style={{ background: 'var(--sleep-light)' }} />In bed, awake</span>
         </div>
-        <div class="small muted" style={{ textAlign: 'center' }}>Grey means eating (outer) or up (inner). <a href={`#/day/${today}`} style={{ fontWeight: 600 }}>Open today ›</a></div>
+        <div class="small muted" style={{ textAlign: 'center' }}>Grey means eating (outer) or up (inner). <a href={`#/day/${today}`} style={{ fontWeight: 600 }}>Open today ›</a> · <a href="#/trends/sleep" style={{ fontWeight: 600 }}>Last 3 weeks ›</a></div>
       </div>
 
       <div class="card" style={{ padding: '4px 16px 10px' }}>
