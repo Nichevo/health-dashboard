@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'day-why',
+    date: '2026-11-30',
+    title: 'Why was this day like this?',
+    text: 'When sleep, HRV, heart rate or readiness is outside your usual, the one-day view now lists what you did the day before that your findings say moves it, how much each usually does, and how much is left unexplained.',
+    href: '#/day',
+    link: 'Open today',
+  },
+  {
     id: 'pins',
     date: '2026-11-30',
     title: 'Notes on charts',
