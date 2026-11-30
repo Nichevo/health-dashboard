@@ -27,6 +27,7 @@ import { PatternsTopic } from './trends/Patterns';
 import type { FunctionComponent } from 'preact';
 import { eventBands } from '../ui/bands';
 import { TopicWarnings } from './Warnings';
+import { WeightTrendCard } from './trends/WeightTrend';
 import { TOPIC_OUTCOME, WhatChangesLink } from './WhatChanges';
 
 const PAGES: Record<string, FunctionComponent> = {
@@ -189,6 +190,8 @@ function WeightTopic() {
         <LineChart label="Weight with 7-day average" points={points.map((p) => ({ date: p.date, dot: p.kg, line: p.avg, breakBefore: p.breakBefore }))} goal={s.goalKg} unit="kg" bands={eventBands(model.lifeEvents)} />
         <div class="legend"><span><i class="dot" />Weigh-ins</span><span><i />7-day average</span>{s.goalKg != null && <span><i class="goal" />Goal</span>}</div>
       </div>
+
+      <WeightTrendCard model={model} />
 
       {bmiHead ? (
         <div class="two-col">
