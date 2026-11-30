@@ -948,3 +948,8 @@ a.open-day { font-weight: 600; margin-left: 6px; }
 .chart .wt-ahead { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 4 4; }
 .chart .wt-cone { fill: var(--accent); opacity: 0.12; }
 .chart .goal-line { stroke: var(--goal); stroke-width: 1.5; stroke-dasharray: 5 4; }
+/* Sleep debt */
+.big-num { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.chart .debt-bar.ok { fill: var(--accent-faint); }
+.chart .debt-bar.short { fill: var(--accent); }
+.chart .need-line { stroke: var(--goal); stroke-width: 1.5; stroke-dasharray: 5 4; }

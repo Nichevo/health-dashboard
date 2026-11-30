@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'sleep-debt',
+    date: '2026-11-30',
+    title: 'Sleep debt',
+    text: "Sleep now keeps a running sleep debt over the last 14 nights, against a need taken from your own best-rested weeks. When it's 3 hours or more, your daily plan says so.",
+    href: '#/trends/sleep',
+    link: 'See sleep debt',
+  },
+  {
     id: 'weight-trend',
     date: '2026-11-30',
     title: 'Trend weight and real pace',
