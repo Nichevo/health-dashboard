@@ -942,3 +942,9 @@ a.open-day { font-weight: 600; margin-left: 6px; }
 .mp-day:disabled { opacity: 0.2; cursor: default; }
 .chart .eat-start { stroke: var(--warn-ink); stroke-width: 1.2; stroke-dasharray: 3 3; }
 .chart .dot-hover { fill: var(--goal); stroke: var(--card); stroke-width: 2; }
+/* Weight: trend and real pace */
+.chart .wt-dot { fill: var(--muted); opacity: 0.55; }
+.chart .wt-line { fill: none; stroke: var(--accent); stroke-width: 2.4; }
+.chart .wt-ahead { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 4 4; }
+.chart .wt-cone { fill: var(--accent); opacity: 0.12; }
+.chart .goal-line { stroke: var(--goal); stroke-width: 1.5; stroke-dasharray: 5 4; }

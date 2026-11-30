@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'weight-trend',
+    date: '2026-11-30',
+    title: 'Trend weight and real pace',
+    text: 'Weight now has a smooth trend line through your weigh-ins, the pace it has really kept over 5 weeks, when that pace reaches your goal (with a likely range), and your daily energy use worked out from calories logged.',
+    href: '#/trends/weight',
+    link: 'See weight',
+  },
+  {
     id: 'normal-band',
     date: '2026-11-30',
     title: 'Your usual range on charts',
