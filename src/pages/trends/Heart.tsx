@@ -1,4 +1,5 @@
 import { useApp } from '../../state';
+import { slowShifts } from '../../calc/shifts';
 import { modelPins } from '../../calc/pins';
 import { daysBetween, todayIso } from '../../data/dates';
 import { compare, ketoCurves, ketoTable, monthly, type KetoCurve } from '../../calc/oura';
@@ -47,6 +48,8 @@ export function HeartTopic() {
   const nightly = (get: (d: (typeof days)[number]) => number | null) => days.flatMap((d) => { const v = get(d); return v == null ? [] : [{ x: dayX(d.date), y: v }]; });
   const lifeBands = eventBands(model.lifeEvents);
   const pins = modelPins(model);
+  const shifts = slowShifts(model.oura.days, today);
+  const markOf = (id: string) => shifts.filter((s) => s.id === id).map((s) => ({ x: dayX(s.from), label: `${s.up ? 'up' : 'down'} from here` }));
   const dayX0 = (x: number) => (x === 0 ? 'start' : `day ${x}`);
 
   return (
@@ -62,11 +65,11 @@ export function HeartTopic() {
         <div class="two-col">
           <div>
             <div class="small" style={{ fontWeight: 600, marginBottom: '4px' }}>Overnight HRV</div>
-            {cal ? <Calendar label="Overnight HRV calendar" values={serialMap(nightly((d) => d.hrv))} mode={{ kind: 'normal', better: 'high' }} today={today} unit="ms" /> : <NormalChart label="Overnight HRV with your usual range" name="HRV" history={nightly((d) => d.hrv)} from={rangeFrom} daily={range.daily} per="night" better="high" unit="ms" bands={lifeBands} pins={pins} />}
+            {cal ? <Calendar label="Overnight HRV calendar" values={serialMap(nightly((d) => d.hrv))} mode={{ kind: 'normal', better: 'high' }} today={today} unit="ms" /> : <NormalChart label="Overnight HRV with your usual range" name="HRV" history={nightly((d) => d.hrv)} from={rangeFrom} daily={range.daily} per="night" better="high" unit="ms" bands={lifeBands} pins={pins} marks={markOf('hrv')} />}
           </div>
           <div>
             <div class="small" style={{ fontWeight: 600, marginBottom: '4px' }}>Lowest overnight heart rate</div>
-            {cal ? <Calendar label="Lowest overnight heart rate calendar" values={serialMap(nightly((d) => d.lowestHr))} mode={{ kind: 'normal', better: 'low' }} today={today} unit="bpm" /> : <NormalChart label="Lowest overnight heart rate with your usual range" name="Lowest HR" history={nightly((d) => d.lowestHr)} from={rangeFrom} daily={range.daily} per="night" better="low" unit="bpm" tone="s3" bands={lifeBands} pins={pins} />}
+            {cal ? <Calendar label="Lowest overnight heart rate calendar" values={serialMap(nightly((d) => d.lowestHr))} mode={{ kind: 'normal', better: 'low' }} today={today} unit="bpm" /> : <NormalChart label="Lowest overnight heart rate with your usual range" name="Lowest HR" history={nightly((d) => d.lowestHr)} from={rangeFrom} daily={range.daily} per="night" better="low" unit="bpm" tone="s3" bands={lifeBands} pins={pins} marks={markOf('lowestHr')} />}
           </div>
         </div>
       </Card>

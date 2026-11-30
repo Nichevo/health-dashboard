@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'slow-changes',
+    date: '2026-11-30',
+    title: 'Slow changes',
+    text: 'Insights now spots lasting steps up or down in HRV, heart rate, sleep, readiness and steps, good and bad, and says which week each started. The start is marked on the Heart and Sleep charts.',
+    href: '#/insights',
+    link: 'See Insights',
+  },
+  {
     id: 'day-why',
     date: '2026-11-30',
     title: 'Why was this day like this?',

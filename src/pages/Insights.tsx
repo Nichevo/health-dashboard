@@ -10,6 +10,7 @@ import { evaluate, VERDICT_LABEL, type Verdict } from '../calc/testEngine';
 import { LearnList, learnRows } from './learnRows';
 import { topicSummary } from '../calc/insightSummary';
 import { WhatsNewCard } from './WhatsNew';
+import { SlowChangesCard } from './SlowChanges';
 
 // The Insights tab: what's new first (new findings and warnings on the rise),
 // then every Trends topic with a one-line summary, then running tests and the
@@ -108,6 +109,7 @@ export function InsightsPage() {
       </nav>
       <WhatsNewCard today={today} />
       {model && <WorthKnowing model={model} today={today} />}
+      {model && <SlowChangesCard model={model} />}
       {groups.map((g) => (
         <div key={g} id={g === 'Body' ? 'ins-body' : 'ins-food'} class="stack" style={{ gap: '8px', scrollMarginTop: '16px' }}>
           <div class="section-label">{g}</div>
