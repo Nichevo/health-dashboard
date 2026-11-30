@@ -10,6 +10,7 @@ import { activityTargets } from '../calc/exerciseModel';
 import { answerFor } from '../calc/answers';
 import { sourceLabel } from './testViews';
 import { fmt, shortDate, signed } from '../ui/format';
+import { clockAfterNoon, weekRegularity } from '../calc/timing';
 
 // The weekly summary on Today: open on Sunday and Monday, folded away the rest of the week.
 
@@ -37,6 +38,11 @@ export function WeekCard({ model }: { model: Model }) {
   const today = todayIso();
   const week = summaryWeek(today);
   const w = weekSummary(model.days, model.byDate, week, today, { ...model.settings, ...activityTargets(model.exercise, model.settings) }, model.lifeEvents);
+  const reg = weekRegularity(model.nights, week.to, today);
+  if (reg.value != null) {
+    const at = w.lines.findIndex((l) => l.key === 'sleep');
+    w.lines.splice(at >= 0 ? at + 1 : w.lines.length, 0, { key: 'regular', label: 'Sleep timing, night to night', value: Math.round(reg.value), prev: reg.prev == null ? null : Math.round(reg.prev), unit: 'min', dp: 0, better: 'lower', sub: reg.mid != null ? `middle of the night ${clockAfterNoon(reg.mid)}` : undefined });
+  }
   const news = findingNews(model, today);
   // One finding worth acting on, a different one each week.
   const result = useFindings();
