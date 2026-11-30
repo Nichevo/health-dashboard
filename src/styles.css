@@ -972,3 +972,8 @@ a.open-day { font-weight: 600; margin-left: 6px; }
 .chart .sc-dot { fill: var(--accent); opacity: 0.55; }
 .chart .sc-dot.picked { opacity: 1; stroke: var(--ink); stroke-width: 1.5; }
 .chart .fit { stroke: var(--goal); stroke-width: 2; }
+/* Month in review */
+.month-lines li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--grid); }
+.month-lines li:first-child { border-top: 0; }
+.spark { flex: none; width: 64px; }
+.spark path { fill: none; stroke: var(--accent); stroke-width: 1.6; }

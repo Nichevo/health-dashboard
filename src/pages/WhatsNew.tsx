@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'month-review',
+    date: '2026-11-30',
+    title: 'Month in review',
+    text: 'Insights now has a month in review: weight trend, sleep, heart, steps and fasting against the month before, your best and weakest sleep weeks, and new findings. It opens by itself in the first week of each month.',
+    href: '#/insights',
+    link: 'See Insights',
+  },
+  {
     id: 'explore',
     date: '2026-11-30',
     title: 'Explore: compare any two',
