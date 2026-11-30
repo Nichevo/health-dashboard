@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'explore',
+    date: '2026-11-30',
+    title: 'Explore: compare any two',
+    text: 'Pick any two measures, like steps and the next night\'s sleep score, and see them over time and as a scatter, with a plain sentence on how closely they move together. The Explore button sits at the top of Insights.',
+    href: '#/explore',
+    link: 'Open Explore',
+  },
+  {
     id: 'slow-changes',
     date: '2026-11-30',
     title: 'Slow changes',
