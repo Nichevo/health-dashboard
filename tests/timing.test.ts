@@ -38,3 +38,21 @@ describe('timing', () => {
     expect(sleep.b).toBeCloseTo(18);
   });
 });
+
+describe('week regularity', () => {
+  it('reads the week and the week before with at least 5 nights', async () => {
+    const { weekRegularity, clockAfterNoon } = await import('../src/calc/timing');
+    const { isoToSerial, addDays } = await import('../src/data/dates');
+    const nights: Night[] = [];
+    for (let i = 0; i < 14; i++) {
+      const wake = addDays('2026-03-01', i);
+      const s = isoToSerial(wake);
+      const shift = i < 7 ? (i % 2) * 60 : 0; // first week swings an hour, second is steady
+      nights.push({ wake, bed: s - 2 / 24 + shift / 1440, up: s + 6 / 24 + shift / 1440, from: "Oura", sleepMin: null, latencyMin: 0 });
+    }
+    const r = weekRegularity(nights, '2026-03-14', '2026-03-20');
+    expect(r.value).toBe(0);
+    expect(r.prev).toBeCloseTo(60, 3);
+    expect(clockAfterNoon(r.mid!)).toBe('02:00');
+  });
+});

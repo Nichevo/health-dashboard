@@ -59,14 +59,14 @@ export interface Regularity {
   midMin: number | null;
 }
 
-export function regularity(nights: Night[], today: IsoDate, days = 28): Regularity {
+export function regularity(nights: Night[], today: IsoDate, days = 28, minNights = 7): Regularity {
   const from = addDays(today, -days);
   const rows = nights
     .filter((n) => n.wake > from && n.wake <= today)
     .map((n) => ({ wake: n.wake, mid: midpointMin(n) }))
     .filter((r): r is { wake: IsoDate; mid: number } => r.mid != null)
     .sort((a, b) => (a.wake < b.wake ? -1 : 1));
-  if (rows.length < 7) return { nights: rows.length, shiftMin: null, jetLagMin: null, midMin: null };
+  if (rows.length < minNights) return { nights: rows.length, shiftMin: null, jetLagMin: null, midMin: null };
   const diffs: number[] = [];
   for (let i = 1; i < rows.length; i++) if (isoToSerial(rows[i].wake) - isoToSerial(rows[i - 1].wake) === 1) diffs.push(Math.abs(rows[i].mid - rows[i - 1].mid));
   const med = (xs: number[]) => {
@@ -85,4 +85,18 @@ export function regularity(nights: Night[], today: IsoDate, days = 28): Regulari
     jetLagMin: weekend.length >= 2 && weekday.length >= 4 ? mean(weekend) - mean(weekday) : null,
     midMin: med(rows.map((r) => r.mid)),
   };
+}
+
+/** Clock time for minutes after noon, e.g. 840 -> "02:00". */
+export function clockAfterNoon(minAfterNoon: number): string {
+  const m = Math.round((minAfterNoon + 720) % 1440);
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+
+/** Night-to-night shift for one week against the week before, for the weekly summary. */
+export function weekRegularity(nights: Night[], weekTo: IsoDate, today: IsoDate): { value: number | null; prev: number | null; mid: number | null } {
+  const end = weekTo < today ? weekTo : today;
+  const cur = regularity(nights, end, 7, 5);
+  const before = regularity(nights, addDays(end, -7), 7, 5);
+  return { value: cur.shiftMin, prev: before.shiftMin, mid: cur.midMin };
 }
