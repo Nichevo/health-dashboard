@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'pins',
+    date: '2026-11-30',
+    title: 'Notes on charts',
+    text: 'Daily charts on Weight, Sleep, Heart, Blood pressure and How you feel now mark the days you wrote a check-in note, tagged the day, or started or stopped a supplement. Tap the day to read it; tap a kind under the chart to hide it.',
+    href: '#/trends/weight',
+    link: 'See weight',
+  },
+  {
     id: 'sleep-debt',
     date: '2026-11-30',
     title: 'Sleep debt',

@@ -1,4 +1,5 @@
 import { useApp } from '../../state';
+import { modelPins } from '../../calc/pins';
 import { addDays, todayIso } from '../../data/dates';
 import { bpPage, bpSets, overLabel, type BpAverage } from '../../calc/bp';
 import { SeriesChart, Legend, type Series } from '../../ui/SeriesChart';
@@ -64,6 +65,7 @@ export function BpTopic() {
           ] satisfies Series[])}
           yLines={[{ y: limits.sys, label: String(limits.sys) }, { y: limits.dia, label: String(limits.dia) }]}
           bands={eventBands(model.lifeEvents)}
+          pins={modelPins(model)}
           xFormat={xDate}
             xDates
           yFormat={(n) => n.toFixed(0)}

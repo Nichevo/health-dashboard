@@ -1,4 +1,5 @@
 import { useApp } from '../../state';
+import { modelPins } from '../../calc/pins';
 import { addDays, todayIso } from '../../data/dates';
 import { SLEEP_ROWS, compare, dozeSummary, fromEveningMinutes, sleepByWeekday, sleepWeekly } from '../../calc/oura';
 import { SeriesChart } from '../../ui/SeriesChart';
@@ -68,6 +69,7 @@ export function SleepTopic() {
             yLines={[{ y: 80 }]}
             normal={{ of: 'Score', band: scoreBand, better: 'high' }}
             dayLink={range.daily}
+            pins={range.daily ? modelPins(model) : undefined}
             bands={eventBands(model.lifeEvents)}
             xFormat={xDate}
             xDates

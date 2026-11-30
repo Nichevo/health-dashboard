@@ -953,3 +953,12 @@ a.open-day { font-weight: 600; margin-left: 6px; }
 .chart .debt-bar.ok { fill: var(--accent-faint); }
 .chart .debt-bar.short { fill: var(--accent); }
 .chart .need-line { stroke: var(--goal); stroke-width: 1.5; stroke-dasharray: 5 4; }
+/* Chart pins: notes, tags, supplement starts */
+.chart .pin.note { fill: var(--goal); }
+.chart .pin.tag, .pin-key .pin.tag { fill: var(--accent); }
+.chart .pin.supp, .pin-key .pin.supp { fill: var(--good); }
+.pin-key .pin.note { fill: var(--goal); }
+.pin-key { gap: 6px; }
+.pin-toggle { display: inline-flex; align-items: center; gap: 5px; background: none; border: 1px solid var(--line); border-radius: 99px; padding: 2px 9px; font: inherit; font-size: 12px; color: var(--ink); cursor: pointer; min-height: 28px; }
+.pin-toggle.off { opacity: 0.45; text-decoration: line-through; }
+.pin-text { color: var(--ink); }

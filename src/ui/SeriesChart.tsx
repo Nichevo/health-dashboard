@@ -3,6 +3,8 @@ import { Bands, type Band } from './LineChart';
 import { dateTicks } from './dateTicks';
 import { serialToIso } from '../data/dates';
 import { where, type BandPoint } from '../calc/normal';
+import { pinsText, type Pin } from '../calc/pins';
+import { PinKey, PinMarks, usePinFilter } from './Pins';
 
 // A small chart for several series on a numeric x-axis (days since a start,
 // date serials, week numbers...). Series can be lines, dots or bars. Tap or
@@ -42,12 +44,15 @@ interface Props {
   normal?: { of: string; band: BandPoint[]; better?: 'high' | 'low' };
   /** x values are single days: offer "Open this day" for the tapped day. */
   dayLink?: boolean;
+  /** Notes, day tags and supplement starts as marks along the bottom (date serials only). */
+  pins?: Pin[];
 }
 
 const PAD = { l: 40, r: 10, t: 12, b: 22 };
 
-export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n) => String(Math.round(n * 10) / 10), unit = '', yLines = [], xLines = [], zero, stack, bands = [], xDates, normal, dayLink }: Props) {
+export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n) => String(Math.round(n * 10) / 10), unit = '', yLines = [], xLines = [], zero, stack, bands = [], xDates, normal, dayLink, pins = [] }: Props) {
   const [hover, setHover] = useState<number | null>(null);
+  const pf = usePinFilter(xDates ? pins : []);
   const box = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
   const [W, setW] = useState(640);
@@ -150,6 +155,7 @@ export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n
         ))}
         {xDates && dateTicks(geo.x0, geo.x1, W - PAD.l - PAD.r).map((t) => <line key={`g${t.x}`} class="grid xgrid" x1={geo.sx(t.x)} x2={geo.sx(t.x)} y1={PAD.t} y2={height - PAD.b} />)}
         <Bands bands={bands} x0={geo.x0} x1={geo.x1} sx={geo.sx} top={PAD.t} bottom={height - PAD.b} />
+        <PinMarks pins={pf.shown} x0={geo.x0} x1={geo.x1} sx={geo.sx} bottom={height - PAD.b} />
         {geo.area.map((d, i) => <path key={`n${i}`} class="normal-band" d={d} />)}
         {xLines.map((l) => (
           <g key={`x${l.x}`}>
@@ -213,8 +219,10 @@ export function SeriesChart({ series, label, height = 200, xFormat, yFormat = (n
           const b = geo.bandAt.get(hx);
           return b ? <span class="muted"> · usual {yFormat(b.lo)}–{yFormat(b.hi)}</span> : null;
         })()}
+        {pinsText(pf.shown, hx) && <span class="pin-text"> · {pinsText(pf.shown, hx)}</span>}
         {dayLink && <a class="open-day" href={`#/day/${serialToIso(hx)}`}>Open this day ›</a>}
       </div>
+      <PinKey pins={xDates ? pins : []} hidden={pf.hidden} toggle={pf.toggle} />
     </div>
   );
 }
