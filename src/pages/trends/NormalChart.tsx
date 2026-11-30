@@ -1,4 +1,5 @@
 import type { Band } from '../../ui/LineChart';
+import type { Pin } from '../../calc/pins';
 import { SeriesChart, Legend, type Series } from '../../ui/SeriesChart';
 import { DAILY_NORMAL, WEEKLY_NORMAL, normalBand, weeklyMeans, type XY } from '../../calc/normal';
 import { normalNote, xDate } from './common';
@@ -8,7 +9,7 @@ import { normalNote, xDate } from './common';
  * ranges, weekly averages (weeks with 4+ days) on longer ones. `history` is
  * every daily value, so the band is right from the first day shown.
  */
-export function NormalChart({ label, name, history, from, daily, per, better, unit, tone = 's1', format = (n) => n.toFixed(0), bands, height = 180 }: {
+export function NormalChart({ label, name, history, from, daily, per, better, unit, tone = 's1', format = (n) => n.toFixed(0), bands, pins, height = 180 }: {
   label: string;
   name: string;
   history: XY[];
@@ -21,6 +22,7 @@ export function NormalChart({ label, name, history, from, daily, per, better, un
   tone?: Series['tone'];
   format?: (n: number) => string;
   bands?: Band[];
+  pins?: Pin[];
   height?: number;
 }) {
   const hist = daily ? history : weeklyMeans(history);
@@ -39,6 +41,7 @@ export function NormalChart({ label, name, history, from, daily, per, better, un
         unit={unit}
         height={height}
         dayLink={daily}
+        pins={daily ? pins : undefined}
       />
       <Legend items={[{ name: daily ? `Each ${per}` : 'Weekly average', tone, kind: daily ? 'line' : 'line' }, { name: 'Your usual range', tone, kind: 'normal' }]} />
       <div class="small muted" style={{ marginTop: '6px' }}>{normalNote(daily ? per : 'week')}</div>

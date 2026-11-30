@@ -1,4 +1,5 @@
 import { useApp } from '../../state';
+import { modelPins } from '../../calc/pins';
 import { addDays, todayIso } from '../../data/dates';
 import { CHECK_ITEMS, answerOf, checkItemsFrom } from '../../data/checkins';
 import { LineChart } from '../../ui/LineChart';
@@ -38,7 +39,7 @@ export function FeelTopic() {
         const none = it.key === 'stool' ? rows.filter((c) => answerOf(c, 'stool') === 0).length : 0;
         return (
           <Card key={it.key} title={it.label} note={`${it.min} ${it.low.toLowerCase()} to ${it.max} ${it.high.toLowerCase()}. ${pts.length} answers in this range${none ? `, plus ${none} days with none` : ''}.${it.key === 'stool' ? ' Type 4 is ideal.' : ''}`}>
-            <LineChart label={`${it.label} over time`} points={points} height={140} goal={it.key === 'stool' ? 4 : null} format={(n) => (Number.isInteger(n) ? n.toFixed(0) : n.toFixed(1))} bands={eventBands(model.lifeEvents)} />
+            <LineChart label={`${it.label} over time`} points={points} height={140} goal={it.key === 'stool' ? 4 : null} format={(n) => (Number.isInteger(n) ? n.toFixed(0) : n.toFixed(1))} bands={eventBands(model.lifeEvents)} pins={modelPins(model)} pinKey={false} />
           </Card>
         );
       })}

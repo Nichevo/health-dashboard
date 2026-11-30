@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { isoToSerial, type IsoDate } from '../data/dates';
 import { dateTicks } from './dateTicks';
 import { shortDate } from './format';
+import { PinKey, PinMarks, usePinFilter } from './Pins';
+import { pinsText, type Pin } from '../calc/pins';
 
 export interface Point {
   date: IsoDate;
@@ -24,6 +26,10 @@ interface Props {
   zones?: Zone[];
   /** Offer "Open this day" for the tapped point (off for weekly points). */
   dayLink?: boolean;
+  /** Notes, day tags and supplement starts as marks along the bottom. */
+  pins?: Pin[];
+  /** Show the key that hides or shows each kind of pin (off when several small charts sit together). */
+  pinKey?: boolean;
 }
 
 export interface Zone {
@@ -43,8 +49,9 @@ export interface Band {
 const PAD = { l: 36, r: 10, t: 10, b: 22 };
 
 /** Dots plus a line with gaps, an optional dashed goal, and tap/hover to read values. */
-export function LineChart({ points, goal, height = 220, unit = '', label, format = (n) => n.toFixed(1), bands = [], zones = [], dayLink = true }: Props) {
+export function LineChart({ points, goal, height = 220, unit = '', label, format = (n) => n.toFixed(1), bands = [], zones = [], dayLink = true, pins = [], pinKey = true }: Props) {
   const [hover, setHover] = useState<number | null>(null);
+  const pf = usePinFilter(pins);
   const svg = useRef<SVGSVGElement>(null);
   const box = useRef<HTMLDivElement>(null);
   // Draw at the real pixel width so text and lines stay the same size on every screen.
@@ -146,6 +153,7 @@ export function LineChart({ points, goal, height = 220, unit = '', label, format
         ))}
         {dateTicks(geo.x0, geo.x1, W - PAD.l - PAD.r).map((t) => <line key={`g${t.x}`} class="grid xgrid" x1={geo.sx(t.x)} x2={geo.sx(t.x)} y1={PAD.t} y2={geo.H - PAD.b} />)}
         <Bands bands={bands} x0={geo.x0} x1={geo.x1} sx={geo.sx} top={PAD.t} bottom={geo.H - PAD.b} />
+        <PinMarks pins={pf.shown} x0={geo.x0} x1={geo.x1} sx={geo.sx} bottom={geo.H - PAD.b} />
         {goal != null && <line class="goal" x1={PAD.l} x2={W - PAD.r} y1={geo.sy(goal)} y2={geo.sy(goal)} />}
         {points.map((p, i) => (p.dot != null ? <circle key={i} class="dot" cx={geo.sx(geo.xs[i])} cy={geo.sy(p.dot)} r={3} /> : null))}
         {geo.paths.map((d, i) => <path key={i} class="line" d={d} />)}
@@ -166,10 +174,12 @@ export function LineChart({ points, goal, height = 220, unit = '', label, format
             <b>{shortDate(h.date)}{geo.x1 - geo.x0 > 300 ? ` ${h.date.slice(0, 4)}` : ''}</b>
             {h.dot != null && <> · {format(h.dot)}{unit && ` ${unit}`}</>}
             {h.line != null && <span class="muted"> · avg {format(h.line)}</span>}
+            {pinsText(pf.shown, isoToSerial(h.date)) && <span class="pin-text"> · {pinsText(pf.shown, isoToSerial(h.date))}</span>}
             {dayLink && <a class="open-day" href={`#/day/${h.date}`}>Open this day ›</a>}
           </span>
         )}
       </div>
+      {pinKey && <PinKey pins={pins} hidden={pf.hidden} toggle={pf.toggle} />}
     </div>
   );
 }
