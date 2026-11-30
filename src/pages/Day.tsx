@@ -5,6 +5,7 @@ import { nowSerial } from '../data/fasts';
 import { dayView, nearDays, type Lane } from '../calc/dayView';
 import { WhereChip } from '../ui/Tile';
 import { dayDate } from '../ui/format';
+import { MonthPicker } from '../ui/MonthPicker';
 
 // One day, everything: #/day/<date>. Opened from "Open this day" under any
 // chart, from Track's date, and from the arrows here. Reading only: changes
@@ -72,17 +73,25 @@ export function DayPage({ date: raw }: { date?: string }) {
   const v = useMemo(() => (model ? dayView(model, date, nowSerial()) : null), [model, date]);
   const { prev, next } = nearDays(date);
   const untimed = v ? v.lanes.filter((l) => l.untimed.length) : [];
+  const [picking, setPicking] = useState(false);
+  const has = (d: IsoDate) => !!model && (model.byDate.has(d) || model.oura.byDate.has(d) || model.checkins.some((c) => c.date === d));
 
   return (
     <div class="page" style={{ maxWidth: '900px' }}>
       <div class="between" style={{ flexWrap: 'wrap' }}>
         <h1 style={{ margin: 0 }}>{dayDate(date)}{date === today ? ' · today' : ''}</h1>
         <div class="seg" role="group" aria-label="Day">
+          <button class="seg-link" aria-expanded={picking ? 'true' : 'false'} onClick={() => setPicking(!picking)}>Pick a day</button>
           <a class="seg-link" href={`#/day/${prev}`} aria-label="Day before">‹</a>
           {date !== today && <a class="seg-link" href={`#/day/${today}`}>Today</a>}
           {next <= today ? <a class="seg-link" href={`#/day/${next}`} aria-label="Day after">›</a> : <span class="seg-link off" aria-hidden="true">›</span>}
         </div>
       </div>
+      {picking && (
+        <div class="card">
+          <MonthPicker key={date} value={date} today={today} has={has} onPick={(d) => { setPicking(false); location.hash = `#/day/${d}`; }} />
+        </div>
+      )}
       {!model && <div class="card muted">Your sheet hasn't loaded yet.</div>}
       {v && (
         <>

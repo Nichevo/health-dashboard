@@ -750,7 +750,8 @@ ul.plan-lines li { display: grid; grid-template-columns: 28px minmax(0, 1fr); ga
 .imp-bars i.on { background: var(--accent); }
 .imp-bars.warn i.on { background: var(--warn-ink); }
 .learn-row.imp { grid-template-columns: auto minmax(0, 1fr) auto; }
-.insights-top { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.insights-top { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 520px) { .insights-top { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .insights-top a { display: flex; flex-direction: column; gap: 2px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); min-height: 44px; }
 .insights-top a b { font-size: 15px; }
 .insights-top a span { font-size: 12px; color: var(--muted); }
@@ -927,3 +928,15 @@ a.open-day { font-weight: 600; margin-left: 6px; }
 .fb-line { fill: none; stroke: var(--accent-faint); stroke-width: 1.6; }
 .fb-line.big { stroke: var(--goal); }
 .fb-line.picked { stroke: var(--ink); stroke-width: 2.4; }
+
+/* Day view: month picker */
+.seg button.seg-link { background: none; border: 0; font: inherit; font-weight: 600; font-size: 13px; cursor: pointer; }
+.month-picker { display: flex; flex-direction: column; gap: 8px; max-width: 360px; margin: 0 auto; }
+.mp-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.mp-head { text-align: center; font-size: 11px; color: var(--muted); }
+.mp-day { min-height: 40px; border-radius: 8px; border: 1px solid transparent; background: none; color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.mp-day.out { opacity: 0.4; }
+.mp-day.has { background: color-mix(in srgb, var(--accent) 16%, transparent); font-weight: 600; }
+.mp-day.today { border-color: var(--line); }
+.mp-day.on { background: var(--accent); color: #fff; }
+.mp-day:disabled { opacity: 0.2; cursor: default; }
