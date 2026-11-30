@@ -1,4 +1,5 @@
 import { useApp } from '../../state';
+import { slowShifts } from '../../calc/shifts';
 import { modelPins } from '../../calc/pins';
 import { addDays, todayIso } from '../../data/dates';
 import { SLEEP_ROWS, compare, dozeSummary, fromEveningMinutes, sleepByWeekday, sleepWeekly } from '../../calc/oura';
@@ -67,6 +68,7 @@ export function SleepTopic() {
             label={range.daily ? 'Nightly sleep score' : 'Weekly average sleep score'}
             series={[{ name: 'Score', tone: 's1', kind: 'line', points: chartPoints, gap: range.daily ? 2 : 14, withDots: range.daily }]}
             yLines={[{ y: 80 }]}
+            xLines={slowShifts(days, today).filter((x) => x.id === 'sleepScore' && x.from >= from).map((x) => ({ x: dayX(x.from), label: `${x.up ? 'up' : 'down'} from here` }))}
             normal={{ of: 'Score', band: scoreBand, better: 'high' }}
             dayLink={range.daily}
             pins={range.daily ? modelPins(model) : undefined}
