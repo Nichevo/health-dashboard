@@ -7,6 +7,7 @@ import { WhereChip } from '../ui/Tile';
 import { dayDate } from '../ui/format';
 import { MonthPicker } from '../ui/MonthPicker';
 import { DayGlucose } from './DayGlucose';
+import { DayWhy } from './DayWhy';
 
 // One day, everything: #/day/<date>. Opened from "Open this day" under any
 // chart, from Track's date, and from the arrows here. Reading only: changes
@@ -117,6 +118,8 @@ export function DayPage({ date: raw }: { date?: string }) {
           </div>
 
           <DayGlucose date={date} eats={(v.lanes.find((l) => l.key === 'eat')?.bars ?? []).filter((b) => b.kind === 'eat' && b.a > 0.05).map((b) => b.a)} />
+
+          <DayWhy date={date} rows={v.groups.flatMap((g) => g.rows)} />
 
           <div class="day-groups">
             {v.groups.map((g) => (
