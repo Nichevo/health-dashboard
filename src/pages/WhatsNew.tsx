@@ -21,7 +21,7 @@ export const NEW_THINGS: NewThing[] = [
     id: 'one-day',
     date: '2026-11-30',
     title: 'One day, everything',
-    text: 'Any day on one page: sleep, eating, drinks, supplements, walks and check-ins on a 24-hour strip, then that day\'s numbers. Tap "Open this day" under a chart, or "See the whole day" in Track.',
+    text: 'Any day on one page: sleep, eating, drinks, supplements, walks and check-ins on a 24-hour strip, then that day\'s numbers. Open it from the Day button at the top of Insights, "See the whole day" on Today or in Track, or "Open this day" under a chart. "Pick a day" jumps to any date.',
     href: '#/day',
     link: 'Open today',
   },

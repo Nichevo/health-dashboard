@@ -65,7 +65,7 @@ export function TodayPage() {
     <div class="page">
       <div class="between" style={{ alignItems: 'flex-start' }}>
         <div>
-          <div class="muted small" style={{ fontWeight: 500 }}>{formatWithDay(today)}</div>
+          <div class="muted small" style={{ fontWeight: 500 }}>{formatWithDay(today)} · <a href={`#/day/${today}`}>See the whole day ›</a></div>
           <h1>Today</h1>
         </div>
         <a class="btn quiet phone-only" href="#/setup" aria-label="Settings"><IconSettings /></a>
