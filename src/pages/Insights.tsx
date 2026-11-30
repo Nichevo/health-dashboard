@@ -105,6 +105,7 @@ export function InsightsPage() {
         <a href="#/insights" onClick={(e) => { e.preventDefault(); jump('ins-body'); }}><b>Body</b><span>weight, sleep, heart…</span></a>
         <a href="#/insights" onClick={(e) => { e.preventDefault(); jump('ins-food'); }}><b>Food</b><span>carbs, fasting, drinks…</span></a>
         <a href={`#/day/${today}`}><b>Day</b><span>one day, hour by hour</span></a>
+        <a href="#/explore"><b>Explore</b><span>compare any two</span></a>
         <a href="#/tests"><b>Tests</b><span>{running ? `${running} running · ` : ''}{findings} worth acting on</span></a>
       </nav>
       <WhatsNewCard today={today} />
