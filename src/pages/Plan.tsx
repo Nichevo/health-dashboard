@@ -7,6 +7,7 @@ import { walkMinutesByDay } from '../calc/oura';
 import { activityTargets, strengthLevels } from '../calc/exerciseModel';
 import { endOf, progress } from '../calc/experiments';
 import { currentFocus } from './Goals';
+import { sleepDebt } from '../calc/sleepDebt';
 
 // "Your plan for today" on Today. Self-contained, so it can move on the page.
 
@@ -55,6 +56,8 @@ export function PlanTodayCard({ model }: { model: Model }) {
   }
   const focus = currentFocus(model, today);
   if (focus) extra.push({ tag: 'Fo', what: `Week focus: ${focus}`, because: 'Picked in your Sunday review.', href: '' });
+  const debt = sleepDebt(model.oura.days, today);
+  if (debt.counted >= 7 && debt.debt >= 3) extra.push({ tag: 'Sd', what: `Sleep debt ${Math.round(debt.debt)} h: aim for bed by your usual time or a little earlier`, because: `Against your need of ${debt.need.hours} h over the last 14 nights. An early night or two pays it back.`, href: '#/trends/sleep' });
   if (!plan && !extra.length) return null;
   // After 6 pm the plan turns into what's left for tonight.
   const evening = new Date().getHours() >= 18;

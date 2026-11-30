@@ -9,6 +9,7 @@ import { Card, CompareTable, NoOura, RangePicker, dayX, normalNote, useChartRang
 import { eventBands } from '../../ui/bands';
 import { CutoffSleepCard } from './CutoffSleep';
 import { TimingCard } from './Timing';
+import { SleepDebtCard } from './SleepDebt';
 import { Calendar, ViewSwitch, serialMap, useCalendarView } from '../../ui/Calendar';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -52,6 +53,8 @@ export function SleepTopic() {
       <Card title="Last 7 nights" note={hasBase ? `Baseline: ${shortDate(s.baselineStart)} – ${shortDate(s.baselineEnd)}. Green is better, whichever way that is.` : 'Set a comparison baseline in Settings to add a third column.'}>
         <CompareTable title="" rows={rows} hasBaseline={hasBase} />
       </Card>
+
+      <SleepDebtCard days={days} today={today} />
 
       <div class="two-col">
         <Card
