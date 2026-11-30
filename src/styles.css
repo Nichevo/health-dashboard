@@ -940,3 +940,5 @@ a.open-day { font-weight: 600; margin-left: 6px; }
 .mp-day.today { border-color: var(--line); }
 .mp-day.on { background: var(--accent); color: #fff; }
 .mp-day:disabled { opacity: 0.2; cursor: default; }
+.chart .eat-start { stroke: var(--warn-ink); stroke-width: 1.2; stroke-dasharray: 3 3; }
+.chart .dot-hover { fill: var(--goal); stroke: var(--card); stroke-width: 2; }
