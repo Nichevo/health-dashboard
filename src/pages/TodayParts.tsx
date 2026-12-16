@@ -56,7 +56,7 @@ export function TodoCard({ model }: { model: Model }) {
     if (it.action === 'checkin') return <button type="button" class={`btn small-btn${it.done || open === it.key || it.later ? ' soft' : ' primary'}`} aria-expanded={open === it.key} onClick={() => toggle(it.key)}>{open === it.key ? 'Close' : it.done ? 'Edit' : it.cta}</button>;
     if (it.action === 'supps') return it.later && open !== it.key ? null : <button type="button" class="btn small-btn" aria-expanded={open === it.key} onClick={() => toggle(it.key)}>{open === it.key ? 'Hide' : 'Show'}</button>;
     if (it.action === 'water') return <button type="button" class="btn small-btn" aria-label={`Add ${water.button.name.toLowerCase()} ${water.button.ml} ml`} onClick={water.add}>+ {water.button.label}</button>;
-    if (it.action === 'review') return it.done ? null : <button type="button" class="btn small-btn primary" onClick={() => document.getElementById('your-week')?.scrollIntoView({ behavior: 'smooth' })}>{it.cta}</button>;
+    if (it.action === 'review') return it.done ? null : <a class="btn small-btn primary" href="#/reviews/week">{it.cta}</a>;
     if (it.done || !it.href || !it.cta) return null;
     return <a class="btn small-btn" href={it.href}>{it.cta}</a>;
   };
@@ -140,7 +140,7 @@ export function RightNow() {
   const hrefOf = (it: TodoItem) =>
     it.action === 'checkin' ? `#/quick/checkin${it.part ? `/${it.part}` : ''}`
     : it.action === 'supps' ? '#/supplements'
-    : it.action === 'review' ? '#/today'
+    : it.action === 'review' ? '#/reviews/week'
     : it.href ?? '#/today';
   return (
     <div class="right-now" aria-label="Right now">

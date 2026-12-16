@@ -10,7 +10,7 @@ import { StatusBar } from '../ui/StatusBar';
 import { Tile } from '../ui/Tile';
 import { fmt, monthYear, signed, tone } from '../ui/format';
 import { eventBands } from '../ui/bands';
-import { WeekCard } from './WeekCard';
+import { ReviewsLine } from './WeekCard';
 import { FastTodayCard } from './Fast';
 import { IconSettings } from '../ui/icons';
 import { GoalsCard } from './Goals';
@@ -93,8 +93,7 @@ export function TodayPage() {
 
           <LearnCard model={model} />
 
-          <div class="section-label" style={{ marginTop: '6px' }} id="your-week">Your week</div>
-          <WeekCard model={model} />
+          <ReviewsLine model={model} />
         </div>
         <aside class="side" aria-label="Log today">
           <h2 style={{ margin: '0 0 10px' }}>Log</h2>

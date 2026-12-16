@@ -12,7 +12,7 @@ import { activityTargets } from '../calc/exerciseModel';
 /** The focus picked in the latest review, shown all of the next week. */
 export function currentFocus(model: Model, today = todayIso()): string | null {
   const lastWeek = addDays(weekStart(today), -7);
-  const r = [...model.reviews].reverse().find((x) => x.week >= lastWeek && x.focus);
+  const r = [...model.reviews].reverse().find((x) => !x.period && x.week >= lastWeek && x.focus);
   return r?.focus ?? null;
 }
 
@@ -42,7 +42,7 @@ export function SundayReview({ model }: { model: Model }) {
   const { saveReview, toast } = useApp();
   const today = todayIso();
   const week = summaryWeek(today);
-  const saved = model.reviews.find((r) => r.week === week.from);
+  const saved = model.reviews.find((r) => !r.period && r.week === week.from);
   const gs = { ...model.settings, ...activityTargets(model.exercise, model.settings) };
   const goals = chosenGoals(gs).map((k) => weekGoal(k, model, gs, week, today)).filter((g) => g != null);
   const options = focusOptions(goals, null);
@@ -64,7 +64,7 @@ export function SundayReview({ model }: { model: Model }) {
   const save = async () => {
     setBusy(true);
     try {
-      await saveReview({ week: week.from, saved: new Date().toISOString().slice(0, 16).replace('T', ' '), onTrack: `${onTrack} of ${goals.length}`, inTheWay, focus: own.trim() || focus, note: '' });
+      await saveReview({ week: week.from, period: '', saved: new Date().toISOString().slice(0, 16).replace('T', ' '), onTrack: `${onTrack} of ${goals.length}`, inTheWay, focus: own.trim() || focus, note: '' });
       toast('Review saved');
       setEditing(false);
     } catch (e) {
