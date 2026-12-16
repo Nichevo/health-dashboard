@@ -10,12 +10,12 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
-    id: 'month-review',
-    date: '2026-11-30',
-    title: 'Month in review',
-    text: 'Insights now has a month in review: weight trend, sleep, heart, steps and fasting against the month before, your best and weakest sleep weeks, and new findings. It opens by itself in the first week of each month.',
-    href: '#/insights',
-    link: 'See Insights',
+    id: 'reviews',
+    date: '2026-12-16',
+    title: 'Reviews: week, month, quarter and year',
+    text: 'All your reviews now live on one Reviews page, so Today stays short: the weekly summary and Sunday review, plus month, quarter and year reviews with month-by-month bars, goals, new findings and life events. Each longer review takes one optional "one thing for next ..." note, saved to the Reviews tab. Today keeps one Reviews line that says when a review is ready.',
+    href: '#/reviews/month',
+    link: 'Open Reviews',
   },
   {
     id: 'explore',

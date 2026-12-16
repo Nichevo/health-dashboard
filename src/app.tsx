@@ -18,6 +18,7 @@ const SetupPage = lazy(() => import('./pages/Setup').then((m) => m.SetupPage));
 const TestsPage = lazy(() => import('./pages/Tests').then((m) => m.TestsPage));
 const DayPage = lazy(() => import('./pages/Day').then((m) => m.DayPage));
 const ExplorePage = lazy(() => import('./pages/Explore').then((m) => m.ExplorePage));
+const ReviewsPage = lazy(() => import('./pages/Reviews').then((m) => m.ReviewsPage));
 const TrendsPage = lazy(() => import('./pages/Trends').then((m) => m.TrendsPage));
 
 function useRoute(): string {
@@ -53,6 +54,7 @@ function Router() {
   else if (section === 'supplements') page = <SupplementsPage sub={rest[0]} rest={rest.slice(1)} />;
   else if (section === 'day') page = <DayPage date={rest[0]} />;
   else if (section === 'explore') page = <ExplorePage />;
+  else if (section === 'reviews') page = <ReviewsPage kind={rest[0]} />;
   else if (section === 'trends') page = <TrendsPage topic={rest[0] || 'weight'} />;
   else if (section === 'tests') page = <TestsPage sub={rest[0]} />;
   else page = <TodayPage />;

@@ -11,7 +11,6 @@ import { LearnList, learnRows } from './learnRows';
 import { topicSummary } from '../calc/insightSummary';
 import { WhatsNewCard } from './WhatsNew';
 import { SlowChangesCard } from './SlowChanges';
-import { MonthReviewCard } from './MonthReview';
 
 // The Insights tab: what's new first (new findings and warnings on the rise),
 // then every Trends topic with a one-line summary, then running tests and the
@@ -107,12 +106,12 @@ export function InsightsPage() {
         <a href="#/insights" onClick={(e) => { e.preventDefault(); jump('ins-food'); }}><b>Food</b><span>carbs, fasting, drinks…</span></a>
         <a href={`#/day/${today}`}><b>Day</b><span>one day, hour by hour</span></a>
         <a href="#/explore"><b>Explore</b><span>compare any two</span></a>
+        <a href="#/reviews/month"><b>Reviews</b><span>week, month, quarter, year</span></a>
         <a href="#/tests"><b>Tests</b><span>{running ? `${running} running · ` : ''}{findings} worth acting on</span></a>
       </nav>
       <WhatsNewCard today={today} />
       {model && <WorthKnowing model={model} today={today} />}
       {model && <SlowChangesCard model={model} />}
-      {model && <MonthReviewCard model={model} />}
       {groups.map((g) => (
         <div key={g} id={g === 'Body' ? 'ins-body' : 'ins-food'} class="stack" style={{ gap: '8px', scrollMarginTop: '16px' }}>
           <div class="section-label">{g}</div>

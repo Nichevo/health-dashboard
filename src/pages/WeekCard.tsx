@@ -4,6 +4,7 @@ import { WeekFindings } from './WeekFindings';
 import { findingHref } from './Findings';
 import { pct, sizeText } from '../calc/effect';
 import { addDays, todayIso } from '../data/dates';
+import { readyReview } from '../calc/periodReview';
 import type { Model } from '../data/store';
 import { headline, summaryWeek, weekSummary, type WeekLine } from '../calc/week';
 import { activityTargets } from '../calc/exerciseModel';
@@ -12,7 +13,9 @@ import { sourceLabel } from './testViews';
 import { fmt, shortDate, signed } from '../ui/format';
 import { clockAfterNoon, weekRegularity } from '../calc/timing';
 
-// The weekly summary on Today: open on Sunday and Monday, folded away the rest of the week.
+// The weekly summary, on the Reviews page (Week). The latest week gets the
+// findings news, one finding worth acting on and the Sunday review; earlier
+// weeks show their numbers and the focus you saved then.
 
 function value(l: WeekLine) {
   if (l.of != null) return `${fmt(l.value, 0)} of ${l.of}`;
@@ -34,9 +37,12 @@ const cls = (l: WeekLine) => {
   return (d > 0) === (l.better === 'higher') ? 'good' : 'warn-ink';
 };
 
-export function WeekCard({ model }: { model: Model }) {
+export function WeekReview({ model, week: asked }: { model: Model; week?: { from: string; to: string } }) {
   const today = todayIso();
-  const week = summaryWeek(today);
+  const latest = summaryWeek(today);
+  const week = asked ?? latest;
+  const isLatest = week.from === latest.from;
+  const saved = model.reviews.find((r) => !r.period && r.week === week.from);
   const w = weekSummary(model.days, model.byDate, week, today, { ...model.settings, ...activityTargets(model.exercise, model.settings) }, model.lifeEvents);
   const reg = weekRegularity(model.nights, week.to, today);
   if (reg.value != null) {
@@ -48,21 +54,20 @@ export function WeekCard({ model }: { model: Model }) {
   const result = useFindings();
   const archived = new Set(model.findings.filter((r) => r.archivedOn).map((r) => r.key));
   const worth = (result?.findings ?? []).filter((f) => f.group === 'confirmed' && f.helps && !archived.has(f.key));
-  const pick = worth.length ? worth[Math.floor(Date.parse(week.from) / (7 * 86_400_000)) % worth.length] : null;
-  const open = today === week.to || today === addDays(week.to, 1);
+  const pick = isLatest && worth.length ? worth[Math.floor(Date.parse(week.from) / (7 * 86_400_000)) % worth.length] : null;
   const tests = model.tests
     .filter((t) => (t.kind === 'compare' || t.kind === 'event' || t.kind === 'alert') && !/done|off/i.test(t.status) && (t.kind === 'alert' || (t.start && t.start <= week.to && (!t.end || t.end >= week.from))))
     .map((t) => ({ t, a: answerFor(t, model.tests, model.testByDate, sourceLabel, today) }))
     .filter(({ t, a }) => t.kind !== 'alert' || a.tone === 'watch')
     .slice(0, 4);
-  const body = (
-    <>
+  return (
+    <div class="card week">
       <div class="week-top">
         <div class="week-kicker">{today <= week.to ? 'Your week so far' : 'Your week'} · {shortDate(week.from)} – {shortDate(week.to)}</div>
         <div class="week-head">{headline(w)}</div>
         {w.events.length > 0 && <div class="small">Also this week: {w.events.map((e) => `${e.kind.toLowerCase()}${e.note ? ` (${e.note})` : ''}`).join(', ')}.</div>}
       </div>
-      <WeekFindings model={model} news={news} live={result?.findings ?? null} today={today} />
+      {isLatest && <WeekFindings model={model} news={news} live={result?.findings ?? null} today={today} />}
       <ul class="plain week-lines">
         {w.lines.map((l) => (
           <li key={l.key}>
@@ -85,18 +90,42 @@ export function WeekCard({ model }: { model: Model }) {
       {pick && (
         <div class="banner" style={{ marginTop: '12px' }}><b>Worth acting on:</b> <a href={findingHref(pick.key)}>{pick.habit.name}</a>, {sizeText(pick.gap, pick.unit)} {pick.outcomeLabel.charAt(0).toLowerCase() + pick.outcomeLabel.slice(1)} ({pct(pick.pNotice)} sure it's enough to notice).</div>
       )}
-      {w.focus && (
+      {isLatest && w.focus && (
         <div class="banner" style={{ marginTop: '12px' }}><b>One thing for next week:</b> {w.focus.text}</div>
       )}
-      {open && <SundayReview model={model} />}
-    </>
+      {!isLatest && saved && (
+        <div class="banner" style={{ marginTop: '12px' }}><b>Your review:</b> {saved.onTrack ? `${saved.onTrack} goals on track. ` : ''}{saved.inTheWay.length ? `In the way: ${saved.inTheWay.join(', ').toLowerCase()}. ` : ''}Focus for the week after: {saved.focus || 'none picked'}.</div>
+      )}
+      {isLatest && <SundayReview model={model} />}
+    </div>
   );
-  return open ? (
-    <div class="card week">{body}</div>
-  ) : (
-    <details class="card week">
-      <summary><b>Last week</b> <span class="muted small">· {headline(w)}</span></summary>
-      {body}
-    </details>
+}
+
+/** The latest week's headline, for the Reviews line on Today. */
+export function lastWeekHeadline(model: Model, today = todayIso()): string {
+  const week = summaryWeek(today);
+  return headline(weekSummary(model.days, model.byDate, week, today, { ...model.settings, ...activityTargets(model.exercise, model.settings) }, model.lifeEvents));
+}
+
+/** On Today: one line to the Reviews page, with last week's headline and any review that's ready or due. */
+export function ReviewsLine({ model }: { model: Model }) {
+  const today = todayIso();
+  const week = summaryWeek(today);
+  const sunday = today === week.to || today === addDays(week.to, 1);
+  const due = sunday && !model.reviews.some((r) => !r.period && r.week === week.from);
+  const ready = readyReview(today);
+  const href = due ? '#/reviews/week' : ready ? `#/reviews/${ready.kind}` : '#/reviews/week';
+  return (
+    <a class="card review-line" href={href}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <b>Reviews</b>
+        <div class="small muted">
+          {today <= week.to ? 'This week' : 'Last week'}: {lastWeekHeadline(model, today)}
+          {due && <> · <b class="good">Sunday review due</b></>}
+          {!due && ready && <> · <b class="good">Your {ready.title} review is ready</b></>}
+        </div>
+      </div>
+      <span class="review-line-go" aria-hidden="true">›</span>
+    </a>
   );
 }

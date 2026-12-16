@@ -939,13 +939,16 @@ export async function endLifeEvent(sheetId: string, model: Model, e: LifeEvent, 
 
 // ---- Reviews tab ----
 
-/** Saves a Sunday review, replacing an earlier one for the same week. Creates the tab the first time. */
+/** Saves a Sunday review (or a month, quarter or year note), replacing an earlier one for the same period. Creates the tab the first time. */
 export async function saveReview(sheetId: string, model: Model, r: Omit<Review, 'row'>): Promise<void> {
   const name = model.settings.tabs.reviews;
   const created = await ensureTab(sheetId, model, name, REVIEW_COLUMNS);
-  const old = created ? undefined : model.reviews.find((x) => x.week === r.week);
-  if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:F${old.row}`, values: [reviewToRow(r)] }]);
-  else await append(sheetId, `${tab(name)}!A:F`, [reviewToRow(r)]);
+  // Tabs made before month/quarter/year notes have no Period header yet: add it.
+  const head = (model.snapshot.reviewRows?.[0] ?? []).map((h) => String(h ?? '').trim().toLowerCase());
+  if (!created && head.length && !head.includes('period')) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!G1`, values: [['Period']] }]);
+  const old = created ? undefined : model.reviews.find((x) => x.week === r.week && x.period === r.period);
+  if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:G${old.row}`, values: [reviewToRow(r)] }]);
+  else await append(sheetId, `${tab(name)}!A:G`, [reviewToRow(r)]);
 }
 
 // ---- Exercise levels and Exercise log tabs ----

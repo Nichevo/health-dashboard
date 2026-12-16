@@ -201,8 +201,8 @@ export function todayTodo(model: Model, today: IsoDate, hour: number, minute?: n
   // Sunday (and Monday, if missed): the 2-minute review at the bottom of Today.
   const week = summaryWeek(today);
   if ((today === week.to || today === addDays(week.to, 1)) && chosenGoals(s).length) {
-    const saved = model.reviews.some((r) => r.week === week.from);
-    out.push({ key: 'review', label: 'Sunday review', detail: saved ? 'Saved' : '2 minutes · at the bottom of this page', done: saved, action: 'review', cta: 'Go', when: 'evening' });
+    const saved = model.reviews.some((r) => !r.period && r.week === week.from);
+    out.push({ key: 'review', label: 'Sunday review', detail: saved ? 'Saved' : '2 minutes · on the Reviews page', done: saved, action: 'review', cta: 'Go', when: 'evening' });
   }
   return out;
 }
