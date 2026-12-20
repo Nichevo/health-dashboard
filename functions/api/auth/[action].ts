@@ -23,6 +23,19 @@ import { accessIdentity, b64urlBytes, type AccessEnv } from '../../../server/acc
 // POST /api/auth/exchange  { code }  -> { access_token, expires_in }  (sets the cookie)
 // POST /api/auth/token                -> { access_token, expires_in }  (401 if you need to sign in)
 // POST /api/auth/signout              -> {}                            (revokes and clears the cookie)
+// GET  /api/auth/login?back=#/...      -> 302 back into the app
+//   The app opens this page when its Cloudflare Access login has run out
+//   (Access answers the app's requests with a redirect to its login page,
+//   which a fetch can't follow). Opening it as a page lets Access show its
+//   login; once through, this sends you straight back to where you were.
+
+/** Back into the app after the Access login. Only a hash route on this site. */
+export function onRequestGet({ request }: Ctx): Response {
+  const url = new URL(request.url);
+  const back = url.searchParams.get('back') ?? '';
+  const safe = /^#\/[\w\-/~.%?=&]*$/.test(back) ? back : '';
+  return new Response(null, { status: 302, headers: { location: `${url.origin}/${safe}`, 'cache-control': 'no-store' } });
+}
 
 interface Env extends AccessEnv {
   GOOGLE_CLIENT_SECRET?: string;

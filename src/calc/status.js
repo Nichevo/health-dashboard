@@ -1,0 +1,176 @@
+import { addDays, daysBetween, formatShort } from '../data/dates';
+import { isDone } from '../data/roadmap';
+import { bpPage } from './bp';
+import { firstMonths, fromHistory } from './journeys';
+import { retestsDue } from './testKinds';
+/** Latest date on or before today where the test holds. */
+export function lastWith(days, today, has) {
+    for (let i = days.length - 1; i >= 0; i--) {
+        const d = days[i];
+        if (d.date <= today && has(d))
+            return d.date;
+    }
+    return null;
+}
+/** Something you enter: fine inside the rhythm, due for two days after, then behind. */
+export function manualLevel(age, every) {
+    if (age == null)
+        return 'late';
+    if (age < every)
+        return 'ok';
+    return age < every + 2 ? 'due' : 'late';
+}
+/** Something that arrives by itself: fine, or behind once it's this many days old. */
+export function autoLevel(age, behindAfter) {
+    if (age == null)
+        return 'late';
+    return age < behindAfter ? 'ok' : 'late';
+}
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const every = (n) => (n === 1 ? 'Daily' : n === 7 ? 'Weekly' : n >= 28 && n <= 31 ? 'Monthly' : `Every ${n} days`);
+function feedRow(key, label, how, last, today, level, href, auto = false) {
+    const age = last ? daysBetween(last, today) : null;
+    const value = level === 'ok' ? (age === 0 && !auto ? 'Done' : 'Up to date') : level === 'due' ? 'Due' : last ? `${plural(age, 'day')} behind` : 'None yet';
+    const sub = last ? (age === 0 ? 'today' : `last ${formatShort(last)}`) : undefined;
+    return { key, label, how, level, value, sub, href };
+}
+/** Runs of 2+ days with nothing, between the first and last day that has something, inside the window. */
+export function gaps(dates, from, to) {
+    const inRange = [...dates].filter((d) => d >= from && d <= to).sort();
+    if (inRange.length < 2)
+        return [];
+    const out = [];
+    for (let i = 1; i < inRange.length; i++) {
+        const n = daysBetween(inRange[i - 1], inRange[i]) - 1;
+        if (n >= 2)
+            out.push({ start: addDays(inRange[i - 1], 1), end: addDays(inRange[i], -1), days: n });
+    }
+    return out;
+}
+const range = (a, b) => (a === b ? formatShort(a) : `${formatShort(a)} – ${formatShort(b)}`);
+export function buildStatus(model, today) {
+    const s = model.settings;
+    const days = model.days;
+    const f = model.cols.fields;
+    const updates = [];
+    const ageOf = (d) => (d ? daysBetween(d, today) : null);
+    if (f.weight) {
+        const last = lastWith(days, today, (d) => d.f.weight != null);
+        updates.push(feedRow('weight', 'Weigh-in', `${every(s.due.weight)} · Log`, last, today, manualLevel(ageOf(last), s.due.weight), '#/log'));
+    }
+    const bp = bpPage(days, today, { limits: { sys: s.bpLimitSys, dia: s.bpLimitDia }, morningsPerWeek: s.bpMorningsPerWeek, schedule: s.bpSchedule });
+    if (f.bpAmSys) {
+        const last = lastWith(days, today, (d) => d.f.bpAmSys != null || d.f.bpPmSys != null);
+        const age = last ? daysBetween(last, today) : null;
+        const { mornings, target, dueToday } = bp.schedule;
+        const level = age == null || age >= 7 ? 'late' : mornings >= target ? 'ok' : dueToday ? 'due' : 'ok';
+        updates.push({
+            key: 'bp',
+            label: 'Blood pressure',
+            how: `${plural(target, 'morning')} a week · Log`,
+            level,
+            value: level === 'late' ? (last ? `${plural(age, 'day')} behind` : 'None yet') : `${mornings} of ${target}`,
+            sub: 'mornings this week',
+            href: '#/log',
+        });
+    }
+    if (f.ketosis || f.ketosisPpm) {
+        const last = lastWith(days, today, (d) => d.f.ketosis != null || d.f.ketosisPpm != null);
+        updates.push(feedRow('ketosis', 'Ketosis reading', `${every(s.due.ketosis)} · Log`, last, today, manualLevel(ageOf(last), s.due.ketosis), '#/log'));
+    }
+    if (f.bodyFat) {
+        const last = lastWith(days, today, (d) => d.f.bodyFat != null);
+        updates.push(feedRow('measures', 'Body measures', `${every(s.due.measures)} · body fat and scale measures`, last, today, manualLevel(ageOf(last), s.due.measures)));
+    }
+    const foodDays = model.food.days;
+    if (foodDays.length) {
+        const last = foodDays.filter((d) => d.date <= today && (d.kcal ?? 0) > 0).pop()?.date ?? null;
+        updates.push(feedRow('food', 'Food (FatSecret)', 'Daily · comes in automatically', last, today, autoLevel(ageOf(last), s.due.food), '#/trends/food', true));
+    }
+    else if (f.calories) {
+        const last = lastWith(days, today, (d) => d.f.calories != null);
+        updates.push(feedRow('food', 'Food (calories)', 'Daily · comes in automatically', last, today, autoLevel(ageOf(last), s.due.food), undefined, true));
+    }
+    const drinks = model.food.drinks;
+    if (drinks.length) {
+        const last = drinks.filter((d) => d.date <= today).pop()?.date ?? null;
+        updates.push(feedRow('drinks', 'Drinks (My Water)', 'Daily · comes in automatically', last, today, autoLevel(ageOf(last), s.due.drinks), '#/trends/drinks', true));
+    }
+    if (model.cols.supplements.length) {
+        const last = lastWith(days, today, (d) => Object.values(d.supps).some(Boolean));
+        updates.push(feedRow('supps', 'Supplements', `${every(s.due.supplements)} · Log`, last, today, manualLevel(ageOf(last), s.due.supplements), '#/log'));
+    }
+    const oura = model.oura.days;
+    if (oura.length) {
+        const last = oura.filter((d) => d.date <= today).pop()?.date ?? null;
+        updates.push(feedRow('oura', 'Oura', 'Daily · comes in automatically', last, today, autoLevel(ageOf(last), s.due.oura), '#/trends/sleep', true));
+    }
+    for (const t of model.tests) {
+        if (t.kind !== 'compare' || !t.start || !t.end)
+            continue;
+        if (t.end < today && t.end >= addDays(today, -14) && t.status.toLowerCase() !== 'done') {
+            updates.push({ key: `test-${t.id}`, label: `Test: ${t.name}`, how: 'Finished, ready to read', level: 'due', value: 'Read it', sub: `ended ${formatShort(t.end)}`, href: `#/tests/${t.id}` });
+        }
+        else if (t.start <= today && t.end >= today) {
+            updates.push({ key: `test-${t.id}`, label: `Test: ${t.name}`, how: 'Running', level: 'ok', value: `Until ${formatShort(t.end)}`, href: `#/tests/${t.id}` });
+        }
+    }
+    for (const { test: t, dueSince } of retestsDue(model.tests, today)) {
+        updates.push({ key: `retest-${t.id}`, label: `Retest: ${t.name}`, how: `Every ${t.retestAfterDays} days · Tests`, level: 'due', value: 'Run again', sub: `due ${formatShort(dueSince)}`, href: `#/tests/new?again=${t.id}` });
+    }
+    // ---- missing ----
+    const missing = [];
+    const setting = (key, label, hides, empty) => {
+        if (empty)
+            missing.push({ key: `set-${key}`, label, how: `Settings · ${hides}`, level: 'due', value: 'Not set', href: '#/setup' });
+    };
+    setting('height', 'Height', 'needed for BMI', s.heightM == null);
+    setting('goal', 'Goal weight', 'goal line and "to go" tile', s.goalKg == null);
+    setting('journey', 'Journey start', 'Past journeys "from journey start"', !s.journeyStart);
+    setting('restart', 'Latest restart', 'restart comparisons and tests', !s.ketoRestart);
+    setting('baseline', 'Comparison baseline', 'sleep, activity and heart rate compare with it', !s.baselineStart || !s.baselineEnd);
+    setting('bpbase', 'BP baseline week', 'blood pressure compares with it', !s.bpBaselineStart || !s.bpBaselineEnd);
+    if (model.cols.problems.length) {
+        missing.push({ key: 'columns', label: 'Columns not matched', how: 'Tracking tab · see Column check in Settings', level: 'due', value: plural(model.cols.problems.length, 'column'), href: '#/setup' });
+    }
+    const tabs = model.snapshot.tabs;
+    const tabRow = (name, why) => {
+        if (!tabs.includes(name))
+            missing.push({ key: `tab-${name}`, label: `${name} tab`, how: why, level: 'info', value: 'Not found' });
+    };
+    tabRow(s.tabs.ouraDaily, 'Sleep, heart rate and activity read it');
+    tabRow(s.tabs.ouraWorkouts, 'Walking minutes read it');
+    tabRow(s.tabs.history, 'Past journeys read it');
+    tabRow(s.tabs.roadmap, 'The Planned list below reads it');
+    tabRow(s.tabs.foodDaily, 'The Food page reads it');
+    tabRow(s.tabs.foodEntries, 'Coffee, treats and carb sources read it');
+    tabRow(s.tabs.foodFeed, 'The Histamine and FODMAP page reads it');
+    tabRow(s.tabs.portions, 'The Portions page reads it');
+    tabRow(s.tabs.drinks, 'The Drinks page reads it');
+    tabRow(s.tabs.plan, 'The Supplements page compares with it');
+    const from = addDays(today, -30);
+    const yesterday = addDays(today, -1);
+    const gapRows = (key, what, where, dates) => {
+        for (const g of gaps(dates, from, yesterday)) {
+            missing.push({ key: `${key}-${g.start}`, label: `${what} ${range(g.start, g.end)}`, how: where, level: 'info', value: plural(g.days, 'day') });
+        }
+    };
+    if (f.weight)
+        gapRows('gap-weight', 'No weigh-ins', 'Tracking tab, last 30 days', new Set(days.filter((d) => d.f.weight != null).map((d) => d.date)));
+    if (oura.length)
+        gapRows('gap-oura', 'No Oura data', 'Oura Daily tab, last 30 days', new Set(oura.map((d) => d.date)));
+    for (const j of fromHistory(model.history)) {
+        if (!firstMonths(j).some((d) => d.calories != null)) {
+            missing.push({ key: `journey-${j.name}`, label: `${j.name} food`, how: 'Past journeys · no calories in its first 6 months', level: 'info', value: 'Not available' });
+        }
+    }
+    const items = model.roadmap;
+    return {
+        updates,
+        missing,
+        planned: items.filter((r) => !isDone(r)),
+        done: items.filter(isDone),
+        roadmapTab: tabs.includes(s.tabs.roadmap),
+        toDo: updates.filter((u) => u.level === 'due' || u.level === 'late').length,
+    };
+}

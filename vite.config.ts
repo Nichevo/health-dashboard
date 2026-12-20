@@ -45,6 +45,9 @@ export default defineConfig({
         // separately in IndexedDB on the device.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         navigateFallback: '/index.html',
+        // Opening /api/... as a page (the Access login round trip) must reach
+        // the network, not the cached app.
+        navigateFallbackDenylist: [/^\/api\//, /^\/cdn-cgi\//],
         runtimeCaching: [],
       },
     }),

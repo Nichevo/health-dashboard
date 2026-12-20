@@ -1,0 +1,143 @@
+import { accessIdentity, b64urlBytes } from '../../../server/access';
+// Cloudflare Pages Function: keeps you signed in to Google.
+//
+// Google's browser-only sign-in lasts an hour and can't renew itself, so the
+// app used to ask for a tap every time it was opened after an hour. Here the
+// app signs in once with Google's "code" flow; this function swaps the code
+// for a long-lived Google refresh token and hands the app one-hour access
+// tokens from it whenever it asks.
+//
+// - The refresh token is kept only on your device, inside a cookie the page's
+//   scripts can't read (HttpOnly, Secure, SameSite=Strict, this site only),
+//   encrypted (AES-GCM) with a key derived from the OAuth client secret.
+//   Nothing is stored on Cloudflare.
+// - The encryption is tied to your Cloudflare Access identity, so the cookie
+//   is useless without your Access login and the server's secret.
+// - Every route needs a verified Access login (ACCESS_TEAM_DOMAIN and
+//   ACCESS_AUD set) and a same-origin request.
+// - GOOGLE_CLIENT_SECRET is a Cloudflare secret; it never reaches the browser
+//   or the repo. Without it these routes answer 501 and the app falls back to
+//   the old hourly sign-in.
+//
+// POST /api/auth/exchange  { code }  -> { access_token, expires_in }  (sets the cookie)
+// POST /api/auth/token                -> { access_token, expires_in }  (401 if you need to sign in)
+// POST /api/auth/signout              -> {}                            (revokes and clears the cookie)
+// GET  /api/auth/login?back=#/...      -> 302 back into the app
+//   The app opens this page when its Cloudflare Access login has run out
+//   (Access answers the app's requests with a redirect to its login page,
+//   which a fetch can't follow). Opening it as a page lets Access show its
+//   login; once through, this sends you straight back to where you were.
+/** Back into the app after the Access login. Only a hash route on this site. */
+export function onRequestGet({ request }) {
+    const url = new URL(request.url);
+    const back = url.searchParams.get('back') ?? '';
+    const safe = /^#\/[\w\-/~.%?=&]*$/.test(back) ? back : '';
+    return new Response(null, { status: 302, headers: { location: `${url.origin}/${safe}`, 'cache-control': 'no-store' } });
+}
+const COOKIE = '__Host-hd_rt';
+const COOKIE_DAYS = 400; // the longest a browser keeps a cookie
+const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
+const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
+const setCookie = (value) => `${COOKIE}=${value}; Path=/; Max-Age=${COOKIE_DAYS * 86_400}; Secure; HttpOnly; SameSite=Strict`;
+const clearCookie = `${COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`;
+function readCookie(request) {
+    const raw = request.headers.get('cookie') ?? '';
+    for (const part of raw.split(';')) {
+        const [k, ...v] = part.trim().split('=');
+        if (k === COOKIE)
+            return v.join('=') || null;
+    }
+    return null;
+}
+// ---------- encryption ----------
+const b64url = (b) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function keyFor(secret) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), 'HKDF', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new TextEncoder().encode('health-dashboard'), info: new TextEncoder().encode('refresh-token-cookie v1') }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function seal(secret, who, refreshToken) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(who) }, await keyFor(secret), new TextEncoder().encode(refreshToken)));
+    const out = new Uint8Array(iv.length + ct.length);
+    out.set(iv);
+    out.set(ct, iv.length);
+    return b64url(out);
+}
+async function open(secret, who, sealed) {
+    try {
+        const bytes = b64urlBytes(sealed);
+        const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData: new TextEncoder().encode(who) }, await keyFor(secret), bytes.slice(12));
+        return new TextDecoder().decode(pt);
+    }
+    catch {
+        return null;
+    }
+}
+async function google(form) {
+    const res = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form) });
+    let body = {};
+    try {
+        body = (await res.json());
+    }
+    catch { /* keep empty */ }
+    return { status: res.status, body };
+}
+// ---------- routes ----------
+export async function onRequestPost({ request, env, params }) {
+    const action = Array.isArray(params.action) ? params.action[0] : params.action;
+    const clientId = (env.GOOGLE_CLIENT_ID || env.VITE_GOOGLE_CLIENT_ID || '').trim();
+    const secret = env.GOOGLE_CLIENT_SECRET?.trim();
+    if (!secret || !clientId || !env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD)
+        return json({ error: 'not_set_up' }, 501);
+    // Same-origin only: the page sends this header, which another site can't
+    // add without a preflight that this function never approves.
+    const origin = request.headers.get('origin');
+    if (request.headers.get('x-hd') !== '1' || (origin && origin !== new URL(request.url).origin))
+        return json({ error: 'forbidden' }, 403);
+    const who = await accessIdentity(request, env);
+    if (!who)
+        return json({ error: 'access' }, 403);
+    if (action === 'exchange') {
+        let code = '';
+        try {
+            code = String((await request.json()).code ?? '');
+        }
+        catch { /* empty */ }
+        if (!code || code.length > 2048)
+            return json({ error: 'bad_request' }, 400);
+        const { status, body } = await google({ code, client_id: clientId, client_secret: secret, redirect_uri: 'postmessage', grant_type: 'authorization_code' });
+        if (status !== 200 || !body.access_token)
+            return json({ error: body.error || 'exchange_failed', message: body.error_description }, 400);
+        if (!(body.scope ?? '').split(' ').includes(SHEETS_SCOPE))
+            return json({ error: 'scope', message: 'Allow access to your Google Sheets to use the dashboard.' }, 400);
+        if (!body.refresh_token) {
+            // Google only issues a refresh token when it shows the consent screen,
+            // and it skips that screen if you allowed this app before. Withdraw that
+            // earlier permission so the next tap shows it and we get one.
+            await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(body.access_token)}`, { method: 'POST' }).catch(() => { });
+            return json({ error: 'again', message: 'Tap Sign in once more to finish. Google will ask you to allow access again; that keeps you signed in from now on.' }, 409);
+        }
+        return json({ access_token: body.access_token, expires_in: body.expires_in ?? 3600, scope: body.scope }, 200, { 'set-cookie': setCookie(await seal(secret, who, body.refresh_token)) });
+    }
+    if (action === 'token') {
+        const sealed = readCookie(request);
+        const refresh = sealed ? await open(secret, who, sealed) : null;
+        if (!refresh)
+            return json({ error: 'sign_in' }, 401, sealed ? { 'set-cookie': clearCookie } : {});
+        const { status, body } = await google({ refresh_token: refresh, client_id: clientId, client_secret: secret, grant_type: 'refresh_token' });
+        if (status === 200 && body.access_token)
+            return json({ access_token: body.access_token, expires_in: body.expires_in ?? 3600, scope: body.scope });
+        // Revoked, expired (e.g. 7 days in Testing mode) or the password changed.
+        if (body.error === 'invalid_grant')
+            return json({ error: 'sign_in' }, 401, { 'set-cookie': clearCookie });
+        return json({ error: 'google', message: body.error_description || `Google answered ${status}` }, 502);
+    }
+    if (action === 'signout') {
+        const sealed = readCookie(request);
+        const refresh = sealed ? await open(secret, who, sealed) : null;
+        if (refresh)
+            await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(refresh)}`, { method: 'POST' }).catch(() => { });
+        return json({}, 200, { 'set-cookie': clearCookie });
+    }
+    return json({ error: 'not_found' }, 404);
+}

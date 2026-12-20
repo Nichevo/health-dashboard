@@ -157,6 +157,27 @@ class NotSetUp extends Error {}
 
 const POST_TIMEOUT_MS = 20_000;
 
+/**
+ * Status used inside this file for "Cloudflare Access wants you to log in
+ * again": the request was redirected to the Access login page instead of
+ * reaching the server. Not a real server answer.
+ */
+const ACCESS_EXPIRED = 499;
+
+/** Set when a request found the Cloudflare Access login has run out. */
+let accessExpired = false;
+
+/**
+ * Sends the whole app through the Cloudflare Access login and back to the
+ * page it was on. Only from a tap. A plain fetch can't follow the Access
+ * login page, so the app has to navigate there itself.
+ */
+function accessLogin(): never {
+  const back = typeof location !== 'undefined' ? location.hash : '';
+  location.assign(`/api/auth/login${back ? `?back=${encodeURIComponent(back)}` : ''}`);
+  throw new Error('Opening the dashboard login. You will come straight back here.');
+}
+
 async function post(path: string, body?: unknown): Promise<Response | null> {
   // A request that never answers (phone asleep, signal lost) counts as "can't
   // reach the server", so nothing waits on it forever.
@@ -174,8 +195,13 @@ async function post(path: string, body?: unknown): Promise<Response | null> {
       body: body ? JSON.stringify(body) : undefined,
     });
     // Read the body here, inside the time limit, so callers never wait on it.
-    // A redirect (status 0 with redirect: 'manual') stays a not-ok answer.
-    if (res.status === 0) return new Response(null, { status: 502 });
+    // A redirect (status 0 with redirect: 'manual') means the Cloudflare
+    // Access login ran out: Access sent us to its login page.
+    if (res.status === 0 || res.type === 'opaqueredirect') {
+      accessExpired = true;
+      return new Response(null, { status: ACCESS_EXPIRED });
+    }
+    accessExpired = false;
     const text = await res.text();
     const empty = res.status === 204 || res.status === 304;
     return new Response(empty ? null : text, { status: res.status, statusText: res.statusText, headers: res.headers });
@@ -239,9 +265,15 @@ async function codeSignIn(): Promise<string> {
   });
   const res = await post('exchange', { code });
   if (!res) throw new Error('Could not reach the dashboard server. Check your connection.');
+  if (res.status === ACCESS_EXPIRED) accessLogin();
   if (res.status === 501) { server = 'off'; throw new NotSetUp(); }
   const body = (await res.json().catch(() => ({}))) as TokenResponse & { message?: string };
-  if (!res.ok || !body.access_token) throw new Error(body.message || body.error || `Sign-in failed (${res.status})`);
+  if (!res.ok || !body.access_token) {
+    if (body.message || body.error) throw new Error(body.message || body.error);
+    throw new Error(res.status >= 500
+      ? `The dashboard server didn't answer properly (${res.status}). Try again in a minute.`
+      : `Sign-in failed (${res.status})`);
+  }
   server = 'on';
   flag(KEPT_FLAG, true);
   return keepFrom(body);
@@ -279,6 +311,9 @@ export async function getToken(interactive = false): Promise<string> {
   const renewed = await renew();
   if (renewed) return renewed;
   if (!interactive) throw new NeedsSignIn();
+  // The dashboard's own login ran out: renew it first, or Google's sign-in
+  // would only fail at the last step.
+  if (accessExpired) accessLogin();
   if (server !== 'off') {
     try {
       return await codeSignIn();
