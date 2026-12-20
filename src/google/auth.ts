@@ -220,12 +220,37 @@ function keepFrom(r: TokenResponse): string {
 
 let renewing: Promise<string | null> | null = null;
 
+const AUTO_LOGIN_KEY = 'hd.accessAutoLogin';
+const AUTO_LOGIN_GAP_MS = 10 * 60_000;
+
+/**
+ * Renews the Cloudflare Access login without a tap when it's safe to leave
+ * the page for a moment: not while you're typing, and at most once every
+ * 10 minutes so a login that really needs you can't loop. Access usually
+ * renews silently and brings you straight back; if it needs you, its login
+ * page shows instead.
+ */
+function autoAccessLogin(): void {
+  if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+  const el = document.activeElement as HTMLElement | null;
+  if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+  try {
+    const last = Number(localStorage.getItem(AUTO_LOGIN_KEY) || 0);
+    if (Date.now() - last < AUTO_LOGIN_GAP_MS) return;
+    localStorage.setItem(AUTO_LOGIN_KEY, String(Date.now()));
+  } catch {
+    return;
+  }
+  try { accessLogin(); } catch { /* navigating away */ }
+}
+
 /** A fresh token from the server without a tap, or null. One request at a time. */
 function renew(): Promise<string | null> {
   if (server === 'off' || !flag(KEPT_FLAG) || (typeof navigator !== 'undefined' && !navigator.onLine)) return Promise.resolve(null);
   renewing ??= (async () => {
     const res = await post('token');
     if (!res) return null;
+    if (res.status === ACCESS_EXPIRED) { autoAccessLogin(); return null; }
     if (res.status === 501) { server = 'off'; return null; }
     if (res.status === 401) { flag(KEPT_FLAG, false); return null; }
     if (!res.ok) return null;
