@@ -13,7 +13,33 @@ export interface AccessEnv {
 
 export const b64urlBytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
 
-/** The verified Access identity (its stable subject id), or null. Needs both settings. */
+/** Cloudflare's public keys couldn't be read just now, so a login can't be checked either way. */
+export class AccessUnavailable extends Error {}
+
+type Key = JsonWebKey & { kid?: string };
+const KEEP_KEYS_MS = 60 * 60_000;
+let kept: { team: string; at: number; keys: Key[] } | null = null;
+
+/** The team's public keys, kept for an hour. `fresh` reads them again. */
+async function teamKeys(team: string, fresh: boolean): Promise<Key[]> {
+  if (!fresh && kept?.team === team && Date.now() - kept.at < KEEP_KEYS_MS) return kept.keys;
+  for (let tries = 0; ; tries++) {
+    try {
+      const res = await fetch(`https://${team}/cdn-cgi/access/certs`);
+      if (!res.ok) throw new Error(`certs ${res.status}`);
+      const { keys } = (await res.json()) as { keys: Key[] };
+      kept = { team, at: Date.now(), keys };
+      return keys;
+    } catch {
+      if (tries >= 1) throw new AccessUnavailable('Could not read the Access keys');
+    }
+  }
+}
+
+/**
+ * The verified Access identity (its stable subject id), or null. Needs both
+ * settings. Throws AccessUnavailable when the keys can't be read.
+ */
 export async function accessIdentity(request: Request, env: AccessEnv): Promise<string | null> {
   const token = request.headers.get('cf-access-jwt-assertion');
   if (!token || !env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) return null;
@@ -26,13 +52,17 @@ export async function accessIdentity(request: Request, env: AccessEnv): Promise<
     if (!auds.includes(env.ACCESS_AUD)) return null;
     if (!payload.exp || payload.exp * 1000 < Date.now()) return null;
     if (payload.iss !== `https://${env.ACCESS_TEAM_DOMAIN}`) return null;
-    const certs = (await (await fetch(`https://${env.ACCESS_TEAM_DOMAIN}/cdn-cgi/access/certs`)).json()) as { keys: (JsonWebKey & { kid?: string })[] };
-    const jwk = certs.keys.find((k) => k.kid === header.kid);
-    if (!jwk) return null;
-    const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
-    const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlBytes(sig), new TextEncoder().encode(`${h}.${p}`));
+    const verify = async (keys: Key[]) => {
+      const jwk = keys.find((k) => k.kid === header.kid);
+      if (!jwk) return false;
+      const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+      return crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlBytes(sig), new TextEncoder().encode(`${h}.${p}`));
+    };
+    // Cloudflare changes its keys now and then: read them again before saying no.
+    const ok = (await verify(await teamKeys(env.ACCESS_TEAM_DOMAIN, false))) || (await verify(await teamKeys(env.ACCESS_TEAM_DOMAIN, true)));
     return ok ? payload.sub || payload.email || null : null;
-  } catch {
+  } catch (e) {
+    if (e instanceof AccessUnavailable) throw e;
     return null;
   }
 }
@@ -44,5 +74,5 @@ export async function accessIdentity(request: Request, env: AccessEnv): Promise<
 export async function accessOk(request: Request, env: AccessEnv): Promise<boolean> {
   if (!request.headers.get('cf-access-jwt-assertion')) return false;
   if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) return true;
-  return (await accessIdentity(request, env)) !== null;
+  return (await accessIdentity(request, env).catch(() => null)) !== null;
 }

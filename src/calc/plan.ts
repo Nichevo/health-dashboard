@@ -1,7 +1,7 @@
 import { addDays, type IsoDate } from '../data/dates';
 import type { OuraDay, Workout } from '../data/oura';
 import { timeOf } from '../data/fasts';
-import type { DayRow } from '../data/tracking';
+import { didStrength, type DayRow } from '../data/tracking';
 import { median } from './stats';
 
 // The plan for today: plain rules from your own numbers. Readiness and sleep
@@ -68,7 +68,7 @@ const clock = (afterNoon: number) => {
 const k = (n: number) => Math.round(n).toLocaleString('en-NZ');
 
 function strengthDone(r: DayRow | undefined) {
-  return !!r && Object.values(r.ex).some((e) => (e.actual ?? 0) > 0);
+  return !!r && didStrength(r);
 }
 
 export function buildPlan(p: PlanInput): DayPlan | null {

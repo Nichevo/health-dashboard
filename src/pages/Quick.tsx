@@ -9,6 +9,13 @@ import { BUILT_IN } from '../calc/exercises';
 import { CheckInForm } from './CheckIn';
 import { keyOf } from '../data/drinks';
 
+/**
+ * Marks a shortcut as done in the address, so opening the page again (the
+ * phone restoring the app, an update, coming back from a login) can't add the
+ * drink or end the fast a second time.
+ */
+const shortcutDone = () => history.replaceState(history.state, '', '#/quick/done');
+
 /** Adds your usual glass of water or coffee straight away, with an Undo. */
 function QuickDrink({ model, name }: { model: Model; name: string }) {
   const { drink, toast } = useApp();
@@ -20,6 +27,7 @@ function QuickDrink({ model, name }: { model: Model; name: string }) {
     const d = new Date();
     const one = { date: todayIso(), time: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, name: b.name, ml: b.ml };
     sent.current = one;
+    shortcutDone();
     drink({ kind: 'add', drink: one }).then(() => setState('done')).catch((e) => toast(e instanceof Error ? e.message : String(e)));
   }, []);
   const undo = async () => {
@@ -52,11 +60,13 @@ function QuickFast({ model, end }: { model: Model; end: boolean }) {
   const [left, setLeft] = useState(WAIT_S);
   const [state, setState] = useState<'wait' | 'saving' | 'done' | 'cancelled'>('wait');
   const at = useRef(nowSerial());
-  const nothing = end ? !run : !!run;
+  // Only before saving: afterwards the fast has started or ended because of this.
+  const nothing = state === 'wait' && (end ? !run : !!run);
   useEffect(() => {
     if (state !== 'wait' || nothing) return;
     if (left <= 0) {
       setState('saving');
+      shortcutDone();
       const op = end && run
         ? { kind: 'end' as const, start: run.start, end: at.current, brokeWith: 'Food', note: '', target: run.target }
         : { kind: 'start' as const, start: at.current, target: null };
@@ -74,7 +84,7 @@ function QuickFast({ model, end }: { model: Model; end: boolean }) {
   return (
     <div class="card stack" style={{ gap: '12px' }}>
       <div style={{ fontSize: '22px', fontWeight: 700 }}>{title}</div>
-      {hours != null && <div class="muted">{Math.floor(hours)} h {String(Math.round((hours % 1) * 60)).padStart(2, '0')} m fasted</div>}
+      {hours != null && <div class="muted">{Math.floor(Math.round(hours * 60) / 60)} h {String(Math.round(hours * 60) % 60).padStart(2, '0')} m fasted</div>}
       {state === 'wait' && (
         <>
           <div class="muted">Saving in {left}…</div>
@@ -95,7 +105,8 @@ function QuickStrength({ model }: { model: Model }) {
   const { saveLog, toast } = useApp();
   const today = todayIso();
   const rows = strengthLevels(model.exercise, today).filter((r) => BUILT_IN.includes(r.key));
-  const [vals, setVals] = useState<Record<string, number>>(() => Object.fromEntries(rows.map((r) => [r.key, r.actual ?? 0])));
+  const [edits, setEdits] = useState<Record<string, number>>({});
+  const vals: Record<string, number> = { ...Object.fromEntries(rows.map((r) => [r.key, r.actual ?? 0])), ...edits };
   const [busy, setBusy] = useState(false);
   const step = (unit: string) => (unit === 'min' ? 0.25 : 5);
   const save = async () => {
@@ -121,9 +132,9 @@ function QuickStrength({ model }: { model: Model }) {
         return (
           <div key={r.key} class="quick-row">
             <div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{r.label}{r.unit === 'min' ? ' (min)' : ''}</div><div class="small muted">{r.target != null ? `level ${r.target}` : 'no target'}</div></div>
-            <button class="btn" type="button" aria-label={`Less ${r.label}`} onClick={() => setVals({ ...vals, [r.key]: Math.max(0, +(v - s).toFixed(2)) })}>−</button>
+            <button class="btn" type="button" aria-label={`Less ${r.label}`} onClick={() => setEdits({ ...edits, [r.key]: Math.max(0, +(v - s).toFixed(2)) })}>−</button>
             <div class="quick-val">{v}</div>
-            <button class="btn" type="button" aria-label={`More ${r.label}`} onClick={() => setVals({ ...vals, [r.key]: +(v + s).toFixed(2) })}>+</button>
+            <button class="btn" type="button" aria-label={`More ${r.label}`} onClick={() => setEdits({ ...edits, [r.key]: +(v + s).toFixed(2) })}>+</button>
           </div>
         );
       })}
@@ -177,8 +188,15 @@ function QuickMeal({ model }: { model: Model }) {
       }
       if (endsFast && run) {
         const [h, m] = time.split(':').map(Number);
-        const end = Math.floor(nowSerial()) + (h * 60 + m) / 1440;
-        if (end > run.start) await fastOp({ kind: 'end', start: run.start, end, brokeWith: 'Food', note: '', target: run.target });
+        let end = Math.floor(nowSerial()) + (h * 60 + m) / 1440;
+        // Just after midnight, 23:50 means last night.
+        if (end > nowSerial() + 1 / 1440) end -= 1;
+        if (end <= run.start) {
+          toast(`${note.trim() ? 'Meal saved, but your' : 'Your'} fast started at ${timeOf(run.start)}, after that time, so it's still running.`);
+          location.hash = '#/today';
+          return;
+        }
+        await fastOp({ kind: 'end', start: run.start, end, brokeWith: 'Food', note: '', target: run.target });
       }
       toast('Meal saved');
       location.hash = '#/today';
@@ -218,6 +236,7 @@ export function QuickPage({ sub, arg }: { sub?: string; arg?: string }) {
         : sub === 'checkin' ? <div class="card"><CheckInForm model={model} date={todayIso()} part={isPart(arg) ? arg : undefined} onSaved={() => { location.hash = '#/today'; }} /></div>
         : (
           <div class="card stack">
+            {sub === 'done' && <><div class="good" style={{ fontWeight: 600 }}>That one is saved.</div><a class="btn primary block" href="#/today">Go to Today</a></>}
             <a class="btn block" href="#/quick/fast-start">Start fast</a>
             <a class="btn block" href="#/quick/fast-end">End fast</a>
             <a class="btn block" href="#/quick/strength">Log strength</a>

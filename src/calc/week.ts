@@ -1,5 +1,5 @@
 import { addDays, weekStart, type IsoDate } from '../data/dates';
-import type { DayRow } from '../data/tracking';
+import { didStrength, type DayRow } from '../data/tracking';
 import { eventsBetween, type LifeEvent } from '../data/lifeEvents';
 import { rolling7, weighIns } from './weight';
 import { mean } from './stats';
@@ -70,7 +70,6 @@ export function weekSummary(
   const weightChange = wNow != null && wPrev != null ? wNow - wPrev : null;
 
   const walked = (r: DayRow) => (n(r.f['oura.walkMin']) ?? 0) >= s.walkTargetMin;
-  const strength = (r: DayRow) => Object.values(r.ex).some((e) => (e.actual ?? 0) > 0);
   const overCarbs = (r: DayRow) => (n(r.f['food.netCarbs']) ?? -1) >= s.netCarbsLimit;
   const bpDay = (r: DayRow) => n(r.f.bpAmSys) != null;
   const carbOverDays = cur.filter((d) => { const r = byDate.get(d); return !!r && overCarbs(r); });
@@ -80,7 +79,7 @@ export function weekSummary(
     { key: 'sleep', label: 'Asleep a night', value: avg(cur, 'oura.sleepHours'), prev: avg(prev, 'oura.sleepHours'), unit: 'h', dp: 1, better: 'higher' },
     { key: 'hr', label: 'Lowest heart rate', value: avg(cur, 'oura.lowestHr'), prev: avg(prev, 'oura.lowestHr'), unit: 'bpm', dp: 0, better: 'lower' },
     { key: 'walk', label: `Walking ${s.walkTargetMin} min+`, value: count(cur, walked), prev: count(prev, walked), of: cur.length, unit: '', dp: 0, better: 'higher', sub: `steps avg ${Math.round(avg(cur, 'oura.steps') ?? 0).toLocaleString('en-NZ')}` },
-    { key: 'strength', label: 'Strength days', value: count(cur, strength), prev: count(prev, strength), of: cur.length, unit: '', dp: 0, better: 'higher' },
+    { key: 'strength', label: 'Strength days', value: count(cur, didStrength), prev: count(prev, didStrength), of: cur.length, unit: '', dp: 0, better: 'higher' },
     { key: 'carbs', label: 'Net carbs a day', value: avg(cur, 'food.netCarbs'), prev: avg(prev, 'food.netCarbs'), unit: 'g', dp: 0, better: 'lower', sub: carbOverDays.length ? `${carbOverDays.length} ${carbOverDays.length === 1 ? 'day' : 'days'} at ${s.netCarbsLimit} g or more` : undefined },
     { key: 'fast', label: 'Fast, average', value: avg(cur, 'fast.hours'), prev: avg(prev, 'fast.hours'), unit: 'h', dp: 1, better: 'higher' },
     { key: 'bp', label: 'BP mornings', value: count(cur, bpDay), prev: count(prev, bpDay), unit: '', dp: 0, better: null, sub: vals(cur, 'bpAmSys').length ? `avg ${Math.round(avg(cur, 'bpAmSys')!)}/${Math.round(avg(cur, 'bpAmDia') ?? 0)}` : undefined },

@@ -67,7 +67,6 @@ declare global {
             callback: (r: CodeResponse) => void;
             error_callback?: (e: { type: string; message?: string }) => void;
           }) => CodeClient;
-          revoke: (token: string, done?: () => void) => void;
         };
       };
     };
@@ -106,6 +105,13 @@ function keep(t: StoredToken | null): void {
 export class NeedsSignIn extends Error {
   constructor() {
     super('Sign in again to update from your sheet.');
+  }
+}
+
+/** The app is still signed in, but its server can't be reached (or didn't answer properly) right now. */
+export class CantReach extends Error {
+  constructor() {
+    super("Can't reach the dashboard's sign-in right now. You're still signed in; it will try again by itself.");
   }
 }
 
@@ -167,12 +173,17 @@ const ACCESS_EXPIRED = 499;
 /** Set when a request found the Cloudflare Access login has run out. */
 let accessExpired = false;
 
+/** Run just before the page goes away to the dashboard login, to keep what it would lose. */
+const beforeLogin = new Set<() => void>();
+
 /**
  * Sends the whole app through the Cloudflare Access login and back to the
- * page it was on. Only from a tap. A plain fetch can't follow the Access
- * login page, so the app has to navigate there itself.
+ * page it was on. A plain fetch can't follow the Access login page, so the
+ * app has to navigate there itself.
  */
 function accessLogin(): never {
+  for (const keepIt of beforeLogin) keepIt();
+  beforeLogin.clear();
   const back = typeof location !== 'undefined' ? location.hash : '';
   location.assign(`/api/auth/login${back ? `?back=${encodeURIComponent(back)}` : ''}`);
   throw new Error('Opening the dashboard login. You will come straight back here.');
@@ -220,18 +231,41 @@ function keepFrom(r: TokenResponse): string {
 
 let renewing: Promise<string | null> | null = null;
 
+/** Why the last quiet renewal gave no token: the server couldn't be reached, or a sign-in is needed. */
+let unreachable = false;
+
+/** Waits before trying a failed renewal again. */
+const RETRY_MS = [1_000, 3_000];
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * True once you've tapped or typed on the page since it opened (or since the
+ * last save): leaving it now could lose something half filled in.
+ */
+let touched = false;
+export function clearTouched(): void { touched = false; }
+if (typeof document !== 'undefined' && document.addEventListener) {
+  const touch = () => { touched = true; };
+  document.addEventListener('input', touch, true);
+  document.addEventListener('change', touch, true);
+  document.addEventListener('click', (e) => {
+    if ((e.target as Element | null)?.closest?.('button, summary, [role=button]')) touch();
+  }, true);
+  window.addEventListener('hashchange', clearTouched);
+}
+
 const AUTO_LOGIN_KEY = 'hd.accessAutoLogin';
 const AUTO_LOGIN_GAP_MS = 10 * 60_000;
 
 /**
  * Renews the Cloudflare Access login without a tap when it's safe to leave
- * the page for a moment: not while you're typing, and at most once every
- * 10 minutes so a login that really needs you can't loop. Access usually
+ * the page for a moment: not once you've tapped or typed something on it, and
+ * at most once every 10 minutes so a login that really needs you can't loop. Access usually
  * renews silently and brings you straight back; if it needs you, its login
  * page shows instead.
  */
 function autoAccessLogin(): void {
-  if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+  if (typeof document === 'undefined' || document.visibilityState !== 'visible' || touched) return;
   const el = document.activeElement as HTMLElement | null;
   if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
   try {
@@ -244,19 +278,34 @@ function autoAccessLogin(): void {
   try { accessLogin(); } catch { /* navigating away */ }
 }
 
-/** A fresh token from the server without a tap, or null. One request at a time. */
-function renew(): Promise<string | null> {
-  if (server === 'off' || !flag(KEPT_FLAG) || (typeof navigator !== 'undefined' && !navigator.onLine)) return Promise.resolve(null);
-  renewing ??= (async () => {
+/** Asks the server for a token, trying again when it can't be reached or has a passing problem. */
+async function postToken(): Promise<Response | null> {
+  const started = Date.now();
+  for (let i = 0; ; i++) {
     const res = await post('token');
+    const passing = !res || res.status === 403 || res.status === 429 || (res.status >= 500 && res.status !== 501);
+    // A slow failure already took long enough: only quick ones are tried again.
+    if (!passing || i >= RETRY_MS.length || Date.now() - started > 8_000 || (typeof navigator !== 'undefined' && !navigator.onLine)) return passing ? null : res;
+    await wait(RETRY_MS[i]);
+  }
+}
+
+/** A fresh token from the server without a tap, or null (`unreachable` says why). One request at a time. */
+function renew(): Promise<string | null> {
+  if (server === 'off' || !flag(KEPT_FLAG)) { unreachable = false; return Promise.resolve(null); }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) { unreachable = true; return Promise.resolve(null); }
+  renewing ??= (async () => {
+    const res = await postToken();
+    // No proper answer says nothing about the sign-in itself, so it's kept.
+    unreachable = !res;
     if (!res) return null;
     if (res.status === ACCESS_EXPIRED) { autoAccessLogin(); return null; }
     if (res.status === 501) { server = 'off'; return null; }
     if (res.status === 401) { flag(KEPT_FLAG, false); return null; }
-    if (!res.ok) return null;
+    const r = (await res.json().catch(() => ({}))) as TokenResponse;
+    if (!res.ok || !r.access_token) { unreachable = true; return null; }
     server = 'on';
-    const r = (await res.json()) as TokenResponse;
-    return r.access_token ? keepFrom(r) : null;
+    return keepFrom(r);
   })().finally(() => { renewing = null; });
   return renewing;
 }
@@ -292,7 +341,7 @@ async function codeSignIn(): Promise<string> {
   if (!res) throw new Error('Could not reach the dashboard server. Check your connection.');
   if (res.status === ACCESS_EXPIRED) accessLogin();
   if (res.status === 501) { server = 'off'; throw new NotSetUp(); }
-  const body = (await res.json().catch(() => ({}))) as TokenResponse & { message?: string };
+  const body = (await res.json().catch(() => ({}))) as TokenResponse & { message?: string; kept?: boolean };
   if (!res.ok || !body.access_token) {
     if (body.message || body.error) throw new Error(body.message || body.error);
     throw new Error(res.status >= 500
@@ -300,7 +349,7 @@ async function codeSignIn(): Promise<string> {
       : `Sign-in failed (${res.status})`);
   }
   server = 'on';
-  flag(KEPT_FLAG, true);
+  flag(KEPT_FLAG, body.kept !== false);
   return keepFrom(body);
 }
 
@@ -329,13 +378,30 @@ export function warmUp(): void {
  * Gets an access token. A still-valid token is reused; otherwise the server
  * renews it quietly when it can. If that isn't possible, interactive=false
  * throws NeedsSignIn instead of opening a window; call it with
- * interactive=true only from a tap.
+ * interactive=true only from a tap. When the server that holds the sign-in
+ * can't be reached it throws CantReach either way: signing in again wouldn't
+ * help. `beforeLeaving` runs if the whole page has to go through the
+ * dashboard login, so a save can be kept until you're back.
  */
-export async function getToken(interactive = false): Promise<string> {
+export async function getToken(interactive = false, beforeLeaving?: () => void): Promise<string> {
   if (token && Date.now() < token.expiresAt - 60_000) return token.value;
-  const renewed = await renew();
-  if (renewed) return renewed;
-  if (!interactive) throw new NeedsSignIn();
+  if (beforeLeaving) beforeLogin.add(beforeLeaving);
+  try {
+    const renewed = await renew();
+    if (renewed) return renewed;
+    if (unreachable) throw new CantReach();
+    if (!interactive) throw new NeedsSignIn();
+    signingIn ??= tapSignIn().finally(() => { signingIn = null; });
+    return await signingIn;
+  } finally {
+    if (beforeLeaving) beforeLogin.delete(beforeLeaving);
+  }
+}
+
+/** One Google window at a time, however many saves are waiting for it. */
+let signingIn: Promise<string> | null = null;
+
+async function tapSignIn(): Promise<string> {
   // The dashboard's own login ran out: renew it first, or Google's sign-in
   // would only fail at the last step.
   if (accessExpired) accessLogin();
@@ -373,13 +439,16 @@ export async function signInForMoreAccess(): Promise<string> {
   return tokenSignIn();
 }
 
-/** True when a token is in hand or the server could renew one without a tap. */
-export async function canGetToken(): Promise<boolean> {
+/**
+ * Whether a token is in hand or the server could renew one without a tap:
+ * 'ok', 'unreachable' (still signed in, no answer right now) or 'needed'.
+ */
+export async function quietSignIn(): Promise<'ok' | 'unreachable' | 'needed'> {
   try {
     await getToken(false);
-    return true;
-  } catch {
-    return false;
+    return 'ok';
+  } catch (e) {
+    return e instanceof CantReach ? 'unreachable' : 'needed';
   }
 }
 
@@ -391,14 +460,22 @@ export function isSignedIn(): boolean {
   return !!token && Date.now() < token.expiresAt - 60_000;
 }
 
+/** Signed in, or offline with a sign-in the server can renew once it's reached. */
+export function staysSignedIn(): boolean {
+  return isSignedIn() || (server !== 'off' && flag(KEPT_FLAG) && !accessExpired);
+}
+
 /** Forget the token, e.g. after Google rejects it. */
 export function dropToken(): void {
   keep(null);
 }
 
+/**
+ * Signs out on this device only. The permission isn't withdrawn with Google:
+ * that would sign out every other device and the phone widgets too.
+ */
 export function signOut(): void {
   if (flag(KEPT_FLAG)) void post('signout');
-  else if (token && window.google) window.google.accounts.oauth2.revoke(token.value);
   keep(null);
   flag(KEPT_FLAG, false);
   flag(SIGNED_IN_FLAG, false);

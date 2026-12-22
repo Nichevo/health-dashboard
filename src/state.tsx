@@ -1,7 +1,8 @@
 import { createContext, type ComponentChildren } from 'preact';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { isQuotaError } from './google/sheets';
-import { NeedsSignIn, canGetToken, getToken, isSignedIn, signOut as gSignOut, warmUp } from './google/auth';
+import { SheetsTimeout, isQuotaError } from './google/sheets';
+import { CantReach, NeedsSignIn, clearTouched, getToken, isSignedIn, quietSignIn, signOut as gSignOut, staysSignedIn, warmUp } from './google/auth';
+import { dropAfterLogin, keepForAfterLogin, takeAfterLogin, type KeptSave } from './data/afterLogin';
 import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local';
 import { todayIso } from './data/dates';
 import {
@@ -113,6 +114,9 @@ export function useApp(): AppCtx {
   return c;
 }
 
+/** No connection, no answer, no sign-in or "too busy": nothing else would get through either. */
+const stopsAll = (e: unknown) => e instanceof NeedsSignIn || e instanceof CantReach || e instanceof SheetsTimeout || e instanceof TypeError || isQuotaError(e);
+
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Shown instead of Google's quota message, which reads like something broke. */
@@ -125,13 +129,15 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
   const [model, setModel] = useState<Model>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
-  const [signedIn, setSignedIn] = useState(isSignedIn());
+  const [signedIn, setSignedIn] = useState(staysSignedIn());
   const [pending, setPending] = useState(0);
   const [toastMsg, setToast] = useState<string>();
   const [fastOps, setFastOps] = useState<FastOp[]>([]);
   const [sleepOps, setSleepOps] = useState<SleepOp[]>([]);
   const [suppOps, setSuppOps] = useState<SuppOp[]>([]);
   const [drinkOps, setDrinkOps] = useState<DrinkOp[]>([]);
+  /** The queues on this device have been read, so the model shown includes them. */
+  const [ready, setReady] = useState(false);
   // Supplement taps shown at once while they're being saved (the save then reloads the sheet).
   type XMark = { date: IsoDate; column: string; on: boolean };
   const [live, setLive] = useState<{ ops: SuppOp[]; x: XMark[]; changes: SuppChange[] }>({ ops: [], x: [], changes: [] });
@@ -153,6 +159,15 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
   const lastTry = useRef(0);
   const retryAt = useRef(0);
 
+  /** A quiet sign-in check that also keeps the Sign in banner right. True when the sheet can be read. */
+  const quiet = useCallback(async () => {
+    const s = await quietSignIn();
+    // No signal, or the server not answering, isn't a log out: no Sign in banner for those.
+    setSignedIn(s !== 'needed');
+    if (s === 'needed') warmUp();
+    return s === 'ok';
+  }, []);
+
   const loadOnce = useCallback(async (sheetId: string, how: LoadHow = {}) => {
     // An automatic refresh is skipped when the sheet hasn't changed since the
     // copy on this device was read and nothing is waiting to be sent.
@@ -170,30 +185,46 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     try {
       const snap = await fetchSnapshot(sheetId, { full: how.full });
       let m = buildModel(snap);
-      const sent = await flushOutbox(sheetId, m);
+      // Shown before anything waiting is sent, so one entry the sheet won't
+      // take can't leave the app on old data.
+      setModel(m);
+      setSignedIn(true);
+      // One kind of entry failing doesn't hold up the others. No connection or
+      // sign-in would fail them all, so those stop here.
+      let failed: unknown;
+      const attempt = async (send: () => Promise<number>): Promise<number> => {
+        try { return await send(); } catch (e) {
+          if (stopsAll(e)) throw e;
+          failed ??= e;
+          stale = true;
+          return 0;
+        }
+      };
       // Queued taps are sent one by one, each against a copy of the sheet that
       // includes the one before. The copy just downloaded serves the first, so a
       // single tap costs one download before it is sent, not two.
-      let stale = sent > 0;
+      let stale = false;
+      const sent = await attempt(() => flushOutbox(sheetId, m));
+      if (sent) stale = true;
       const fresh = async () => {
         if (stale) m = buildModel(await fetchSnapshot(sheetId));
         stale = true;
         return m;
       };
-      const fastSent = await flushFastOps(sheetId, fresh);
-      const sleepSent = await flushSleepOps(sheetId, fresh);
-      const suppSent = await flushSuppOps(sheetId, fresh);
-      const drinkSent = await flushDrinkOps(sheetId, fresh);
+      const fastSent = await attempt(() => flushFastOps(sheetId, fresh));
+      const sleepSent = await attempt(() => flushSleepOps(sheetId, fresh));
+      const suppSent = await attempt(() => flushSuppOps(sheetId, fresh));
+      const drinkSent = await attempt(() => flushDrinkOps(sheetId, fresh));
       // Caffeine and alcohol for drinks imported before the app logged them, written once.
       const filled = await saveDrinkBackfill(sheetId, stale ? await fresh() : m).catch(() => false);
       // Short fasts saved by an older phone app over the day's real fast in Tracking.
       const repaired = await saveTrackingFastRepairs(sheetId, stale ? await fresh() : m).catch(() => false);
-      if (sent || fastSent || sleepSent || suppSent || drinkSent || filled || repaired) {
+      if (sent || fastSent || sleepSent || suppSent || drinkSent || filled || repaired || failed) {
         if (sent) toast(`Synced ${sent} saved ${sent === 1 ? 'entry' : 'entries'}`);
         m = buildModel(await fetchSnapshot(sheetId));
+        setModel(m);
       }
-      setModel(m);
-      setSignedIn(true);
+      if (failed) throw failed;
     } catch (e) {
       if (e instanceof NeedsSignIn) setSignedIn(false);
       else if (isQuotaError(e)) {
@@ -252,13 +283,15 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       setSleepOps(await pendingSleepOps());
       setSuppOps(await pendingSuppOps());
       setDrinkOps(await pendingDrinkOps());
+      setReady(true);
       // Refresh when a sign-in from earlier is still valid or the server can
       // renew it quietly. Otherwise the cached copy shows with a Sign in
       // button; no window pops up on load.
-      if (config.healthSheetId && navigator.onLine && (await canGetToken())) await load(config.healthSheetId);
-      else {
-        setSignedIn(isSignedIn());
-        if (!isSignedIn()) warmUp();
+      if (config.healthSheetId && navigator.onLine) {
+        if (await quiet()) await load(config.healthSheetId);
+      } else {
+        setSignedIn(staysSignedIn());
+        if (!staysSignedIn()) warmUp();
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -270,13 +303,13 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     if (config.healthSheetId === lastSheet.current) return;
     lastSheet.current = config.healthSheetId;
     const id = config.healthSheetId;
-    if (id) void canGetToken().then((ok) => { if (ok) void load(id); });
+    if (id) void quiet().then((ok) => { if (ok) void load(id); });
   }, [config.healthSheetId, load]);
 
   useEffect(() => {
     const online = () => {
       const id = config.healthSheetId;
-      if (id) void canGetToken().then((ok) => { if (ok) void load(id); });
+      if (id) void quiet().then((ok) => { if (ok) void load(id); });
     };
     window.addEventListener('online', online);
     return () => window.removeEventListener('online', online);
@@ -295,7 +328,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       const due = now - lastTry.current >= olderThan || (retryAt.current && now >= retryAt.current);
       if (!due) return;
       retryAt.current = 0;
-      void canGetToken().then((ok) => { if (ok) void load(id, { auto: true }); });
+      void quiet().then((ok) => { if (ok) void load(id, { auto: true }); });
     };
     const onShow = () => maybe(AUTO_ON_SHOW_MS);
     document.addEventListener('visibilitychange', onShow);
@@ -308,11 +341,24 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     };
   }, [config.healthSheetId, load]);
 
-  /** Called from a tap (Save, Add): signs in again only if the token ran out. */
-  const tapSignIn = async () => {
+  /**
+   * Called from a tap (Save, Add): signs in again only if the token ran out.
+   * If the page has to go through the dashboard login first, `save` is kept on
+   * this device and done once you're back.
+   */
+  const tapSignIn = async (save?: Omit<KeptSave, 'at'>) => {
     if (isSignedIn()) return;
-    await getToken(true);
+    await getToken(true, save && (() => keepForAfterLogin(save)));
     setSignedIn(true);
+  };
+
+  /** After a tap was put in its queue: sign in if that's needed (it can take the page away), then send it. */
+  const sendQueued = async (sheetId: string, wait = false) => {
+    if (!navigator.onLine) return;
+    try { await tapSignIn(); } catch { /* no sign-in now: it stays on this device */ }
+    if (!isSignedIn()) { setSignedIn(staysSignedIn()); return; }
+    const p = load(sheetId);
+    if (wait) await p;
   };
 
   // Fasts started or ended offline show straight away.
@@ -361,7 +407,13 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     },
     signOut: async () => {
       gSignOut();
+      dropAfterLogin();
       await clearCache();
+      setPending(0);
+      setFastOps([]);
+      setSleepOps([]);
+      setSuppOps([]);
+      setDrinkOps([]);
       setModel(undefined);
       setSignedIn(false);
     },
@@ -383,34 +435,40 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     },
     saveLog: async (entry) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      if (navigator.onLine) await tapSignIn();
-      const r = await saveEntry(config.healthSheetId, model, entry);
-      if (r.queued) setPending((await pendingEntries()).length);
+      // Signed out or no answer: on this device first, so signing in can't lose it.
+      const signedOut = !isSignedIn();
+      const r = await saveEntry(config.healthSheetId, model, entry, signedOut);
+      clearTouched();
+      if (r.queued) {
+        setPending((await pendingEntries()).length);
+        if (signedOut) void sendQueued(config.healthSheetId);
+      }
       // The cells are written; the fresh copy of the sheet follows in the background.
       else if (r.plan.cells.length) void load(config.healthSheetId);
       return r;
     },
     saveSettings: async (v) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      await tapSignIn();
+      await tapSignIn({ name: 'saveSettings', args: [v] });
       await storeSaveSettings(config.healthSheetId, model, v);
+      clearTouched();
       void load(config.healthSheetId);
     },
     addTest: async (t) => {
       if (!config.healthSheetId) throw new Error('Connect your sheet first.');
-      await tapSignIn();
+      await tapSignIn({ name: 'addTest', args: [t] });
       await storeAddTest(config.healthSheetId, t, model ?? undefined);
       await load(config.healthSheetId);
     },
     addTests: async (ts) => {
       if (!config.healthSheetId) throw new Error('Connect your sheet first.');
-      await tapSignIn();
+      await tapSignIn({ name: 'addTests', args: [ts] });
       await storeAddTests(config.healthSheetId, ts, model ?? undefined);
       await load(config.healthSheetId);
     },
     setTestStatus: async (t, status) => {
       if (!config.healthSheetId) throw new Error('Connect your sheet first.');
-      await tapSignIn();
+      await tapSignIn({ name: 'setTestStatus', args: [t, status] });
       await storeSetTestStatus(config.healthSheetId, t, status);
       void load(config.healthSheetId);
     },
@@ -429,14 +487,15 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     },
     addLabs: async (rows) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      await tapSignIn();
+      await tapSignIn({ name: 'addLabs', args: [rows] });
       await storeAddLabs(config.healthSheetId, model, rows);
       await load(config.healthSheetId);
     },
     saveCheckIn: async (c) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      await tapSignIn();
+      await tapSignIn({ name: 'saveCheckIn', args: [c] });
       await storeSaveCheckIn(config.healthSheetId, model, c);
+      clearTouched();
       await load(config.healthSheetId);
     },
     saveLevels: async (rows, quiet) => {
@@ -448,55 +507,51 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     },
     addExLog: async (rows) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      await tapSignIn();
+      await tapSignIn({ name: 'addExLog', args: [rows] });
       await storeAddExLog(config.healthSheetId, model, rows);
+      clearTouched();
       // The rows are written; the fresh copy follows in the background (the
       // Exercise page counts what it just saved until then).
       void load(config.healthSheetId);
     },
     saveExperiment: async (e) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      await tapSignIn();
+      await tapSignIn({ name: 'saveExperiment', args: [e] });
       await storeSaveExperiment(config.healthSheetId, model, e);
       await load(config.healthSheetId);
     },
     saveReview: async (r) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      await tapSignIn();
+      await tapSignIn({ name: 'saveReview', args: [r] });
       await storeSaveReview(config.healthSheetId, model, r);
+      clearTouched();
       await load(config.healthSheetId);
     },
     addLifeEvent: async (e) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      await tapSignIn();
+      await tapSignIn({ name: 'addLifeEvent', args: [e] });
       await storeAddLifeEvent(config.healthSheetId, model, e);
       await load(config.healthSheetId);
     },
     endLifeEvent: async (e, to) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      await tapSignIn();
+      await tapSignIn({ name: 'endLifeEvent', args: [e, to] });
       await storeEndLifeEvent(config.healthSheetId, model, e, to);
       await load(config.healthSheetId);
     },
     fastOp: async (op) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      if (navigator.onLine && !isSignedIn()) {
-        try { await tapSignIn(); } catch { /* no sign-in now: keep it on this device */ }
-      }
       // Kept on this device first so the change shows at once, then sent to the
       // sheet in the background (straight away when online and signed in).
       await saveFastOp(config.healthSheetId, model, op, true);
       setFastOps(await pendingFastOps());
-      if (navigator.onLine && isSignedIn()) void load(config.healthSheetId);
+      void sendQueued(config.healthSheetId);
     },
     drink: async (op) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      if (navigator.onLine && !isSignedIn()) {
-        try { await tapSignIn(); } catch { /* no sign-in now: keep it on this device */ }
-      }
       await saveDrinkOp(op);
       setDrinkOps(await pendingDrinkOps());
-      if (navigator.onLine && isSignedIn()) void load(config.healthSheetId);
+      void sendQueued(config.healthSheetId);
     },
     importDrinks: async (drinks) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
@@ -508,16 +563,13 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     },
     sleepOp: async (op) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      if (navigator.onLine && !isSignedIn()) {
-        try { await tapSignIn(); } catch { /* no sign-in now: keep it on this device */ }
-      }
       await saveSleepOp(config.healthSheetId, model, op, true);
       setSleepOps(await pendingSleepOps());
-      if (navigator.onLine && isSignedIn()) void load(config.healthSheetId);
+      void sendQueued(config.healthSheetId);
     },
     saveSleepTap: async (t, old) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      await tapSignIn();
+      await tapSignIn({ name: 'saveSleepTap', args: [t, old] });
       await storeSaveSleepTap(config.healthSheetId, model, t, old);
       await load(config.healthSheetId);
     },
@@ -528,20 +580,16 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       const marks = xs.map((m) => ({ date: m.date ?? date0, column: m.column, on: m.on }));
       setLive((l) => ({ ...l, ops: [...l.ops, op], x: [...l.x, ...marks] }));
       try {
-      if (navigator.onLine && !isSignedIn()) {
-        try { await tapSignIn(); } catch { /* no sign-in now: keep it on this device */ }
-      }
-      const offline = !(navigator.onLine && isSignedIn());
       // Always queued on this device first and sent by the one-at-a-time reload,
       // so quick taps never write against an out-of-date copy of the log.
       await saveSuppOp(config.healthSheetId, model, op, true);
       setSuppOps(await pendingSuppOps());
       for (const day of [...new Set(marks.map((m) => m.date))]) {
         const mine = marks.filter((m) => m.date === day);
-        const r = await saveEntry(config.healthSheetId, model, { date: day, fields: {}, exercises: {}, supps: Object.fromEntries(mine.map((m) => [m.column, m.on])) });
+        const r = await saveEntry(config.healthSheetId, model, { date: day, fields: {}, exercises: {}, supps: Object.fromEntries(mine.map((m) => [m.column, m.on])) }, !isSignedIn());
         if (r.queued) setPending((await pendingEntries()).length);
       }
-      if (!offline) await load(config.healthSheetId);
+      await sendQueued(config.healthSheetId, true);
       } finally {
         setLive((l) => ({ ...l, ops: l.ops.filter((o) => o !== op), x: l.x.filter((m) => !marks.includes(m)) }));
       }
@@ -550,7 +598,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
       setLive((l) => ({ ...l, changes: [...l.changes, ...changes] }));
       try {
-        await tapSignIn();
+        await tapSignIn({ name: 'saveSuppSettings', args: [changes] });
         await storeSaveSuppSettings(config.healthSheetId, model, changes);
         await load(config.healthSheetId);
       } finally {
@@ -559,19 +607,19 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     },
     saveBottle: async (b, old) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      await tapSignIn();
+      await tapSignIn({ name: 'saveBottle', args: [b, old] });
       await storeSaveBottle(config.healthSheetId, model, b, old);
       await load(config.healthSheetId);
     },
     finishBottle: async (b, date) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      await tapSignIn();
+      await tapSignIn({ name: 'finishBottle', args: [b, date] });
       await storeFinishBottle(config.healthSheetId, model, b, date);
       await load(config.healthSheetId);
     },
     saveFast: async (f, old) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
-      await tapSignIn();
+      await tapSignIn({ name: 'saveFast', args: [f, old] });
       await storeSaveFast(config.healthSheetId, model, f, old);
       await load(config.healthSheetId);
     },
@@ -587,6 +635,24 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     rows.forEach((r) => levelsSent.current.add(`${r.date}|${r.exercise}|${r.level}|${r.why}`));
     value.saveLevels(rows, true).catch(() => {});
   }, [model]);
+
+  // A save that needed the dashboard login first: done now that you're back.
+  const replaying = useRef(false);
+  useEffect(() => {
+    if (!ready || !model || !isSignedIn() || replaying.current) return;
+    const kept = takeAfterLogin();
+    if (!kept) return;
+    replaying.current = true;
+    const again = value[kept.name] as (...args: unknown[]) => Promise<unknown>;
+    again(...kept.args)
+      .then(() => toast('Saved what you entered before the login'))
+      .catch((e) => {
+        // Only tried again when it was the connection or sign-in, not when the sheet refused it.
+        if (stopsAll(e)) keepForAfterLogin(kept);
+        setError(`What you entered before the login isn't saved: ${message(e)}`);
+      })
+      .finally(() => { replaying.current = false; });
+  }, [ready, model, signedIn]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -1,5 +1,6 @@
 import { del, get, set, update } from 'idb-keyval';
-import { SheetsError, addTab, append, batchGet, batchUpdateValues, clearWritten, ensureColumns, readSoFar, rowFromRange, sheetModified, sheetTitles, tab, writtenRows } from '../google/sheets';
+import { CantReach, NeedsSignIn } from '../google/auth';
+import { SheetsError, SheetsTimeout, addTab, append, batchGet, batchUpdateValues, clearWritten, ensureColumns, isQuotaError, readSoFar, rowFromRange, sheetModified, sheetTitles, tab, writtenRows } from '../google/sheets';
 import type { IsoDate } from './dates';
 import { buildHeaderMap, type HeaderMap } from './headers';
 import { SETTINGS_TAB, defaultSettingsRows, parseSettings, type Settings } from './settings';
@@ -33,7 +34,7 @@ import { DRINK_COLUMNS, caffeineLeft, caffeineOf, drinkRow, keyOf as drinkKey, s
 import { addDays } from './dates';
 import { TESTS_TAB, TEST_COLUMNS, parseTests, testToRow, type TestDef } from './tests';
 import { FINDINGS_TAB, FINDING_COLUMNS, findingToRow, parseFindings, type FindingRecord } from './findings';
-import { TRACKING_TAB, parseTracking, resolveColumns, type DayRow, type ResolvedColumns } from './tracking';
+import { TRACKING_TAB, parseTracking, readDate, resolveColumns, type DayRow, type ResolvedColumns } from './tracking';
 import { planLogWrite, type LogEntry, type WritePlan } from './write';
 
 // Loads everything the app shows in one round of requests, caches it on the
@@ -166,6 +167,9 @@ export interface FoodModel {
 }
 
 const CACHE_KEY = 'hd.snapshot';
+// Written by data/glucoseReadings.ts and pages/useFindings.ts; named here so signing out removes them.
+const READINGS_KEY = 'hd.glucoseReadings';
+const FINDINGS_KEY = 'hd.findings';
 const OUTBOX_KEY = 'hd.outbox';
 const HEADER_ROWS = 5;
 
@@ -198,13 +202,15 @@ export function buildModel(snapshot: Snapshot): Model {
   const checkins = parseCheckIns(snapshot.checkinRows ?? []);
   mergeCheckIns(days, checkins);
   const byDate = new Map(days.map((d) => [d.date, d]));
+  const exLog = parseExLog(snapshot.exLogRows ?? []);
+  markAddedMoves(byDate, exLog);
   const exercise = buildExercise({
     days,
     oura: days.filter((d) => oura.byDate.has(d.date)).map((d) => ({ date: d.date, walkMin: typeof d.f['oura.walkMin'] === 'number' ? d.f['oura.walkMin'] as number : null, steps: oura.byDate.get(d.date)?.steps ?? null })),
     raw: settings.raw,
     strengthGoodDays: settings.strengthGoodDays,
     rows: parseLevels(snapshot.levelRows ?? []),
-    log: parseExLog(snapshot.exLogRows ?? []),
+    log: exLog,
     today: todayIso(),
   });
   return {
@@ -235,6 +241,14 @@ export function buildModel(snapshot: Snapshot): Model {
     sleepTaps,
     nights,
   };
+}
+
+/** Marks days with a move from the Exercise log, so they count as strength days. Rows with amount 0 only change the weight. */
+export function markAddedMoves(byDate: Map<IsoDate, DayRow>, log: ExLogRow[]): void {
+  for (const l of log) {
+    const d = byDate.get(l.date);
+    if (d && l.amount > 0) d.f['ex.added'] = 1;
+  }
 }
 
 const tagKey = (t: string) => `tag.${t.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`;
@@ -763,8 +777,17 @@ export async function cachedSnapshot(): Promise<Snapshot | undefined> {
   return get<Snapshot>(CACHE_KEY).catch(() => undefined);
 }
 
+/** Removes everything of yours kept on this device, entries still waiting to be sent included. */
 export async function clearCache(): Promise<void> {
-  await Promise.all([del(CACHE_KEY), del(OUTBOX_KEY), del(ENTRIES_KEY)]).catch(() => {});
+  await Promise.all(
+    [CACHE_KEY, OUTBOX_KEY, ENTRIES_KEY, FAST_OUTBOX_KEY, SLEEP_OUTBOX_KEY, SUPP_OUTBOX_KEY, DRINK_OUTBOX_KEY, READINGS_KEY, FINDINGS_KEY].map((k) => del(k)),
+  ).catch(() => {});
+}
+
+/** Entries and taps on this device that haven't reached the sheet. */
+export async function waitingCount(): Promise<number> {
+  const boxes = await Promise.all([pendingEntries(), pendingFastOps(), pendingSleepOps(), pendingSuppOps(), pendingDrinkOps()]);
+  return boxes.reduce((n, b) => n + b.length, 0);
 }
 
 // ---- writing ----
@@ -774,15 +797,32 @@ export interface SaveResult {
   queued: boolean;
 }
 
-async function writeEntry(sheetId: string, model: Model, entry: LogEntry): Promise<WritePlan> {
-  let existing = model.byDate.get(entry.date);
-  let row = existing?.row;
-  let formulas: unknown[] = [];
-  if (row) {
-    const [r] = await batchGet(sheetId, [`${tab(TRACKING_TAB)}!${row}:${row}`], 'FORMULA');
-    formulas = r.values?.[0] ?? [];
+/**
+ * A day's row in Tracking and what its cells hold (formulas as text). The
+ * copy on this device may be old (a row added by the phone app, or moved in
+ * the sheet), so the row's own date is checked, and looked up again if it isn't
+ * that day: a save must never land on another day or add the day twice.
+ */
+async function trackingRow(sheetId: string, model: Model, date: IsoDate): Promise<{ row?: number; formulas: unknown[] }> {
+  const readRow = async (row: number) => (await batchGet(sheetId, [`${tab(TRACKING_TAB)}!${row}:${row}`], 'FORMULA'))[0]?.values?.[0] ?? [];
+  const dates = model.cols.dateColumn;
+  const known = model.byDate.get(date)?.row;
+  if (known) {
+    const formulas = await readRow(known);
+    const at = formulas[dates.index];
+    // A date worked out by a formula can't be checked from here: trust the copy.
+    if ((typeof at === 'string' && at.startsWith('=')) || readDate(at) === date) return { row: known, formulas };
   }
-  const plan = planLogWrite(entry, model.cols, existing, formulas);
+  const [col] = await batchGet(sheetId, [`${tab(TRACKING_TAB)}!${dates.letter}1:${dates.letter}`]);
+  const i = (col?.values ?? []).findIndex((r) => readDate(r?.[0]) === date);
+  return i < 0 ? { formulas: [] } : { row: i + 1, formulas: await readRow(i + 1) };
+}
+
+async function writeEntry(sheetId: string, model: Model, entry: LogEntry): Promise<WritePlan> {
+  const existing = model.byDate.get(entry.date);
+  const found = await trackingRow(sheetId, model, entry.date);
+  let row = found.row;
+  const plan = planLogWrite(entry, model.cols, existing, found.formulas);
   if (!plan.cells.length) return plan;
   if (!row) {
     // No row for this date yet: add one with the date in column A.
@@ -797,16 +837,16 @@ async function writeEntry(sheetId: string, model: Model, entry: LogEntry): Promi
   return plan;
 }
 
-export async function saveEntry(sheetId: string, model: Model, entry: LogEntry): Promise<SaveResult> {
-  if (!navigator.onLine) {
+export async function saveEntry(sheetId: string, model: Model, entry: LogEntry, queueOnly = false): Promise<SaveResult> {
+  if (queueOnly || !navigator.onLine) {
     await queue(entry);
     return { plan: planLogWrite(entry, model.cols, model.byDate.get(entry.date)), queued: true };
   }
   try {
     return { plan: await writeEntry(sheetId, model, entry), queued: false };
   } catch (e) {
-    if (e instanceof TypeError) {
-      // Network failure: keep it for later.
+    if (e instanceof TypeError || e instanceof SheetsTimeout || e instanceof NeedsSignIn || e instanceof CantReach) {
+      // No connection, no answer or no sign-in: keep it for later.
       await queue(entry);
       return { plan: planLogWrite(entry, model.cols, model.byDate.get(entry.date)), queued: true };
     }
@@ -815,8 +855,7 @@ export async function saveEntry(sheetId: string, model: Model, entry: LogEntry):
 }
 
 async function queue(entry: LogEntry) {
-  const box = (await get<LogEntry[]>(OUTBOX_KEY).catch(() => undefined)) ?? [];
-  await set(OUTBOX_KEY, [...box.filter((e) => e.date !== entry.date), mergeQueued(box, entry)]);
+  await update<LogEntry[]>(OUTBOX_KEY, (box = []) => [...box.filter((e) => e.date !== entry.date), mergeQueued(box, entry)]);
 }
 
 function mergeQueued(box: LogEntry[], entry: LogEntry): LogEntry {
@@ -829,6 +868,7 @@ function mergeQueued(box: LogEntry[], entry: LogEntry): LogEntry {
     supps: { ...prev.supps, ...entry.supps },
     targets: { ...prev.targets, ...entry.targets },
     kg: { ...prev.kg, ...entry.kg },
+    ...(prev.clear || entry.clear ? { clear: [...new Set([...(prev.clear ?? []), ...(entry.clear ?? [])])] } : {}),
   };
 }
 
@@ -838,13 +878,23 @@ export async function pendingEntries(): Promise<LogEntry[]> {
 
 /** Writes queued entries; returns how many were sent. */
 export async function flushOutbox(sheetId: string, model: Model): Promise<number> {
-  const box = await pendingEntries();
   let sent = 0;
-  for (const entry of box) {
-    await writeEntry(sheetId, model, entry);
+  let failed: unknown;
+  for (const entry of await pendingEntries()) {
+    try {
+      await writeEntry(sheetId, model, entry);
+    } catch (e) {
+      // The sheet refused this day's entry: it stays queued, the other days still go.
+      if (!(e instanceof SheetsError) || isQuotaError(e)) throw e;
+      failed ??= e;
+      continue;
+    }
     sent++;
-    await set(OUTBOX_KEY, box.slice(sent));
+    // Anything added to the same day while this was being sent stays queued.
+    const same = JSON.stringify(entry);
+    await update<LogEntry[]>(OUTBOX_KEY, (box = []) => box.filter((x) => JSON.stringify(x) !== same));
   }
+  if (failed) throw failed;
   return sent;
 }
 
@@ -980,6 +1030,23 @@ export async function addLabs(sheetId: string, model: Model, rows: Omit<LabResul
 
 // ---- Check-ins tab ----
 
+/** `c` plus any answers and times in the sheet that this device's copy (`known`) didn't have. */
+export function withNewAnswers(c: Omit<CheckIn, 'row'>, sheet: CheckIn, known: CheckIn | undefined): Omit<CheckIn, 'row'> {
+  const values = { ...c.values };
+  for (const [k, v] of Object.entries(sheet.values)) if (!(k in values) && known?.values[k] == null) values[k] = v;
+  return {
+    ...c,
+    values,
+    time: c.time || sheet.time,
+    mmTime: c.mmTime || sheet.mmTime,
+    midTime: c.midTime || sheet.midTime,
+    eveTime: c.eveTime || sheet.eveTime,
+    tags: c.tags.length || known?.tags.length ? c.tags : sheet.tags,
+    symptoms: c.symptoms?.length || known?.symptoms?.length ? c.symptoms : sheet.symptoms,
+    note: c.note || (known?.note ? c.note : sheet.note),
+  };
+}
+
 /** Saves a morning check-in, replacing one already saved that day. Adds any missing item columns to the header. */
 export async function saveCheckIn(sheetId: string, model: Model, c: Omit<CheckIn, 'row'>): Promise<void> {
   const name = model.settings.tabs.checkins;
@@ -990,9 +1057,12 @@ export async function saveCheckIn(sheetId: string, model: Model, c: Omit<CheckIn
   if (!created && header.join('|') !== existing.join('|')) {
     await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A1:${columnLetter(header.length - 1)}1`, values: [header] }]);
   }
-  const old = created ? undefined : model.checkins.find((x) => x.date === c.date);
-  const row = checkInToRow(c, header);
+  // Read the tab again first: the phone's check-in may have added answers (or
+  // the day's row) since this device's copy, and they must stay.
   const last = columnLetter(header.length - 1);
+  const now = created ? [] : parseCheckIns((await batchGet(sheetId, [`${tab(name)}!A1:${last}`]))[0]?.values ?? []);
+  const old = now.find((x) => x.date === c.date);
+  const row = checkInToRow(old ? withNewAnswers(c, old, model.checkins.find((x) => x.date === c.date)) : c, header);
   if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [row] }]);
   else await append(sheetId, `${tab(name)}!A:${last}`, [row]);
 }
@@ -1080,12 +1150,10 @@ async function writeTracking(sheetId: string, model: Model, f: Pick<Fast, 'start
   const cs = model.cols.fields.fastStart;
   const ce = model.cols.fields.fastEnd;
   if (!cells || !cs || !ce) return;
-  let row = model.byDate.get(cells.date)?.row;
-  let formulas: unknown[] = [];
-  if (row) {
-    const [r] = await batchGet(sheetId, [`${tab(TRACKING_TAB)}!${row}:${row}`], 'FORMULA');
-    formulas = r.values?.[0] ?? [];
-  } else {
+  const found = await trackingRow(sheetId, model, cells.date);
+  let row = found.row;
+  const formulas = found.formulas;
+  if (!row) {
     const range = await append(sheetId, `${tab(TRACKING_TAB)}!A:A`, [[cells.date]]);
     row = rowFromRange(range) ?? undefined;
     if (!row) return;

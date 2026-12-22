@@ -18,6 +18,9 @@ export interface DayRow {
   supps: Record<string, boolean>;
 }
 
+/** Any strength work that day: a Tracking exercise, or a move added from the guide (Exercise log tab, marked in buildModel). */
+export const didStrength = (d: DayRow): boolean => d.f['ex.added'] === 1 || Object.values(d.ex).some((e) => (e.actual ?? 0) > 0);
+
 export interface ResolvedColumns {
   fields: Record<string, Column | undefined>;
   problems: { key: string; label: string; wanted: string; issue: 'missing' | 'ambiguous' }[];
@@ -73,7 +76,7 @@ function readField(kind: FieldDef['kind'], v: unknown): Value {
   return String(v);
 }
 
-function readDate(v: unknown): IsoDate | null {
+export function readDate(v: unknown): IsoDate | null {
   if (typeof v === 'number' && v > 20000 && v < 80000) return serialToIso(v);
   if (isIsoDate(v)) return v as IsoDate;
   return null;

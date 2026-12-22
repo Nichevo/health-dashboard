@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { dueOn } from '../calc/supplements';
 import { addDays, formatWithDay, todayIso, isIsoDate, type IsoDate } from '../data/dates';
@@ -8,6 +8,7 @@ import { StatusBar } from '../ui/StatusBar';
 import { LifeEventsCard } from './LifeEvents';
 import { FastTodayCard } from './Fast';
 import { DrinksCard } from './DrinksCard';
+import { useEdits } from './useEdits';
 
 const str = (v: unknown) => (v == null ? '' : String(v));
 
@@ -35,15 +36,22 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
     for (const c of model?.cols.supplements ?? []) supps[c.name] = existing?.supps[c.name] ?? false;
     return { fields, exercises, supps };
   }, [existing, model]);
-  const [form, setForm] = useState(initial);
+  const loadedAt = model?.snapshot.loadedAt ?? 0;
+  const fieldEdits = useEdits<string>(date, loadedAt);
+  const exEdits = useEdits<string>(date, loadedAt);
+  const suppEdits = useEdits<boolean>(date, loadedAt);
+  const form = {
+    fields: { ...initial.fields, ...fieldEdits.edits },
+    exercises: { ...initial.exercises, ...exEdits.edits },
+    supps: { ...initial.supps, ...suppEdits.edits },
+  };
   const [saving, setSaving] = useState(false);
-  useEffect(() => setForm(initial), [initial]);
 
   if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
 
-  const setF = (k: string) => (v: string) => setForm({ ...form, fields: { ...form.fields, [k]: v } });
-  const setE = (k: string) => (v: string) => setForm({ ...form, exercises: { ...form.exercises, [k]: v } });
-  const toggle = (name: string) => setForm({ ...form, supps: { ...form.supps, [name]: !form.supps[name] } });
+  const setF = (k: string) => (v: string) => fieldEdits.edit({ [k]: v });
+  const setE = (k: string) => (v: string) => exEdits.edit({ [k]: v });
+  const toggle = (name: string) => suppEdits.edit({ [name]: !form.supps[name] });
   const supplements = model.cols.supplements;
   // Due that day from the Plan and your Supplement list (Taking only), not the old row-2 tags.
   const dueCols = new Set((model.supps?.items ?? []).filter((i) => i.column && dueOn(i, date).state === 'due').map((i) => i.column!.name));
@@ -60,9 +68,12 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
   const save = async () => {
     setSaving(true);
     try {
-      const targets = date === todayIso() ? Object.fromEntries(Object.entries(form.exercises).filter(([, v]) => v.trim() !== '').map(([k]) => [k, model.exercise.levels.get(k)?.level]).filter(([, v]) => v != null)) as Record<string, number> : undefined;
-      const entry: LogEntry = { date, ...form, targets };
+      const targets = date === todayIso() ? Object.fromEntries(Object.entries(exEdits.edits).filter(([, v]) => v.trim() !== '').map(([k]) => [k, model.exercise.levels.get(k)?.level]).filter(([, v]) => v != null)) as Record<string, number> : undefined;
+      // Only what you changed here: the rest may have changed elsewhere since this copy was read.
+      const clear = [...Object.entries(fieldEdits.edits), ...Object.entries(exEdits.edits)].filter(([, v]) => v.trim() === '').map(([k]) => k);
+      const entry: LogEntry = { date, fields: fieldEdits.edits, exercises: exEdits.edits, supps: suppEdits.edits, targets, ...(clear.length ? { clear } : {}) };
       const { plan, queued } = await saveLog(entry);
+      for (const e of [fieldEdits, exEdits, suppEdits]) e.saved();
       const skipped = plan.skipped.length ? ` Skipped: ${plan.skipped.map((s) => `${s.label} (${s.reason})`).join(', ')}.` : '';
       toast(queued ? `Saved on this device; will sync when online.${skipped}` : plan.cells.length ? `Saved ${plan.cells.length} ${plan.cells.length === 1 ? 'value' : 'values'} to your sheet.${skipped}` : `Nothing new to save.${skipped}`);
     } catch (e) {
@@ -126,7 +137,7 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
           <div class="between">
             <div class="section-label">Supplements <span class="muted" style={{ fontWeight: 400 }}>· x only; tick on Today to log amounts</span></div>
             {daily.length > 0 && (
-              <button class="btn" style={{ minHeight: '36px' }} onClick={() => setForm({ ...form, supps: { ...form.supps, ...Object.fromEntries(daily.map((c) => [c.name, true])) } })}>
+              <button class="btn" style={{ minHeight: '36px' }} onClick={() => suppEdits.edit(Object.fromEntries(daily.map((c) => [c.name, true])))}>
                 All due ✓
               </button>
             )}
@@ -149,7 +160,7 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
       </div>
 
       <button class="btn primary block" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save to sheet'}</button>
-      <div class="small muted" style={{ textAlign: 'center' }}>Only changed values are written. Cells with formulas are never touched.</div>
+      <div class="small muted" style={{ textAlign: 'center' }}>Only changed values are written; empty a box to clear its cell. Cells with formulas are never touched.</div>
     </div>
   );
 }

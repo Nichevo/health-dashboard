@@ -6,6 +6,7 @@ import { addDays, isoToSerial, type IsoDate } from '../data/dates';
 import type { Model } from '../data/store';
 import { toMinutes } from '../data/drinks';
 import { spans } from './day';
+import { moveInfo } from './exercises';
 import { DAILY_NORMAL, normalBand, where, type Where, type XY } from './normal';
 import { CHECK_ITEMS, answerText } from '../data/checkins';
 import type { OuraDay } from '../data/oura';
@@ -112,7 +113,11 @@ export function dayView(model: Model, date: IsoDate, now: number): DayView {
     const def = model.cols.exercises.find((x) => x.def.key === key)?.def;
     move.untimed.push(`${def?.label ?? key} ${e.actual}${def?.unit ? ` ${def.unit}` : ''}${e.kg ? ` at ${e.kg} kg` : ''}`);
   }
-  for (const l of model.exercise.log.filter((x) => x.date === date)) move.untimed.push(`${l.exercise} ${l.amount}${l.kg ? ` at ${l.kg} kg` : ''}`);
+  // Rows with amount 0 only change the weight for a move, so there's nothing to show.
+  for (const l of model.exercise.log.filter((x) => x.date === date && x.amount > 0)) {
+    const info = moveInfo(l.exercise);
+    move.untimed.push(`${info?.name ?? l.exercise} ${l.amount}${info ? ` ${info.unit}` : ''}${l.kg ? ` at ${l.kg} kg` : ''}`);
+  }
 
   const ci = model.checkins.find((c) => c.date === date) ?? null;
   const checkin: Lane = { key: 'checkin', label: 'Check-in', bars: [], marks: [], untimed: [] };

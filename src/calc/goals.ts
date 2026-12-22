@@ -1,5 +1,5 @@
 import { addDays, type IsoDate } from '../data/dates';
-import type { DayRow } from '../data/tracking';
+import { didStrength, type DayRow } from '../data/tracking';
 import { rolling7, weighIns } from './weight';
 import { mean } from './stats';
 
@@ -65,7 +65,7 @@ function dayCheck(kind: GoalKind, s: GoalSettings): ((r: DayRow) => boolean | nu
     case 'steps': return (r) => { const v = n(r.f['oura.steps']); return v == null ? null : v >= s.stepsTarget; };
     case 'fast': return (r) => { const v = n(r.f['fast.hours']); return v == null ? null : v >= s.fastGoalHours; };
     case 'carbs': return (r) => { const v = n(r.f['food.netCarbs']); return v == null ? null : v < s.netCarbsLimit; };
-    case 'strength': return (r) => Object.values(r.ex).some((e) => (e.actual ?? 0) > 0);
+    case 'strength': return didStrength;
     default: return null;
   }
 }

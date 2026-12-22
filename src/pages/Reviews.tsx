@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { StatusBar } from '../ui/StatusBar';
-import { addDays, todayIso } from '../data/dates';
+import { addDays, nowLocal, todayIso } from '../data/dates';
 import type { Model } from '../data/store';
 import { summaryWeek } from '../calc/week';
 import { shortDate } from '../ui/format';
@@ -148,7 +148,7 @@ function NextNote({ model, p }: { model: Model; p: Period }) {
   const save = async () => {
     setBusy(true);
     try {
-      await saveReview({ week: p.from, period: p.kind, saved: new Date().toISOString().slice(0, 16).replace('T', ' '), onTrack: '', inTheWay: [], focus: text.trim(), note: '' });
+      await saveReview({ week: p.from, period: p.kind, saved: nowLocal(), onTrack: '', inTheWay: [], focus: text.trim(), note: '' });
       toast('Saved');
       setEditing(false);
     } catch (e) {
