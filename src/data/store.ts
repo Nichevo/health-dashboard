@@ -780,13 +780,13 @@ export async function cachedSnapshot(): Promise<Snapshot | undefined> {
 /** Removes everything of yours kept on this device, entries still waiting to be sent included. */
 export async function clearCache(): Promise<void> {
   await Promise.all(
-    [CACHE_KEY, OUTBOX_KEY, ENTRIES_KEY, FAST_OUTBOX_KEY, SLEEP_OUTBOX_KEY, SUPP_OUTBOX_KEY, DRINK_OUTBOX_KEY, READINGS_KEY, FINDINGS_KEY].map((k) => del(k)),
+    [CACHE_KEY, OUTBOX_KEY, ENTRIES_KEY, FAST_OUTBOX_KEY, SLEEP_OUTBOX_KEY, SUPP_OUTBOX_KEY, DRINK_OUTBOX_KEY, CHECKIN_OUTBOX_KEY, READINGS_KEY, FINDINGS_KEY].map((k) => del(k)),
   ).catch(() => {});
 }
 
 /** Entries and taps on this device that haven't reached the sheet. */
 export async function waitingCount(): Promise<number> {
-  const boxes = await Promise.all([pendingEntries(), pendingFastOps(), pendingSleepOps(), pendingSuppOps(), pendingDrinkOps()]);
+  const boxes = await Promise.all([pendingEntries(), pendingFastOps(), pendingSleepOps(), pendingSuppOps(), pendingDrinkOps(), pendingCheckIns()]);
   return boxes.reduce((n, b) => n + b.length, 0);
 }
 
@@ -1047,8 +1047,48 @@ export function withNewAnswers(c: Omit<CheckIn, 'row'>, sheet: CheckIn, known: C
   };
 }
 
-/** Saves a morning check-in, replacing one already saved that day. Adds any missing item columns to the header. */
-export async function saveCheckIn(sheetId: string, model: Model, c: Omit<CheckIn, 'row'>): Promise<void> {
+/** A check-in saved on this device, waiting to reach the sheet. */
+export interface CheckInOp {
+  c: Omit<CheckIn, 'row'>;
+  /** What this device showed for that day when it was saved, to tell a cleared answer from one it never had. */
+  known?: CheckIn;
+}
+
+const CHECKIN_OUTBOX_KEY = 'hd.checkinOutbox';
+
+export async function pendingCheckIns(): Promise<CheckInOp[]> {
+  return (await get<CheckInOp[]>(CHECKIN_OUTBOX_KEY).catch(() => undefined)) ?? [];
+}
+
+/** Queues a check-in on this device (it is sent by flushCheckIns). */
+export async function queueCheckIn(op: CheckInOp): Promise<void> {
+  await enqueue(CHECKIN_OUTBOX_KEY, op);
+}
+
+/** Check-ins with this device's queued ones applied, so they show before they're sent. */
+export function withPendingCheckIns(checkins: CheckIn[], ops: CheckInOp[]): CheckIn[] {
+  const by = new Map(checkins.map((c) => [c.date, c]));
+  for (const { c, known } of ops) {
+    const old = by.get(c.date);
+    by.set(c.date, { ...(old ? withNewAnswers(c, old, known) : c), row: old?.row ?? 0 });
+  }
+  return [...by.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+/** Sends queued check-ins in order; returns how many were sent. */
+export async function flushCheckIns(sheetId: string, fetchModel: () => Promise<Model>): Promise<number> {
+  const box = await pendingCheckIns();
+  let sent = 0;
+  for (const op of box) {
+    await sendCheckIn(sheetId, await fetchModel(), op);
+    sent++;
+    await dequeue(CHECKIN_OUTBOX_KEY, op);
+  }
+  return sent;
+}
+
+/** Writes a check-in, replacing one already saved that day. Adds any missing item columns to the header. */
+async function sendCheckIn(sheetId: string, model: Model, { c, known }: CheckInOp): Promise<void> {
   const name = model.settings.tabs.checkins;
   const items = checkItemsFrom(model.settings.checkinItems);
   const existing = (model.snapshot.checkinRows?.[0] ?? []).map((x) => String(x ?? '').trim());
@@ -1062,7 +1102,7 @@ export async function saveCheckIn(sheetId: string, model: Model, c: Omit<CheckIn
   const last = columnLetter(header.length - 1);
   const now = created ? [] : parseCheckIns((await batchGet(sheetId, [`${tab(name)}!A1:${last}`]))[0]?.values ?? []);
   const old = now.find((x) => x.date === c.date);
-  const row = checkInToRow(old ? withNewAnswers(c, old, model.checkins.find((x) => x.date === c.date)) : c, header);
+  const row = checkInToRow(old ? withNewAnswers(c, old, known) : c, header);
   if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [row] }]);
   else await append(sheetId, `${tab(name)}!A:${last}`, [row]);
 }

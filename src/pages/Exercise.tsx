@@ -10,12 +10,13 @@ import { gapMoves, muscleDays } from '../calc/exerciseModel';
 import { BodyMap, dayShade, highlightShade } from '../ui/BodyMap';
 import { MovePictures, MoveThumb } from '../ui/MovePictures';
 import { shortDate } from '../ui/format';
+import { TrainingLoad } from './TrainingLoad';
 
 // The Exercise tab: today's session (log in place, timer for timed moves),
 // levels that step up, and a guide with a muscle map. Today and Activity keep
 // the simple numbers.
 
-type Sub = 'session' | 'levels' | 'guide';
+type Sub = 'session' | 'levels' | 'load' | 'guide';
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 
@@ -27,20 +28,21 @@ export function ExercisePage({ sub, arg }: { sub?: string; arg?: string }) {
   if (sub === 'move' && arg) return <MovePage model={model} k={arg} />;
   if (sub === 'map') return <MapPage model={model} />;
   if (sub === 'rules') return <RulesPage />;
-  const tab: Sub = sub === 'levels' ? 'levels' : sub === 'guide' ? 'guide' : 'session';
+  const tab: Sub = sub === 'levels' || sub === 'load' ? sub : sub === 'guide' ? 'guide' : 'session';
   return (
     <div class="page">
       <h1>Exercise</h1>
       <StatusBar />
       <div class="seg wide" role="group" aria-label="Exercise">
-        {(['session', 'levels', 'guide'] as const).map((t) => (
+        {(['session', 'levels', 'load', 'guide'] as const).map((t) => (
           <button key={t} type="button" aria-pressed={tab === t ? 'true' : 'false'} onClick={() => { location.hash = t === 'session' ? '#/exercise' : `#/exercise/${t}`; }}>
-            {t === 'session' ? 'Session' : t === 'levels' ? 'Levels' : 'Guide'}
+            {t === 'session' ? 'Session' : t === 'levels' ? 'Levels' : t === 'load' ? 'Load' : 'Guide'}
           </button>
         ))}
       </div>
       {tab === 'session' && <Session key={todayIso()} model={model} />}
       {tab === 'levels' && <Levels model={model} />}
+      {tab === 'load' && <TrainingLoad model={model} />}
       {tab === 'guide' && <Guide model={model} />}
     </div>
   );

@@ -2,7 +2,9 @@ import { useApp } from '../state';
 import { RECENT_DAYS } from '../data/store';
 import { todayIso } from '../data/dates';
 import { ROADMAP_COLUMNS } from '../data/roadmap';
-import { buildStatus, type Level, type StatusRow } from '../calc/status';
+import { loginEnds } from '../google/auth';
+import { backupState } from '../data/dropbox';
+import { backupRow, buildStatus, loginRows, type Level, type StatusRow } from '../calc/status';
 
 const LEVEL_LABEL: Record<Level, string> = { ok: 'Fine', due: 'Due', late: 'Behind', info: 'Note' };
 
@@ -46,6 +48,12 @@ export function StatusPage() {
       <div class="card">
         <div class="card-title"><h2>Missing</h2><span class="small muted">{st.missing.length ? `${st.missing.length}` : 'Nothing'}</span></div>
         {st.missing.length ? st.missing.map((r) => <Row key={r.key} r={r} />) : <div class="small muted">Nothing missing.</div>}
+      </div>
+
+      <div class="card">
+        <div class="card-title"><h2>This device</h2></div>
+        {[...loginRows(loginEnds(), Date.now()), backupRow(backupState(), todayIso())].map((r) => <Row key={r.key} r={r} />)}
+        <div class="small muted" style={{ marginTop: '8px' }}>When the dashboard login runs out, the app goes through Cloudflare's login and comes straight back. If Cloudflare asks who you are, that one time needs a tap.</div>
       </div>
 
       <SheetReads model={model} loading={loading} refreshAll={refreshAll} />

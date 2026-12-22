@@ -14,7 +14,7 @@ export function StatusBar() {
         </div>
       )}
       {error === BUSY ? <div class="banner">{BUSY}</div> : error && <div class="alert" role="alert"><b>Couldn't reach your sheet</b><p>{error}</p></div>}
-      {pending > 0 && <div class="banner">{pending} log {pending === 1 ? 'entry is' : 'entries are'} saved on this device and will sync when you're back online.</div>}
+      {pending > 0 && <div class="banner">{pending} {pending === 1 ? 'entry is' : 'entries are'} saved on this device and will sync when you're back online.</div>}
       {signedIn && (
         <div class="between small muted">
           <span>{loading ? 'Updating from your sheet…' : age != null ? `Updated ${age < 1 ? 'just now' : `${age} min ago`}` : ''}</span>

@@ -15,7 +15,7 @@ import { FastTodayCard } from './Fast';
 import { IconSettings } from '../ui/icons';
 import { GoalsCard } from './Goals';
 import { PlanTodayCard } from './Plan';
-import { HeadsUpCard, LearnCard, TodoCard } from './TodayParts';
+import { BodySignalsCard, HeadsUpCard, LearnCard, TodoCard } from './TodayParts';
 
 // Today, in one order every day: heads-up (only when needed), the plan, one
 // To do list, the fast; then how you're doing, tests and findings, your week.
@@ -79,6 +79,7 @@ export function TodayPage() {
           <div class="phone-now"><FastTodayCard model={model} note={fast.count ? `7-day average ${fmt(fast.avg, 1, 'h')} · ${fast.hitGoal} of ${fast.count} hit ${s.fastGoalHours} h` : undefined} /></div>
 
           <div class="section-label" style={{ marginTop: '6px' }}>How you're doing</div>
+          <BodySignalsCard model={model} />
           <GoalsCard model={model} top={weight || undefined} />
           <div class="tiles three">
             <Tile label="Carbs" value={fmt(food.avgCarbs, 0, 'g')} sub={`7-day avg · ketosis ${fmt(food.avgKetosis, 1)}${food.avgKetosisPpm != null ? ` (${fmt(food.avgKetosisPpm, 0)} ppm)` : ''}`} />

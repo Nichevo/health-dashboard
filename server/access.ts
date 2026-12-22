@@ -36,11 +36,14 @@ async function teamKeys(team: string, fresh: boolean): Promise<Key[]> {
   }
 }
 
+/** Who came through the Access login, and when that login runs out (seconds since 1970). */
+export interface AccessSession { who: string; until: number }
+
 /**
- * The verified Access identity (its stable subject id), or null. Needs both
- * settings. Throws AccessUnavailable when the keys can't be read.
+ * The verified Access identity (its stable subject id) and login end, or null.
+ * Needs both settings. Throws AccessUnavailable when the keys can't be read.
  */
-export async function accessIdentity(request: Request, env: AccessEnv): Promise<string | null> {
+export async function accessSession(request: Request, env: AccessEnv): Promise<AccessSession | null> {
   const token = request.headers.get('cf-access-jwt-assertion');
   if (!token || !env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) return null;
   try {
@@ -60,7 +63,8 @@ export async function accessIdentity(request: Request, env: AccessEnv): Promise<
     };
     // Cloudflare changes its keys now and then: read them again before saying no.
     const ok = (await verify(await teamKeys(env.ACCESS_TEAM_DOMAIN, false))) || (await verify(await teamKeys(env.ACCESS_TEAM_DOMAIN, true)));
-    return ok ? payload.sub || payload.email || null : null;
+    const who = payload.sub || payload.email;
+    return ok && who ? { who, until: payload.exp } : null;
   } catch (e) {
     if (e instanceof AccessUnavailable) throw e;
     return null;
@@ -74,5 +78,5 @@ export async function accessIdentity(request: Request, env: AccessEnv): Promise<
 export async function accessOk(request: Request, env: AccessEnv): Promise<boolean> {
   if (!request.headers.get('cf-access-jwt-assertion')) return false;
   if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) return true;
-  return (await accessIdentity(request, env).catch(() => null)) !== null;
+  return (await accessSession(request, env).catch(() => null)) !== null;
 }

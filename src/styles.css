@@ -989,3 +989,10 @@ a.open-day { font-weight: 600; margin-left: 6px; }
 .review-bars i { display: block; width: 100%; background: var(--accent-faint); border-radius: 3px 3px 0 0; }
 .review-bars i.best { background: var(--accent); }
 .review-bars span { font-size: 10px; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; }
+
+/* Training load: a bar per muscle group with your usual week marked. */
+.load-bar { position: relative; height: 12px; border-radius: 6px; background: var(--grid); margin: 5px 0 3px; }
+.load-fill { position: absolute; inset: 0 auto 0 0; border-radius: 6px; background: var(--accent); }
+.load-fill.more { background: var(--goal); }
+.load-fill.less { opacity: 0.55; }
+.load-usual { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); }

@@ -10,6 +10,38 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'backup',
+    date: '2026-12-23',
+    title: 'Daily backup to Dropbox',
+    text: 'Settings can now save a copy of your whole sheet to your own Dropbox the first time you open the dashboard each day: one for each weekday and one for each month. It needs a few minutes of setting up once.',
+    href: '#/setup',
+    link: 'Set it up in Settings',
+  },
+  {
+    id: 'training-load',
+    date: '2026-12-23',
+    title: 'Training load per muscle group',
+    text: 'Exercise has a Load tab: how much work your chest, shoulders, arms, back, core and legs got in the last 7 days against your usual week, and week by week.',
+    href: '#/exercise/load',
+    link: 'See your load',
+  },
+  {
+    id: 'body-signals',
+    date: '2026-12-23',
+    title: 'Body signals in one line',
+    text: 'Today now says how many of last night\'s signals (sleep score, time asleep, HRV, lowest heart rate, readiness) are in your usual range, and names the ones that aren\'t.',
+    href: '#/today',
+    link: 'See Today',
+  },
+  {
+    id: 'offline-checkins',
+    date: '2026-12-23',
+    title: 'Check-ins without signal, and when logins run out',
+    text: 'A check-in is now kept on the device and sent when you\'re back online, like drinks and fasts. Status, under Settings, shows when this device\'s dashboard login runs out.',
+    href: '#/setup/status',
+    link: 'Open Status',
+  },
+  {
     id: 'reviews',
     date: '2026-12-16',
     title: 'Reviews: week, month, quarter and year',
