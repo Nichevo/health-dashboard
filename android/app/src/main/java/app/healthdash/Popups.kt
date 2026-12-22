@@ -453,3 +453,44 @@ class CheckInPopupActivity : PopupActivity() {
         }
     }
 }
+
+/** The supplements due today that aren't ticked yet, by time of day: untick any you're not taking, then save. */
+class SuppPopupActivity : PopupActivity() {
+    override fun build() {
+        val st = store.state
+        val due = if (st.suppDay == Time.isoDate(java.time.LocalDate.now())) st.suppDue else emptyList()
+        val left = due.filter { !it.taken }
+        if (left.isEmpty()) {
+            Toast.makeText(this, if (due.isEmpty()) "No supplements due today" else "All ${due.size} supplements taken today", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+        title("Supplements due")
+        note("Tap one to leave it out. Amounts are your usual ones; change them in the dashboard.")
+        val hour = java.time.LocalTime.now().hour
+        val picked = mutableSetOf<SuppDue>()
+        for ((slot, list) in left.groupBy { it.slot }) {
+            val ready = hour >= Supps.fromHour(slot)
+            label(Supps.label(slot) + if (ready) "" else " (from ${Supps.fromHour(slot)}:00)")
+            if (ready) picked += list
+            for (d in list) body.addView(android.widget.CheckBox(this).apply {
+                text = if (d.amount.isEmpty()) d.name else "${d.name} · ${d.amount}"
+                textSize = 15f
+                setTextColor(col(R.color.widget_fg))
+                minHeight = dp(44)
+                isChecked = d in picked
+                setOnCheckedChangeListener { _, on -> if (on) picked += d else picked -= d }
+            })
+        }
+        buttons("Save") {
+            if (picked.isEmpty()) {
+                finish()
+                return@buttons
+            }
+            val repo = Repo(this)
+            for ((slot, list) in picked.groupBy { it.slot }) repo.takeSupps(slot, list.map { it.name })
+            getSystemService(android.app.NotificationManager::class.java).cancel(Reminders.id(Reminders.SUPPS))
+            done("${picked.size} supplement${if (picked.size == 1) "" else "s"} ticked")
+        }
+    }
+}

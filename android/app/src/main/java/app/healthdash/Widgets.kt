@@ -47,7 +47,18 @@ class PairWidget : AppWidgetProvider() {
     }
 }
 
+/** Fast, water, the supplements due now and the next check-in, 4 x 3. */
+class TodayWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        Widgets.update(context)
+        Sync.soon(context)
+    }
+}
+
 object Widgets {
+    /** The Today widget is on the home screen, so the supplements due are worth reading. */
+    fun hasToday(context: Context) = AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, TodayWidget::class.java)).isNotEmpty()
+
     /** Redraws every widget, the tiles and the ongoing fast card from the saved state. */
     fun update(context: Context) {
         val store = Store(context)
@@ -57,6 +68,7 @@ object Widgets {
         for (id in m.getAppWidgetIds(ComponentName(context, WaterWidget::class.java))) m.updateAppWidget(id, waterViews(context, st, store.connected))
         for (id in m.getAppWidgetIds(ComponentName(context, SleepWidget::class.java))) m.updateAppWidget(id, sleepViews(context, st, store.connected))
         for (id in m.getAppWidgetIds(ComponentName(context, PairWidget::class.java))) m.updateAppWidget(id, pairViews(context, st, store.connected))
+        for (id in m.getAppWidgetIds(ComponentName(context, TodayWidget::class.java))) m.updateAppWidget(id, todayViews(context, st, store))
         Notifier.update(context)
         Tiles.refresh(context)
         Reminders.schedule(context)
@@ -87,8 +99,10 @@ object Widgets {
 
     fun drinkPopup(context: Context, code: Int) = pending(context, code, Intent(context, DrinkPopupActivity::class.java), true)
 
-    private fun fastViews(c: Context, st: State, connected: Boolean): RemoteViews {
-        val v = RemoteViews(c.packageName, R.layout.widget_ring)
+    fun suppPopup(context: Context, code: Int) = pending(context, code, Intent(context, SuppPopupActivity::class.java), true)
+
+    private fun fastViews(c: Context, st: State, connected: Boolean, layout: Int = R.layout.widget_ring): RemoteViews {
+        val v = RemoteViews(c.packageName, layout)
         if (!connected || st.needsSignIn) return setUp(c, v, if (connected) "Tap to sign in" else "Tap to set up", 11)
         val now = Time.nowSerial()
         if (st.fasting) {
@@ -115,8 +129,8 @@ object Widgets {
         return v
     }
 
-    private fun waterViews(c: Context, st: State, connected: Boolean): RemoteViews {
-        val v = RemoteViews(c.packageName, R.layout.widget_ring)
+    private fun waterViews(c: Context, st: State, connected: Boolean, layout: Int = R.layout.widget_ring): RemoteViews {
+        val v = RemoteViews(c.packageName, layout)
         if (!connected || st.needsSignIn) return setUp(c, v, if (connected) "Tap to sign in" else "Tap to set up", 21)
         val today = Time.isoDate(java.time.LocalDate.now())
         val ml = if (st.day == today) st.drinksMl else 0
@@ -185,6 +199,65 @@ object Widgets {
         v.removeAllViews(R.id.right)
         v.addView(R.id.left, fastViews(c, st, connected))
         v.addView(R.id.right, waterViews(c, st, connected))
+        return v
+    }
+
+    private fun todayViews(c: Context, st: State, store: Store): RemoteViews {
+        val v = RemoteViews(c.packageName, R.layout.widget_today)
+        v.removeAllViews(R.id.left)
+        v.removeAllViews(R.id.right)
+        v.addView(R.id.left, fastViews(c, st, store.connected, R.layout.widget_ring_side))
+        v.addView(R.id.right, waterViews(c, st, store.connected, R.layout.widget_ring_side))
+        val at = java.time.LocalDateTime.now()
+        val off = !store.connected || st.needsSignIn
+
+        fun line(title: Int, detail: Int, button: Int, row: Int, t: String, d: String, label: String?, open: PendingIntent?, act: PendingIntent?) {
+            v.setTextViewText(title, t)
+            v.setTextViewText(detail, d)
+            v.setViewVisibility(detail, if (d.isEmpty()) View.GONE else View.VISIBLE)
+            v.setViewVisibility(button, if (label == null) View.GONE else View.VISIBLE)
+            if (label != null) v.setTextViewText(button, label)
+            if (act != null) v.setOnClickPendingIntent(button, act)
+            // Always set: a redraw keeps the tap from before otherwise.
+            v.setOnClickPendingIntent(row, if (off) openConnect(c, 50) else open ?: pending(c, 58, Intent(c, DashboardActivity::class.java), true))
+        }
+
+        // Supplements: the first time of day with something left. Yesterday's list is never shown as today's.
+        val due = if (st.suppDay == Time.isoDate(at.toLocalDate())) st.suppDue else emptyList()
+        val now = Today.supps(due, at.hour)
+        val supp = { t: String, d: String, label: String?, act: PendingIntent? ->
+            line(R.id.supp_title, R.id.supp_detail, R.id.supp_button, R.id.supp_row, t, d, label, suppPopup(c, 51), act)
+        }
+        when {
+            off -> supp("Supplements", "", null, null)
+            now != null && now.ready -> supp(
+                "${Supps.label(now.slot)} supplements · ${now.left.size} due", Today.names(now.left), if (now.left.size == 1) "Take" else "Take all",
+                pending(c, 52, Intent(c, ActionReceiver::class.java).setAction(ActionReceiver.TAKE_SUPPS).putExtra(ActionReceiver.SLOT, now.slot), false),
+            )
+            now != null -> supp("Next: ${Supps.label(now.slot).lowercase()} supplements", "from ${"%02d".format(Supps.fromHour(now.slot))}:00 · ${Today.names(now.left)}", null, null)
+            due.isNotEmpty() -> supp("Supplements", "All ${due.size} taken today", null, null)
+            else -> supp("Supplements", "Nothing due", null, null)
+        }
+
+        // The other line follows the day: in bed, the next check-in, then going to bed.
+        val next = { t: String, d: String, label: String?, open: PendingIntent?, act: PendingIntent? ->
+            line(R.id.next_title, R.id.next_detail, R.id.next_button, R.id.next_row, t, d, label, open, act)
+        }
+        val part = Today.checkIn(store.settings, st, at)
+        when {
+            off -> next("Check-in", "", null, null, null)
+            st.bedOpen != null -> {
+                val lights = Sleep.next(st, Time.nowSerial()) == Sleep.Next.LIGHTS
+                next(
+                    "In bed since ${Time.hm(Time.fromSerial(st.bedOpen))}", st.lightsOpen?.let { "lights out ${Time.hm(Time.fromSerial(it))}" } ?: "",
+                    if (lights) "Lights out" else "I'm up", sleepPopup(c, 53),
+                    if (lights) action(c, ActionReceiver.LIGHTS_OUT, 54) else checkIn(c, "morning", "up", 55),
+                )
+            }
+            part != null -> checkIn(c, part, null, 56).let { next("${CheckIns.label(part)} check-in", "Not done yet", "Check in", it, it) }
+            Today.bedtime(st, at) -> next("Bedtime", "Check-ins done", "Going to bed", sleepPopup(c, 53), checkIn(c, "evening", "bed", 57))
+            else -> next("Check-ins", "Nothing to answer now", null, null, null)
+        }
         return v
     }
 

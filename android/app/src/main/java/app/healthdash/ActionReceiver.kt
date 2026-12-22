@@ -12,6 +12,9 @@ class ActionReceiver : BroadcastReceiver() {
         const val START_FAST = "app.healthdash.START_FAST"
         const val GO_TO_BED = "app.healthdash.GO_TO_BED"
         const val LIGHTS_OUT = "app.healthdash.LIGHTS_OUT"
+        const val TAKE_SUPPS = "app.healthdash.TAKE_SUPPS"
+        /** Which time of day TAKE_SUPPS ticks. */
+        const val SLOT = "slot"
         const val GET_UP = "app.healthdash.GET_UP"
     }
 
@@ -38,6 +41,17 @@ class ActionReceiver : BroadcastReceiver() {
             LIGHTS_OUT -> {
                 repo.lightsOut()
                 Toast.makeText(context, "Lights out saved", Toast.LENGTH_SHORT).show()
+            }
+            TAKE_SUPPS -> {
+                val st = store.state
+                val slot = intent.getStringExtra(SLOT) ?: return
+                // Only what the widget showed today: a widget left over from yesterday ticks nothing.
+                val left = if (st.suppDay == Time.isoDate(java.time.LocalDate.now())) st.suppDue.filter { it.slot == slot && !it.taken } else emptyList()
+                if (left.isNotEmpty()) {
+                    repo.takeSupps(slot, left.map { it.name })
+                    context.getSystemService(android.app.NotificationManager::class.java).cancel(Reminders.id(Reminders.SUPPS))
+                    Toast.makeText(context, "${left.size} ticked. To change one, open Supplements in the dashboard.", Toast.LENGTH_LONG).show()
+                }
             }
             GET_UP -> {
                 repo.getUp()
