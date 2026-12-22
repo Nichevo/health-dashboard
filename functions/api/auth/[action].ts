@@ -1,4 +1,4 @@
-import { accessIdentity, b64urlBytes, type AccessEnv } from '../../../server/access';
+import { AccessUnavailable, accessIdentity, b64urlBytes, type AccessEnv } from '../../../server/access';
 
 // Cloudflare Pages Function: keeps you signed in to Google.
 //
@@ -22,7 +22,7 @@ import { accessIdentity, b64urlBytes, type AccessEnv } from '../../../server/acc
 //
 // POST /api/auth/exchange  { code }  -> { access_token, expires_in }  (sets the cookie)
 // POST /api/auth/token                -> { access_token, expires_in }  (401 if you need to sign in)
-// POST /api/auth/signout              -> {}                            (revokes and clears the cookie)
+// POST /api/auth/signout              -> {}                            (clears the cookie, this device only)
 // GET  /api/auth/login?back=#/...      -> 302 back into the app
 //   The app opens this page when its Cloudflare Access login has run out
 //   (Access answers the app's requests with a redirect to its login page,
@@ -123,7 +123,14 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
   const origin = request.headers.get('origin');
   if (request.headers.get('x-hd') !== '1' || (origin && origin !== new URL(request.url).origin)) return json({ error: 'forbidden' }, 403);
 
-  const who = await accessIdentity(request, env);
+  let who: string | null;
+  try {
+    who = await accessIdentity(request, env);
+  } catch (e) {
+    // The login couldn't be checked just now: a passing problem, not a refusal.
+    if (e instanceof AccessUnavailable) return json({ error: 'try_again', message: 'Could not check the dashboard login. Try again in a minute.' }, 503);
+    throw e;
+  }
   if (!who) return json({ error: 'access' }, 403);
 
   if (action === 'exchange') {
@@ -133,14 +140,17 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
     const { status, body } = await google({ code, client_id: clientId, client_secret: secret, redirect_uri: 'postmessage', grant_type: 'authorization_code' });
     if (status !== 200 || !body.access_token) return json({ error: body.error || 'exchange_failed', message: body.error_description }, 400);
     if (!(body.scope ?? '').split(' ').includes(SHEETS_SCOPE)) return json({ error: 'scope', message: 'Allow access to your Google Sheets to use the dashboard.' }, 400);
+    const answer = { access_token: body.access_token, expires_in: body.expires_in ?? 3600, scope: body.scope };
     if (!body.refresh_token) {
-      // Google only issues a refresh token when it shows the consent screen,
-      // and it skips that screen if you allowed this app before. Withdraw that
-      // earlier permission so the next tap shows it and we get one.
-      await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(body.access_token)}`, { method: 'POST' }).catch(() => {});
-      return json({ error: 'again', message: 'Tap Sign in once more to finish. Google will ask you to allow access again; that keeps you signed in from now on.' }, 409);
+      // Google issues a refresh token whenever it shows its consent screen,
+      // which the app's sign-in always asks for. If one is ever missing, the
+      // hour's token still works, and an earlier cookie keeps renewing. The
+      // permission is never withdrawn to force a new one: that would sign out
+      // every other device and the phone widgets.
+      const sealed = readCookie(request);
+      return json({ ...answer, kept: !!(sealed && (await open(secret, who, sealed))) });
     }
-    return json({ access_token: body.access_token, expires_in: body.expires_in ?? 3600, scope: body.scope }, 200, { 'set-cookie': setCookie(await seal(secret, who, body.refresh_token)) });
+    return json({ ...answer, kept: true }, 200, { 'set-cookie': setCookie(await seal(secret, who, body.refresh_token)) });
   }
 
   if (action === 'token') {
@@ -154,12 +164,9 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
     return json({ error: 'google', message: body.error_description || `Google answered ${status}` }, 502);
   }
 
-  if (action === 'signout') {
-    const sealed = readCookie(request);
-    const refresh = sealed ? await open(secret, who, sealed) : null;
-    if (refresh) await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(refresh)}`, { method: 'POST' }).catch(() => {});
-    return json({}, 200, { 'set-cookie': clearCookie });
-  }
+  // This device only. Revoking the token with Google would withdraw the whole
+  // permission and sign out every other device and the phone widgets.
+  if (action === 'signout') return json({}, 200, { 'set-cookie': clearCookie });
 
   return json({ error: 'not_found' }, 404);
 }

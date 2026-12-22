@@ -13,6 +13,8 @@ export interface LogEntry {
   targets?: Record<string, number>;
   /** Dumbbell weight used, written into the exercise's Weight cell. */
   kg?: Record<string, number>;
+  /** Fields and exercises you emptied on purpose: their cells are cleared. A blank that isn't listed here is left alone. */
+  clear?: string[];
 }
 
 export interface CellWrite {
@@ -72,8 +74,12 @@ export function planLogWrite(entry: LogEntry, cols: ResolvedColumns, existing: D
   for (const def of TRACKING_FIELDS) {
     if (!def.loggable) continue;
     const input = entry.fields[def.key];
-    if (input == null || input.trim() === '') continue;
+    if (input == null) continue;
     const current = existing?.f[def.key] ?? null;
+    if (input.trim() === '') {
+      if (entry.clear?.includes(def.key) && current != null) push(cols.fields[def.key], def.label, '', current);
+      continue;
+    }
     if (def.kind === 'number') {
       const n = parseNumber(input);
       if (n == null) skipped.push({ label: def.label, reason: 'not a number' });
@@ -89,7 +95,12 @@ export function planLogWrite(entry: LogEntry, cols: ResolvedColumns, existing: D
 
   for (const e of cols.exercises) {
     const input = entry.exercises[e.def.key];
-    if (input == null || input.trim() === '') continue;
+    if (input == null) continue;
+    if (input.trim() === '') {
+      const had = existing?.ex[e.def.key]?.actual ?? null;
+      if (entry.clear?.includes(e.def.key) && had != null) push(e.actual, e.def.label, '', had);
+      continue;
+    }
     const n = parseNumber(input);
     if (n == null) skipped.push({ label: e.def.label, reason: 'not a number' });
     else push(e.actual, e.def.label, n, existing?.ex[e.def.key]?.actual ?? null);

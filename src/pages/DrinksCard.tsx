@@ -159,7 +159,8 @@ export function DrinksCard({ model }: { model: Model }) {
   const today = todayIso();
   const rules = model.settings.drinks;
   const day = dayDrinks(model, today);
-  const [open, setOpen] = useState<'add' | Drink | null>(null);
+  // A drink is known by what it says, not by the object: a refresh makes new objects.
+  const [open, setOpen] = useState<string | null>(null);
   const [undo, setUndo] = useState<NewDrink | null>(null);
   useEffect(() => {
     if (!undo) return;
@@ -186,7 +187,13 @@ export function DrinksCard({ model }: { model: Model }) {
     setUndo(null);
     await drink({ kind: 'remove', drink: d }).catch(() => toast('Could not undo'));
   };
-  const list = [...day.list].reverse();
+  const seen = new Map<string, number>();
+  const list = day.list.map((d) => {
+    const says = `${d.time}|${d.name}|${d.ml}`;
+    const n = (seen.get(says) ?? 0) + 1;
+    seen.set(says, n);
+    return { d, id: `${says}|${n}` };
+  }).reverse();
   return (
     <div class="card stack" style={{ gap: '10px' }} id="drinks">
       <div class="between" style={{ alignItems: 'baseline' }}>
@@ -230,17 +237,17 @@ export function DrinksCard({ model }: { model: Model }) {
         <div>
           <div class="between small muted" style={{ fontWeight: 600, paddingBottom: '4px' }}><span>Today</span><span>tap one to change or remove it</span></div>
           <ul class="plain">
-            {list.map((d, i) => (
-              <li key={`${d.time}${d.name}${d.ml}${i}`} style={{ borderTop: '1px solid var(--grid)' }}>
-                {open !== d && (
-                  <button type="button" onClick={() => setOpen(d)} style={{ all: 'unset', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px', width: '100%', minHeight: '40px', fontSize: '14px' }}>
+            {list.map(({ d, id }) => (
+              <li key={id} style={{ borderTop: '1px solid var(--grid)' }}>
+                {open !== id && (
+                  <button type="button" onClick={() => setOpen(id)} style={{ all: 'unset', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px', width: '100%', minHeight: '40px', fontSize: '14px' }}>
                     <span class="muted" style={{ width: '44px', fontVariantNumeric: 'tabular-nums' }}>{d.time ?? '–'}</span>
                     <Dot name={d.name} />
                     <span style={{ flex: 1 }}>{d.name}{d.row === 0 ? <span class="small muted"> · saving</span> : ''}</span>
                     <b style={{ fontVariantNumeric: 'tabular-nums' }}>{d.ml} ml</b>
                   </button>
                 )}
-                {open === d && <DrinkForm model={model} start={d} title={`${d.name} at ${d.time ?? ''}`} onDone={() => setOpen(null)} />}
+                {open === id && <DrinkForm model={model} start={d} title={`${d.name} at ${d.time ?? ''}`} onDone={() => setOpen(null)} />}
               </li>
             ))}
           </ul>

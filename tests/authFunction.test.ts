@@ -1,5 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { onRequestPost } from '../functions/api/auth/[action]';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Loaded afresh for each test, so Access keys kept by one don't reach the next.
+let onRequestPost: typeof import('../functions/api/auth/[action]').onRequestPost;
+beforeEach(async () => {
+  vi.resetModules();
+  ({ onRequestPost } = await import('../functions/api/auth/[action]'));
+});
 
 // The sign-in server function, with Cloudflare Access and Google faked.
 
@@ -87,12 +93,25 @@ describe('sign-in server function', () => {
     expect(t.status).toBe(401);
   });
 
-  it('asks for one more tap when Google sends no refresh token', async () => {
+  it('never withdraws the permission with Google, which would sign out other devices', async () => {
     const { jwt, jwk } = await accessSetup();
     const calls = fakeFetch(jwk, () => ({ access_token: 'a1', scope: 'https://www.googleapis.com/auth/spreadsheets' }));
+    // No refresh token this time: the hour's token still works, and the app is told it isn't kept.
     const ex = await onRequestPost(req('exchange', jwt, { body: { code: 'c' } }));
-    expect(ex.status).toBe(409);
-    expect(calls.some((u) => u.startsWith('https://oauth2.googleapis.com/revoke'))).toBe(true);
+    expect(ex.status).toBe(200);
+    expect(await ex.json()).toMatchObject({ access_token: 'a1', kept: false });
+    expect(ex.headers.get('set-cookie')).toBeNull();
+    const out = await onRequestPost(req('signout', jwt));
+    expect(out.headers.get('set-cookie')).toMatch(/Max-Age=0/);
+    expect(calls.some((u) => u.includes('/revoke'))).toBe(false);
+  });
+
+  it("answers 'try again' rather than 'signed out' when the login can't be checked", async () => {
+    const { jwt } = await accessSetup();
+    vi.stubGlobal('fetch', async () => { throw new TypeError('network'); });
+    const r = await onRequestPost({ ...req('token', jwt), env: { ...env, ACCESS_TEAM_DOMAIN: TEAM } });
+    expect(r.status).toBe(503);
+    expect(r.headers.get('set-cookie')).toBeNull();
   });
 
   it('clears the cookie when Google says the sign-in has expired', async () => {

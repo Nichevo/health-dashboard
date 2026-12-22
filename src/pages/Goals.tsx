@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { useApp } from '../state';
-import { addDays, todayIso, weekStart } from '../data/dates';
+import { addDays, nowLocal, todayIso, weekStart } from '../data/dates';
 import type { Model } from '../data/store';
 import { IN_THE_WAY } from '../data/reviews';
 import { chosenGoals, focusOptions, goalStatus, weekGoal } from '../calc/goals';
@@ -64,7 +64,7 @@ export function SundayReview({ model }: { model: Model }) {
   const save = async () => {
     setBusy(true);
     try {
-      await saveReview({ week: week.from, period: '', saved: new Date().toISOString().slice(0, 16).replace('T', ' '), onTrack: `${onTrack} of ${goals.length}`, inTheWay, focus: own.trim() || focus, note: '' });
+      await saveReview({ week: week.from, period: '', saved: nowLocal(), onTrack: `${onTrack} of ${goals.length}`, inTheWay, focus: own.trim() || focus, note: '' });
       toast('Review saved');
       setEditing(false);
     } catch (e) {

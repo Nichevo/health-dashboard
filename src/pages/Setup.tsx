@@ -1,6 +1,6 @@
 import { Fragment } from 'preact';
 import { BUILT } from '../update';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { clientId, hasSignedInBefore } from '../google/auth';
 import { findHealthSheets, listSpreadsheets, type SheetFile } from '../google/drive';
@@ -11,23 +11,26 @@ import { clearLocalConfig } from '../data/local';
 import { todayIso } from '../data/dates';
 import { buildStatus } from '../calc/status';
 import { mergeDrinks, parseWaterExport, type ImportedDrink } from '../data/drinkImport';
+import { waitingCount } from '../data/store';
+import { useEdits } from './useEdits';
 
 export function SetupPage() {
   const app = useApp();
   const { config, setConfig, model, signedIn, signIn, signOut, loading, error, saveSettings, toast } = app;
   const [health, setHealth] = useState('');
   const [grocery, setGrocery] = useState('');
-  const [values, setValues] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
+  const sheetValues = useMemo<Record<string, string>>(() => {
     // A date saved from here becomes a real date cell, which reads back as a day
     // number; the date box needs yyyy-mm-dd or it shows empty (and saving again would clear it).
-    if (model) setValues(Object.fromEntries(SETTING_SPECS.map((s) => {
-      const v = model.settings.raw[s.key] ?? s.default ?? '';
+    return Object.fromEntries(SETTING_SPECS.map((s) => {
+      const v = model?.settings.raw[s.key] ?? s.default ?? '';
       return [s.key, s.kind === 'date' ? (settingDate(v) ?? v) : v];
-    })));
+    }));
   }, [model]);
+  const { edits, edit, saved } = useEdits<string>('settings', model?.snapshot.loadedAt ?? 0);
+  const values = { ...sheetValues, ...edits };
 
   const connect = async () => {
     const id = parseSheetId(health);
@@ -41,9 +44,13 @@ export function SetupPage() {
   };
 
   const save = async () => {
+    // Only what was changed here, so a setting changed elsewhere isn't put back.
+    const changed = Object.fromEntries(Object.entries(edits).filter(([k, v]) => v !== sheetValues[k]));
+    if (!Object.keys(changed).length) return toast('Nothing to save: no setting was changed.');
     setSaving(true);
     try {
-      await saveSettings(values);
+      await saveSettings(changed);
+      saved();
       toast('Settings saved to your sheet.');
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e));
@@ -52,7 +59,12 @@ export function SetupPage() {
     }
   };
 
+  const [unsent, setUnsent] = useState(0);
   const forget = async () => {
+    // Entries that haven't reached the sheet would be lost for good: ask first.
+    const waiting = await waitingCount();
+    if (waiting && !unsent) return setUnsent(waiting);
+    setUnsent(0);
     await signOut();
     clearLocalConfig();
     setConfig({});
@@ -98,7 +110,7 @@ export function SetupPage() {
                 {s.section !== SETTING_SPECS[i - 1]?.section && <h3 class="settings-section">{s.section}</h3>}
                 <label class="field">
                   {s.label}
-                  <input type={s.kind === 'date' ? 'date' : 'text'} inputMode={s.kind === 'number' ? 'decimal' : undefined} value={values[s.key] ?? ''} onInput={(e) => setValues({ ...values, [s.key]: (e.target as HTMLInputElement).value })} />
+                  <input type={s.kind === 'date' ? 'date' : 'text'} inputMode={s.kind === 'number' ? 'decimal' : undefined} value={values[s.key] ?? ''} onInput={(e) => edit({ [s.key]: (e.target as HTMLInputElement).value })} />
                   <span class="small muted">{s.note}</span>
                 </label>
               </Fragment>
@@ -142,7 +154,14 @@ export function SetupPage() {
               <div class="small muted">For the home-screen widgets and pull-down tiles. Install the Health Android app first; this sends it your dashboard's address and sheet, nothing else.</div>
             </div>
           )}
-          <button class="btn" onClick={forget}>Sign out and remove data from this device</button>
+          {unsent > 0 && (
+            <div class="alert" role="alert">
+              <b>{unsent} {unsent === 1 ? 'entry hasn\'t' : 'entries haven\'t'} reached your sheet yet</b>
+              <p>Signing out removes {unsent === 1 ? 'it' : 'them'} for good. To keep {unsent === 1 ? 'it' : 'them'}, go back online and refresh first.</p>
+            </div>
+          )}
+          <button class="btn" onClick={forget}>{unsent > 0 ? 'Sign out anyway' : 'Sign out and remove data from this device'}</button>
+          <div class="small muted">This device only. Your other devices and the phone widgets stay signed in.</div>
           <div class="small muted">App version: built {BUILT}</div>
         </div>
       )}

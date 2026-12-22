@@ -21,22 +21,23 @@ const ExplorePage = lazy(() => import('./pages/Explore').then((m) => m.ExplorePa
 const ReviewsPage = lazy(() => import('./pages/Reviews').then((m) => m.ReviewsPage));
 const TrendsPage = lazy(() => import('./pages/Trends').then((m) => m.TrendsPage));
 
-function useRoute(): string {
+/** The route, and how many times one was opened: the same shortcut twice in a row is two visits. */
+function useRoute(): { route: string; visit: number } {
   const read = () => location.hash.replace(/^#\/?/, '') || 'today';
-  const [route, setRoute] = useState(read);
+  const [at, setAt] = useState(() => ({ route: read(), visit: 0 }));
   useEffect(() => {
     const on = () => {
-      setRoute(read());
+      setAt((a) => ({ route: read(), visit: a.visit + 1 }));
       window.scrollTo(0, 0);
     };
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
-  return route;
+  return at;
 }
 
 function Router() {
-  const route = useRoute();
+  const { route, visit } = useRoute();
   const { config, toastMsg } = useApp();
   const [updateReady, setUpdateReady] = useState(false);
   useEffect(() => onUpdateReady(setUpdateReady), []);
@@ -50,7 +51,7 @@ function Router() {
   else if (section === 'exercise') page = <ExercisePage sub={rest[0]} arg={rest[1]} />;
   else if (section === 'insights') page = <InsightsPage />;
   else if (section === 'fast') page = <FastPage sub={rest[0]} arg={rest[1]} />;
-  else if (section === 'quick') page = <QuickPage sub={rest[0]} arg={rest[1]} />;
+  else if (section === 'quick') page = <QuickPage key={visit} sub={rest[0]} arg={rest[1]} />;
   else if (section === 'supplements') page = <SupplementsPage sub={rest[0]} rest={rest.slice(1)} />;
   else if (section === 'day') page = <DayPage date={rest[0]} />;
   else if (section === 'explore') page = <ExplorePage />;

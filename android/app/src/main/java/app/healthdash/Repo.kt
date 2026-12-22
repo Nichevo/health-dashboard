@@ -34,6 +34,9 @@ class Repo(private val context: Context) {
         fun isShort(start: Double, end: Double?, countAnyway: Boolean, shortH: Double) =
             end != null && !countAnyway && (end - start) * 24 < shortH
 
+        /** The sheet turned this one request down; trying it again as it is won't help. Sign-in, access and "too busy" answers are for the whole sync. */
+        fun refused(code: Int) = code in 400..499 && code !in setOf(401, 403, 408, 429)
+
         private fun norm(v: Any?) = (v?.toString() ?: "").trim().lowercase().replace(Regex("\\s+"), " ")
 
         /** Header row (first row) of a table, as name -> index. */
@@ -140,18 +143,40 @@ class Repo(private val context: Context) {
 
     private fun tabName(settings: Map<String, String>, key: String, default: String) = settings["tab.$key"]?.takeIf { it.isNotBlank() } ?: default
 
-    /** Sends queued taps, then reads the sheet and saves the new state. */
+    /**
+     * Sends queued taps, then reads the sheet and saves the new state. A tap
+     * the sheet refuses stays queued without holding up the others. A tap made
+     * while this was running goes too, so the state read back includes it.
+     */
     suspend fun sync(): State = syncLock.withLock {
         val s = sheets()
-        for (op in store.pending()) {
-            send(s, op)
-            store.dequeue(op)
-        }
-        refresh(s)
+        val stuck = mutableSetOf<String>()
+        fun waiting() = store.pending().filter { it.id !in stuck }
+        var state: State
+        var rounds = 0
+        do {
+            for (op in waiting()) {
+                try {
+                    send(s, op)
+                    store.dequeue(op)
+                } catch (e: Sheets.HttpError) {
+                    if (!refused(e.code)) throw e
+                    stuck += op.id
+                }
+            }
+            state = refresh(s)
+        } while (++rounds < 3 && waiting().isNotEmpty())
+        state
     }
 
     private suspend fun readSettings(s: Sheets): Map<String, String> {
-        val rows = runCatching { s.batchGet(listOf("${s.tab("Settings")}!A:B"), "FORMATTED_VALUE").first() }.getOrDefault(emptyList())
+        val rows = try {
+            s.batchGet(listOf("${s.tab(SETTINGS)}!A:B"), "FORMATTED_VALUE").first()
+        } catch (e: Sheets.HttpError) {
+            // No Settings tab yet. Anything else (no signal, too busy) must not
+            // put your reminders, quiet hours and goals back to the defaults.
+            if (e.code == 400) emptyList() else throw e
+        }
         val out = mutableMapOf<String, String>()
         for (r in rows) {
             val k = r.getOrNull(0)?.toString()?.trim().orEmpty()

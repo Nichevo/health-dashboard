@@ -39,7 +39,7 @@ export function ExercisePage({ sub, arg }: { sub?: string; arg?: string }) {
           </button>
         ))}
       </div>
-      {tab === 'session' && <Session model={model} />}
+      {tab === 'session' && <Session key={todayIso()} model={model} />}
       {tab === 'levels' && <Levels model={model} />}
       {tab === 'guide' && <Guide model={model} />}
     </div>
@@ -61,8 +61,11 @@ function Session({ model }: { model: Model }) {
   const had = (k: string) => recent && k in recent.v ? recent.v[k] : model.exercise.amounts.get(k)?.get(today)?.v ?? 0;
   // The weight to compare against: today's if one is logged, else the level's.
   const hadKg = (k: string) => recent && k in recent.kg ? recent.kg[k] : model.exercise.amounts.get(k)?.get(today)?.kg ?? model.exercise.levels.get(k)?.kg ?? null;
-  const [vals, setVals] = useState<Record<string, number>>(() => Object.fromEntries(cfgs.map((c) => [c.key, had(c.key)])));
-  const [kgs, setKgs] = useState<Record<string, number | null>>(() => Object.fromEntries(cfgs.map((c) => [c.key, hadKg(c.key)])));
+  // Only what you changed here is held, so amounts saved elsewhere since show up and aren't overwritten.
+  const [valEdits, setValEdits] = useState<Record<string, number>>({});
+  const [kgEdits, setKgEdits] = useState<Record<string, number | null>>({});
+  const vals: Record<string, number> = { ...Object.fromEntries(cfgs.map((c) => [c.key, had(c.key)])), ...valEdits };
+  const kgs: Record<string, number | null> = { ...Object.fromEntries(cfgs.map((c) => [c.key, hadKg(c.key)])), ...kgEdits };
   const [busy, setBusy] = useState(false);
   const week = weekStart(today);
   const strengthDays = new Set<IsoDate>();
@@ -107,6 +110,8 @@ function Session({ model }: { model: Model }) {
         v: Object.fromEntries(changed.map((c) => [c.key, Math.max(vals[c.key] ?? 0, BUILT_IN.includes(c.key) ? 0 : had(c.key))])),
         kg: Object.fromEntries(changed.map((c) => [c.key, kgs[c.key] ?? null])),
       });
+      setValEdits({});
+      setKgEdits((k) => Object.fromEntries(Object.entries(k).filter(([key]) => !changed.some((c) => c.key === key))));
       toast(queued ? 'Saved on this device; it goes to your sheet when you are back online' : 'Session saved');
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e));
@@ -141,16 +146,16 @@ function Session({ model }: { model: Model }) {
                 </div>
                 {info?.timed && <a class="btn small-btn" href={`#/exercise/timer/${c.key}`}>Timer</a>}
                 <div class="quick-row">
-                  <button class="btn" type="button" aria-label={`Less ${c.name}`} onClick={() => setVals({ ...vals, [c.key]: Math.max(0, r2(v - step)) })}>−</button>
+                  <button class="btn" type="button" aria-label={`Less ${c.name}`} onClick={() => setValEdits({ ...valEdits, [c.key]: Math.max(0, r2(v - step)) })}>−</button>
                   <div class={`quick-val${hit ? ' good' : ''}`}>{v}</div>
-                  <button class="btn" type="button" aria-label={`More ${c.name}`} onClick={() => setVals({ ...vals, [c.key]: v === 0 && lv ? lv.level : r2(v + step) })}>+</button>
+                  <button class="btn" type="button" aria-label={`More ${c.name}`} onClick={() => setValEdits({ ...valEdits, [c.key]: v === 0 && lv ? lv.level : r2(v + step) })}>+</button>
                 </div>
               </div>
               {c.weights.length > 0 ? (
                 <div class="ex-kg" role="group" aria-label={`${c.name} weight`}>
                   <span class="small muted">Weight</span>
-                  <button type="button" class="chip" aria-pressed={kgs[c.key] == null ? 'true' : 'false'} onClick={() => setKgs({ ...kgs, [c.key]: null })}>None</button>
-                  {c.weights.map((w) => <button key={w} type="button" class="chip" aria-pressed={kgs[c.key] === w ? 'true' : 'false'} onClick={() => setKgs({ ...kgs, [c.key]: w })}>{w} kg</button>)}
+                  <button type="button" class="chip" aria-pressed={kgs[c.key] == null ? 'true' : 'false'} onClick={() => setKgEdits({ ...kgEdits, [c.key]: null })}>None</button>
+                  {c.weights.map((w) => <button key={w} type="button" class="chip" aria-pressed={kgs[c.key] === w ? 'true' : 'false'} onClick={() => setKgEdits({ ...kgEdits, [c.key]: w })}>{w} kg</button>)}
                   <a class="chip ex-kg-add" href={`#/exercise/level/${c.key}`} aria-label={`Add a weight for ${c.name}`}>+</a>
                 </div>
               ) : !info?.timed && (

@@ -5,6 +5,13 @@ coverage/
 *.log
 .DS_Store
 
+# Compiled copies of the TypeScript sources: Vite would build these instead.
+/src/**/*.js
+/server/**/*.js
+/functions/**/*.js
+/tests/**/*.js
+*.tsbuildinfo
+
 # Local configuration and anything personal: never commit these.
 .env
 .env.*

@@ -167,4 +167,11 @@ class LogicTest {
         assertEquals(setOf("morning"), CheckIns.doneParts(rows, LocalDate.of(2026, 11, 22)))
         assertEquals(LocalDate.of(2026, 11, 21), CheckIns.dayFor(LocalDateTime.of(2026, 11, 22, 0, 30)))
     }
+
+    @Test
+    fun onlyARefusedTapIsSkipped() {
+        assertTrue(Repo.refused(400))
+        // Sign-in, access, timeouts and "too busy" stop the whole sync instead, so every tap stays queued.
+        for (code in listOf(401, 403, 408, 429, 500, 503)) assertTrue("$code", !Repo.refused(code))
+    }
 }

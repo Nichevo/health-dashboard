@@ -61,6 +61,12 @@ export function todayIso(now = new Date()): IsoDate {
   return `${y}-${m}-${d}`;
 }
 
+/** Now, by this device's clock: "2026-12-22 09:05". */
+export function nowLocal(now = new Date()): string {
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${todayIso(now)} ${two(now.getHours())}:${two(now.getMinutes())}`;
+}
+
 export function isIsoDate(s: unknown): boolean {
   return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 }

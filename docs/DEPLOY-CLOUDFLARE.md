@@ -80,7 +80,9 @@ How it stays private:
   client secret and tied to your Cloudflare Access login. Nothing is stored on
   Cloudflare.
 - The function only answers requests that passed Access, from the dashboard's
-  own pages. Signing out in the app revokes the token with Google.
+  own pages. Signing out in the app deletes the cookie on that
+  device only; to end access everywhere, remove the app under your Google
+  Account's third-party connections.
 
 Steps:
 1. Publish the Google OAuth app ("In production"), see
@@ -91,7 +93,10 @@ Steps:
 3. Make sure `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are set (section 5, step 3).
    They're required here, not optional.
 4. Zero Trust → Access → Applications → the dashboard → **Session duration:
-   1 month**, so the Access login doesn't expire every day.
+   1 month**, so the Access login doesn't expire every day. Also Zero Trust →
+   Access controls → Access settings → **Global session duration: 1 month**
+   (it is 24 hours unless changed), so renewing the dashboard's own login
+   doesn't ask for anything.
 5. Redeploy, open the app and tap **Sign in** once. Google shows its consent
    screen again; after that the app stays signed in.
 

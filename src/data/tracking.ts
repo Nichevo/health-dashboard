@@ -73,7 +73,7 @@ function readField(kind: FieldDef['kind'], v: unknown): Value {
   return String(v);
 }
 
-function readDate(v: unknown): IsoDate | null {
+export function readDate(v: unknown): IsoDate | null {
   if (typeof v === 'number' && v > 20000 && v < 80000) return serialToIso(v);
   if (isIsoDate(v)) return v as IsoDate;
   return null;
