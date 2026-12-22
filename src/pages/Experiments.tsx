@@ -6,7 +6,7 @@ import { suppHabitNames } from '../data/store';
 import { RULE_LABELS, type Rule } from '../data/tests';
 import { SCHEDULE_LABEL, newExperimentId, type Experiment, type Schedule } from '../data/experiments';
 import { tagsFrom } from '../data/checkins';
-import { OUTCOMES, sourceOptions } from '../calc/testEngine';
+import { OUTCOMES, sourceOptions, valueProblem } from '../calc/testEngine';
 import { habitOn, prepare } from '../calc/findings';
 import { endOf, planOn, progress, readExperiment, type ExperimentRead } from '../calc/experiments';
 import { pct, sizeText } from '../calc/effect';
@@ -187,6 +187,8 @@ export function ExperimentNew() {
   const preview = Array.from({ length: 14 }, (_, i) => addDays(f.start, i));
   const draft = { id: 'preview', start: f.start, weeks: Number(f.weeks) || 6, schedule: f.schedule };
   const save = async () => {
+    const wrong = valueProblem(rule, f.value);
+    if (wrong) return toast(wrong);
     const habitName = f.habitName.trim() || src?.label || f.source;
     setBusy(true);
     try {

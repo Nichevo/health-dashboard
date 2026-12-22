@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { addDays, todayIso } from '../data/dates';
 import { CATEGORIES, READ_WHEN_LABELS, RULE_LABELS, isArchived, newTestId, type ReadWhen, type Rule, type TestDef } from '../data/tests';
-import { COMING_OUTCOMES, OUTCOMES, VERDICT_LABEL, evaluate, matches, sourceOptions, type Result } from '../calc/testEngine';
+import { COMING_OUTCOMES, OUTCOMES, VERDICT_LABEL, evaluate, matches, sourceOptions, valueProblem, type Result } from '../calc/testEngine';
 import { StatusBar } from '../ui/StatusBar';
 import { LineChart } from '../ui/LineChart';
 import { shortDate, signed } from '../ui/format';
@@ -362,6 +362,8 @@ function NewTest() {
 
   const save = async () => {
     if (!f.name.trim()) return toast('Give the test a name.');
+    const wrong = valueProblem(rule, f.testValue) ?? (pair ? valueProblem(rule2, f.andValue) : null);
+    if (wrong) return toast(wrong);
     if (pair && activePairs >= MAX_ACTIVE_PAIRS) return toast(`${MAX_ACTIVE_PAIRS} combinations are already being watched. Archive one in Findings first.`);
     setSaving(true);
     try {

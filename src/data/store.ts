@@ -202,13 +202,15 @@ export function buildModel(snapshot: Snapshot): Model {
   const checkins = parseCheckIns(snapshot.checkinRows ?? []);
   mergeCheckIns(days, checkins);
   const byDate = new Map(days.map((d) => [d.date, d]));
+  const exLog = parseExLog(snapshot.exLogRows ?? []);
+  markAddedMoves(byDate, exLog);
   const exercise = buildExercise({
     days,
     oura: days.filter((d) => oura.byDate.has(d.date)).map((d) => ({ date: d.date, walkMin: typeof d.f['oura.walkMin'] === 'number' ? d.f['oura.walkMin'] as number : null, steps: oura.byDate.get(d.date)?.steps ?? null })),
     raw: settings.raw,
     strengthGoodDays: settings.strengthGoodDays,
     rows: parseLevels(snapshot.levelRows ?? []),
-    log: parseExLog(snapshot.exLogRows ?? []),
+    log: exLog,
     today: todayIso(),
   });
   return {
@@ -239,6 +241,14 @@ export function buildModel(snapshot: Snapshot): Model {
     sleepTaps,
     nights,
   };
+}
+
+/** Marks days with a move from the Exercise log, so they count as strength days. Rows with amount 0 only change the weight. */
+export function markAddedMoves(byDate: Map<IsoDate, DayRow>, log: ExLogRow[]): void {
+  for (const l of log) {
+    const d = byDate.get(l.date);
+    if (d && l.amount > 0) d.f['ex.added'] = 1;
+  }
 }
 
 const tagKey = (t: string) => `tag.${t.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`;

@@ -1,6 +1,6 @@
 import { addDays, todayIso, type IsoDate } from '../data/dates';
 import { DEFAULT_EXERCISES, TRACKING_FIELDS } from '../data/fields';
-import type { DayRow } from '../data/tracking';
+import { didStrength, type DayRow } from '../data/tracking';
 import type { Rule, TestDef } from '../data/tests';
 import { mean, stdev } from './stats';
 import { inflation } from './effect';
@@ -180,12 +180,19 @@ export function compareFilter(compare: string): { rule: Rule; value: string } | 
   return { rule, value: m[2] };
 }
 
+/** What's wrong with a rule's value, or null. An empty value would read as 0 and match every day. */
+export function valueProblem(rule: Rule | '', value: string): string | null {
+  if (rule === 'at_least' || rule === 'below') return value.trim() !== '' && Number.isFinite(Number(value)) ? null : 'Enter a number for the rule.';
+  if (rule === 'before_time' || rule === 'after_time') return toMinutes(value) != null ? null : 'Enter the time as HH:MM, e.g. 19:00.';
+  return null;
+}
+
 /** Is `day` a test day? null = can't tell (no data for the source that day). */
 export function matches(day: DayRow | undefined, source: string, rule: Rule | '', value: string): boolean | null {
   if (!day) return null;
   const [kind, key] = [source.slice(0, source.indexOf(':')), source.slice(source.indexOf(':') + 1)];
   if (kind === 'supp') return day.supps[key] ?? null;
-  if (kind === 'ex') return key === 'any' ? Object.values(day.ex).some((e) => (e.actual ?? 0) > 0) : (day.ex[key]?.actual ?? 0) > 0;
+  if (kind === 'ex') return key === 'any' ? didStrength(day) : (day.ex[key]?.actual ?? 0) > 0;
   // Day of the week: "dow:weekend" is Saturday and Sunday.
   if (kind === 'dow') return key === 'weekend' ? [0, 6].includes(new Date(`${day.date}T12:00:00Z`).getUTCDay()) : null;
   // Planned days: "days:<what>" with rule on_dates and a list of dates.

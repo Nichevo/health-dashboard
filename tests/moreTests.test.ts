@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { addDays } from '../src/data/dates';
 import type { DayRow } from '../src/data/tracking';
 import type { LifeEvent } from '../src/data/lifeEvents';
-import { matches } from '../src/calc/testEngine';
+import { matches, valueProblem } from '../src/calc/testEngine';
+import { didStrength } from '../src/data/tracking';
+import { markAddedMoves } from '../src/data/store';
 import { bestCutoff, cutoffs, findAll, kindOfKey, laggedSeries, moreHabits, prepare, readEventEffect, type Habit } from '../src/calc/findings';
 
 const TODAY = '2034-01-01';
@@ -24,6 +26,27 @@ describe('More habits', () => {
     expect(matches(d, 'ex:any', 'marked', '')).toBe(true);
     expect(matches(d, 'dow:weekend', 'marked', '')).toBe(true); // a Saturday
     expect(matches(day('2033-06-06', {}), 'dow:weekend', 'marked', '')).toBe(false);
+  });
+
+  it('counts a day with only an added move as a strength day', () => {
+    const m = mapOf([day('2033-06-04', {}), day('2033-06-05', {}), day('2033-06-06', {})]);
+    markAddedMoves(m, [
+      { date: '2033-06-04', exercise: 'wallsit', amount: 2, kg: null, row: 2 },
+      { date: '2033-06-05', exercise: 'wallsit', amount: 0, kg: 8, row: 3 }, // only the weight changed
+      { date: '2033-07-01', exercise: 'wallsit', amount: 2, kg: null, row: 4 }, // no Tracking row
+    ]);
+    expect([...m.values()].map(didStrength)).toEqual([true, false, false]);
+    expect(matches(m.get('2033-06-04'), 'ex:any', 'marked', '')).toBe(true);
+  });
+
+  it('asks for a value before a rule can be saved', () => {
+    expect(valueProblem('at_least', '')).toMatch(/number/);
+    expect(valueProblem('below', ' ')).toMatch(/number/);
+    expect(valueProblem('below', '1,500')).toMatch(/number/);
+    expect(valueProblem('at_least', '0')).toBeNull();
+    expect(valueProblem('before_time', '7pm')).toMatch(/HH:MM/);
+    expect(valueProblem('after_time', '19:00')).toBeNull();
+    expect(valueProblem('marked', '')).toBeNull();
   });
 
   it('sets bedtime, step and calorie cut-offs from your own last year', () => {

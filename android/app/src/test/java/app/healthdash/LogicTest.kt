@@ -144,10 +144,10 @@ class LogicTest {
     @Test
     fun checkInsMatchTheWebApp() {
         val items = CheckIns.items(null)
-        assertEquals(12, items.size)
+        assertEquals(13, items.size)
         val w = CheckIns.parseWhen(null)
         assertEquals(listOf("mood", "sleep_felt"), CheckIns.itemsFor(items, w, "morning").map { it.key })
-        assertEquals(listOf("headache"), CheckIns.itemsFor(items, w, "mid_morning").map { it.key })
+        assertEquals(listOf("headache", "allergy"), CheckIns.itemsFor(items, w, "mid_morning").map { it.key })
         assertEquals("Headache mid-morning", CheckIns.header(items.first { it.key == "headache" }, "mid_morning"))
         assertEquals("Mid-morning time", CheckIns.timeHeader("mid_morning"))
         assertEquals("Wake up", CheckIns.label("morning"))

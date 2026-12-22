@@ -26,6 +26,7 @@ object CheckIns {
         Item("aches", "Aches", 1, 5, "None", "Sore"),
         Item("libido", "Libido", 1, 5, "Low", "High"),
         Item("headache", "Headache", 1, 5, "None", "Bad"),
+        Item("allergy", "Allergy", 0, 3, "None", "Bad"),
     )
 
     const val DEFAULT_WHEN = "Sleep felt: wake up; Mood: wake up + evening; Headache: mid-morning; Allergy: mid-morning; Stool: midday; Day tags: evening; Everything else: evening"
