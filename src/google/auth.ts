@@ -29,6 +29,9 @@ interface TokenResponse {
   access_token?: string;
   expires_in?: number;
   scope?: string;
+  /** From the dashboard's server: when its login and the Google sign-in run out, in seconds. */
+  login_until?: number;
+  google_until?: number;
   error?: string;
   error_description?: string;
 }
@@ -223,6 +226,27 @@ async function post(path: string, body?: unknown): Promise<Response | null> {
   }
 }
 
+const ENDS_KEY = 'hd.loginEnds';
+
+/** When the logins behind the app run out (ms), as the server last said. `google` is set only when Google put an end on it. */
+export interface LoginEnds { dashboard: number; google?: number }
+
+export function loginEnds(): LoginEnds | null {
+  try {
+    const e = JSON.parse(localStorage.getItem(ENDS_KEY) ?? 'null') as LoginEnds | null;
+    return e && typeof e.dashboard === 'number' ? e : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `fresh` is a new Google sign-in: an end noted for the old one no longer counts. */
+function keepEnds(r: TokenResponse, fresh = false): void {
+  if (!r.login_until) return;
+  const google = r.google_until ? r.google_until * 1000 : fresh ? undefined : loginEnds()?.google;
+  try { localStorage.setItem(ENDS_KEY, JSON.stringify({ dashboard: r.login_until * 1000, ...(google ? { google } : {}) })); } catch { /* storage unavailable */ }
+}
+
 function keepFrom(r: TokenResponse): string {
   keep({ value: r.access_token!, expiresAt: Date.now() + (r.expires_in ?? 3600) * 1000, scope: r.scope });
   flag(SIGNED_IN_FLAG, true);
@@ -305,6 +329,7 @@ function renew(): Promise<string | null> {
     const r = (await res.json().catch(() => ({}))) as TokenResponse;
     if (!res.ok || !r.access_token) { unreachable = true; return null; }
     server = 'on';
+    keepEnds(r);
     return keepFrom(r);
   })().finally(() => { renewing = null; });
   return renewing;
@@ -350,6 +375,7 @@ async function codeSignIn(): Promise<string> {
   }
   server = 'on';
   flag(KEPT_FLAG, body.kept !== false);
+  keepEnds(body, true);
   return keepFrom(body);
 }
 
@@ -479,4 +505,5 @@ export function signOut(): void {
   keep(null);
   flag(KEPT_FLAG, false);
   flag(SIGNED_IN_FLAG, false);
+  try { localStorage.removeItem(ENDS_KEY); } catch { /* storage unavailable */ }
 }

@@ -58,7 +58,7 @@ export function ruleLabel(r: Rule): string {
 export function parseSlots(timing: string): { slots: Slot[]; withFood: boolean } {
   const t = timing.toLowerCase().replace(/_/g, ' ');
   const slots: Slot[] = [];
-  if (/fast/.test(t)) slots.push('fasting');
+  if (/fast/.test(t.replace(/breakfast/g, ''))) slots.push('fasting');
   else {
     if (/\bam\b|morning|breakfast/.test(t)) slots.push('am');
     if (/lunch|midday|noon/.test(t)) slots.push('lunch');

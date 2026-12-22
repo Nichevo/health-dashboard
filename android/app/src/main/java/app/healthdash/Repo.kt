@@ -19,7 +19,6 @@ class Repo(private val context: Context) {
         val FAST_COLUMNS = listOf("Started", "Ended", "Hours", "Target (h)", "Broke with", "Note", "Source", "Check", "Leave out")
         const val TRACKING = "Tracking"
         const val SETTINGS = "Settings"
-        const val SUPP_LOG = "Supplement log"
         private const val ONE_MINUTE = 1.0 / 1440
 
         /** One sync at a time in this app, so a queued tap is never sent twice. */
@@ -191,7 +190,7 @@ class Repo(private val context: Context) {
         val settings = readSettings(s)
         val fastsTab = tabName(settings, "fasts", "Fasts")
         val drinksTab = tabName(settings, "drinks", "My Water")
-        val suppTab = tabName(settings, "supplement_log", SUPP_LOG)
+        val suppTab = tabName(settings, "supplement_log", Supps.LOG_TAB)
         val sleepTab = tabName(settings, "sleep_times", Sleep.TAB)
         val checkTab = tabName(settings, "checkins", CheckIns.TAB)
         val titles = s.titles()
@@ -223,6 +222,8 @@ class Repo(private val context: Context) {
                 checkDone = CheckIns.doneParts(head + row, checkDay)
             }
         }
+        // Which supplements are due takes reading a few more tabs, so only when the Today widget is there to show it.
+        val suppDue = if (Widgets.hasToday(context)) loadSupps(s, settings, titles, today).data.due(today) else emptyList()
         val openNight = Sleep.open(nights, Time.nowSerial())
         val lastNight = Sleep.last(nights)
 
@@ -257,6 +258,7 @@ class Repo(private val context: Context) {
             waterMl = rules.waterMl,
             suppDay = Time.isoDate(today),
             suppTimes = suppTimes,
+            suppDue = suppDue,
             needsSignIn = false,
             loadedAt = System.currentTimeMillis(),
         )
@@ -320,6 +322,7 @@ class Repo(private val context: Context) {
             }
             is Op.Sleep -> sendSleep(s, settings, op)
             is Op.CheckIn -> sendCheckIn(s, settings, op)
+            is Op.Supps -> sendSupps(s, settings, op)
             is Op.Setting -> {
                 // Settings rows are: key | value | note.
                 ensureTab(s, SETTINGS, listOf("Key", "Value", "Note"))
@@ -330,6 +333,69 @@ class Repo(private val context: Context) {
                 else s.append("${s.tab(SETTINGS)}!A:C", listOf(listOf(op.key, value, "Phone reminders")))
             }
         }
+    }
+
+    private class SuppSheet(val data: Supps.Data, val trackingRow: Int?, val logHead: List<String>)
+
+    /** Reads what's needed to say which supplements are due on `date` and what a tick writes. */
+    private suspend fun loadSupps(s: Sheets, settings: Map<String, String>, titles: List<String>, date: LocalDate): SuppSheet {
+        val tracking = tabName(settings, "tracking", TRACKING)
+        val want = listOf(
+            tabName(settings, "plan", Supps.PLAN_TAB) to "A1:Z200",
+            tabName(settings, "supplement_list", Supps.LIST_TAB) to "A:I",
+            tabName(settings, "supplement_log", Supps.LOG_TAB) to "A:K",
+            tabName(settings, "supplement_bottles", Supps.BOTTLE_TAB) to "A:N",
+            tracking to "1:6",
+            tracking to "A:A",
+        )
+        val there = want.filter { it.first in titles }
+        val got = if (there.isEmpty()) emptyList() else s.batchGet(there.map { (t, r) -> "${s.tab(t)}!$r" })
+        fun rows(i: Int) = there.indexOf(want[i]).let { if (it < 0) emptyList() else got[it] }
+        val columns = Supps.columns(rows(4), settings["supplement_group"]?.takeIf { it.isNotBlank() } ?: "Vits")
+        val from = date.minusDays(Supps.DAYS_BACK)
+        val dated = rows(5).mapIndexedNotNull { i, r -> Time.parseDate(r.getOrNull(0))?.takeIf { it in from..date }?.let { i + 1 to it } }
+        val xDays = mutableMapOf<Int, MutableSet<LocalDate>>()
+        if (columns.isNotEmpty() && dated.isNotEmpty()) {
+            val first = dated.first().first
+            val left = columns.minOf { it.second }
+            val x = s.batchGet(listOf("${s.tab(tracking)}!${Sheets.columnLetter(left)}$first:${Sheets.columnLetter(columns.maxOf { it.second })}${dated.last().first}")).first()
+            for ((row, day) in dated) for ((_, col) in columns) {
+                if (Supps.ticked(x.getOrNull(row - first)?.getOrNull(col - left))) xDays.getOrPut(col) { mutableSetOf() } += day
+            }
+        }
+        val data = Supps.Data(Supps.parsePlan(rows(0)), Supps.parseList(rows(1)), Supps.parseLog(rows(2)), Supps.parseBottles(rows(3)), columns, xDays, date)
+        return SuppSheet(data, dated.lastOrNull { it.second == date }?.first, rows(2).firstOrNull().orEmpty().map { norm(it) })
+    }
+
+    /** Ticks supplements: rows in the Supplement log and an x in Tracking, as the web app does. */
+    private suspend fun sendSupps(s: Sheets, settings: Map<String, String>, op: Op.Supps) {
+        val tab = tabName(settings, "supplement_log", Supps.LOG_TAB)
+        ensureTab(s, tab, Supps.LOG_COLUMNS)
+        val sheet = loadSupps(s, settings, s.titles(), LocalDate.parse(op.date))
+        val w = sheet.data.writes(op.names, op.slot, LocalDate.parse(op.date), op.time)
+        val updates = w.rows.map { (row, cells) -> "${s.tab(tab)}!A$row:K$row" to listOf(cells) }.toMutableList()
+        // Logs from before bottles existed have no Bottle header yet.
+        if (sheet.logHead.isNotEmpty() && "bottle" !in sheet.logHead) updates += "${s.tab(tab)}!K1" to listOf(listOf<Any?>("Bottle"))
+        val tracking = tabName(settings, "tracking", TRACKING)
+        if (w.marks.isNotEmpty()) {
+            val row = sheet.trackingRow ?: Sheets.rowOf(s.append("${s.tab(tracking)}!A:A", listOf(listOf(op.date))))
+            if (row != null) updates += w.marks.map { "${s.tab(tracking)}!${Sheets.columnLetter(it)}$row" to listOf(listOf<Any?>("x")) }
+        }
+        // Log rows go first: if this stops half way, the next try sees them, adds none twice and fills in the marks.
+        if (w.appends.isNotEmpty()) s.append("${s.tab(tab)}!A:K", w.appends)
+        s.update(updates)
+    }
+
+    fun takeSupps(slot: String, names: List<String>, at: LocalDateTime = LocalDateTime.now()) {
+        if (names.isEmpty()) return
+        val today = Time.isoDate(at.toLocalDate())
+        store.enqueue(Op.Supps(Op.newId(), today, Time.hm(at), slot, names))
+        val st = store.state
+        if (st.suppDay != today) return
+        store.state = st.copy(
+            suppDue = st.suppDue.map { if (it.slot == slot && it.name in names) it.copy(taken = true) else it },
+            suppTimes = (st.suppTimes + (at.hour * 60 + at.minute)).sorted(),
+        )
     }
 
     /** Writes one part of a day's check-in into its row, adding any missing columns at the end (as the web app does). */

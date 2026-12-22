@@ -8,7 +8,7 @@ const KEEP_MS = 12 * 60 * 60_000;
 
 /** The app actions that can be kept: their arguments are plain data. */
 export interface KeptSave {
-  name: 'saveSettings' | 'addTest' | 'addTests' | 'setTestStatus' | 'addLabs' | 'saveCheckIn' | 'addExLog' | 'saveExperiment' | 'saveReview'
+  name: 'saveSettings' | 'addTest' | 'addTests' | 'setTestStatus' | 'addLabs' | 'addExLog' | 'saveExperiment' | 'saveReview'
     | 'addLifeEvent' | 'endLifeEvent' | 'saveSleepTap' | 'saveSuppSettings' | 'saveBottle' | 'finishBottle' | 'saveFast';
   args: unknown[];
   at: number;

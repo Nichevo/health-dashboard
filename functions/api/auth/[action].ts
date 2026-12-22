@@ -1,4 +1,4 @@
-import { AccessUnavailable, accessIdentity, b64urlBytes, type AccessEnv } from '../../../server/access';
+import { AccessUnavailable, accessSession, b64urlBytes, type AccessEnv, type AccessSession } from '../../../server/access';
 
 // Cloudflare Pages Function: keeps you signed in to Google.
 //
@@ -20,8 +20,8 @@ import { AccessUnavailable, accessIdentity, b64urlBytes, type AccessEnv } from '
 //   or the repo. Without it these routes answer 501 and the app falls back to
 //   the old hourly sign-in.
 //
-// POST /api/auth/exchange  { code }  -> { access_token, expires_in }  (sets the cookie)
-// POST /api/auth/token                -> { access_token, expires_in }  (401 if you need to sign in)
+// POST /api/auth/exchange  { code }  -> { access_token, expires_in, login_until, google_until? }  (sets the cookie)
+// POST /api/auth/token                -> { access_token, expires_in, login_until, google_until? }  (401 if you need to sign in)
 // POST /api/auth/signout              -> {}                            (clears the cookie, this device only)
 // GET  /api/auth/login?back=#/...      -> 302 back into the app
 //   The app opens this page when its Cloudflare Access login has run out
@@ -101,7 +101,7 @@ async function open(secret: string, who: string, sealed: string): Promise<string
 
 // ---------- Google ----------
 
-interface GoogleToken { access_token?: string; expires_in?: number; refresh_token?: string; scope?: string; error?: string; error_description?: string }
+interface GoogleToken { access_token?: string; expires_in?: number; refresh_token?: string; /** Only when the sign-in has an end, e.g. 7 days in Testing mode. */ refresh_token_expires_in?: number; scope?: string; error?: string; error_description?: string }
 
 async function google(form: Record<string, string>): Promise<{ status: number; body: GoogleToken }> {
   const res = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form) });
@@ -123,15 +123,21 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
   const origin = request.headers.get('origin');
   if (request.headers.get('x-hd') !== '1' || (origin && origin !== new URL(request.url).origin)) return json({ error: 'forbidden' }, 403);
 
-  let who: string | null;
+  let session: AccessSession | null;
   try {
-    who = await accessIdentity(request, env);
+    session = await accessSession(request, env);
   } catch (e) {
     // The login couldn't be checked just now: a passing problem, not a refusal.
     if (e instanceof AccessUnavailable) return json({ error: 'try_again', message: 'Could not check the dashboard login. Try again in a minute.' }, 503);
     throw e;
   }
-  if (!who) return json({ error: 'access' }, 403);
+  if (!session) return json({ error: 'access' }, 403);
+  const { who } = session;
+  /** When the two logins run out, for the Status page. */
+  const ends = (g: GoogleToken) => ({
+    login_until: session.until,
+    ...(g.refresh_token_expires_in ? { google_until: Math.floor(Date.now() / 1000) + g.refresh_token_expires_in } : {}),
+  });
 
   if (action === 'exchange') {
     let code = '';
@@ -140,7 +146,7 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
     const { status, body } = await google({ code, client_id: clientId, client_secret: secret, redirect_uri: 'postmessage', grant_type: 'authorization_code' });
     if (status !== 200 || !body.access_token) return json({ error: body.error || 'exchange_failed', message: body.error_description }, 400);
     if (!(body.scope ?? '').split(' ').includes(SHEETS_SCOPE)) return json({ error: 'scope', message: 'Allow access to your Google Sheets to use the dashboard.' }, 400);
-    const answer = { access_token: body.access_token, expires_in: body.expires_in ?? 3600, scope: body.scope };
+    const answer = { access_token: body.access_token, expires_in: body.expires_in ?? 3600, scope: body.scope, ...ends(body) };
     if (!body.refresh_token) {
       // Google issues a refresh token whenever it shows its consent screen,
       // which the app's sign-in always asks for. If one is ever missing, the
@@ -158,7 +164,7 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
     const refresh = sealed ? await open(secret, who, sealed) : null;
     if (!refresh) return json({ error: 'sign_in' }, 401, sealed ? { 'set-cookie': clearCookie } : {});
     const { status, body } = await google({ refresh_token: refresh, client_id: clientId, client_secret: secret, grant_type: 'refresh_token' });
-    if (status === 200 && body.access_token) return json({ access_token: body.access_token, expires_in: body.expires_in ?? 3600, scope: body.scope });
+    if (status === 200 && body.access_token) return json({ access_token: body.access_token, expires_in: body.expires_in ?? 3600, scope: body.scope, ...ends(body) });
     // Revoked, expired (e.g. 7 days in Testing mode) or the password changed.
     if (body.error === 'invalid_grant') return json({ error: 'sign_in' }, 401, { 'set-cookie': clearCookie });
     return json({ error: 'google', message: body.error_description || `Google answered ${status}` }, 502);

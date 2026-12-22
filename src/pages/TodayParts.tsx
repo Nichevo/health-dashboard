@@ -3,6 +3,7 @@ import { useApp } from '../state';
 import { todayIso } from '../data/dates';
 import type { Model } from '../data/store';
 import { WHEN_FROM, WHEN_LABEL, doneCount, headsUp, todayTodo, type TodoItem, type TodoWhen } from '../calc/today';
+import { bodySignals } from '../calc/bodySignals';
 import { CheckInForm } from './CheckIn';
 import { SuppNowList } from './Supplements';
 import { MiniFast } from './Fast';
@@ -99,6 +100,26 @@ export function TodoCard({ model }: { model: Model }) {
         );
       })}
     </div>
+  );
+}
+
+/** Last night's body signals in one line: how many are in your usual range, and which aren't. */
+export function BodySignalsCard({ model }: { model: Model }) {
+  const today = todayIso();
+  const b = bodySignals(model.oura.days, today);
+  if (!b) return null;
+  const inside = b.signals.length - b.outside.length;
+  return (
+    <a class="card between body-signals" href={`#/day/${b.date}`} style={{ color: 'inherit' }}>
+      <span style={{ minWidth: 0 }}>
+        <b>{b.outside.length ? `${inside} of ${b.signals.length} body signals in your usual range` : `All ${b.signals.length} body signals in your usual range`}</b>
+        <span class="small muted" style={{ display: 'block' }}>
+          {b.date === today ? 'Last night' : 'The night before last'}
+          {b.outside.map((s) => <span key={s.label}> · <span class={s.good ? 'good' : 'warn-ink'}>{s.label} {s.text}</span> ({s.where === 'low' ? 'low' : 'high'} for you, usual {s.usual})</span>)}
+        </span>
+      </span>
+      <span aria-hidden="true">›</span>
+    </a>
   );
 }
 

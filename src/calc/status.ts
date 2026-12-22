@@ -32,6 +32,34 @@ export interface Status {
   toDo: number;
 }
 
+/** The logins behind the app, from when each runs out (ms). Null: nothing noted yet. */
+export function loginRows(ends: { dashboard: number; google?: number } | null, now: number): StatusRow[] {
+  const left = (t: number) => {
+    const d = Math.floor((t - now) / 86_400_000);
+    return t <= now ? 'Run out' : d < 1 ? 'Under a day' : plural(d, 'day');
+  };
+  const until = (t: number) => new Date(t).toLocaleDateString('en-NZ', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  const dash: StatusRow = ends
+    ? {
+      key: 'dashboard', label: 'Dashboard login', how: 'Cloudflare · renewed by the app when it runs out',
+      level: ends.dashboard - now < 3 * 86_400_000 ? 'due' : 'ok', value: left(ends.dashboard), sub: `until ${until(ends.dashboard)}`,
+    }
+    : { key: 'dashboard', label: 'Dashboard login', how: 'Cloudflare · renewed by the app when it runs out', level: 'info', value: 'Not known yet', sub: 'shows within an hour' };
+  const google: StatusRow = ends?.google
+    ? { key: 'google', label: 'Google sign-in', how: 'Google has put an end on it: publish the app under Google Auth Platform › Audience, then sign in again', level: 'late', value: left(ends.google), sub: `until ${until(ends.google)}` }
+    : { key: 'google', label: 'Google sign-in', how: ends ? "Kept on this device, encrypted. Google hasn't given an end date" : 'Kept on this device, encrypted', level: ends ? 'ok' : 'info', value: ends ? 'Kept' : 'Not known yet' };
+  return [dash, google];
+}
+
+/** The daily Dropbox backup on this device. */
+export function backupRow(s: { day?: IsoDate; error?: string } | null, today: IsoDate): StatusRow {
+  const base = { key: 'backup', label: 'Backup of your sheet', href: '#/setup' };
+  if (!s) return { ...base, how: 'Dropbox · set it up in Settings', level: 'info', value: 'Off' };
+  const age = s.day ? daysBetween(s.day, today) : null;
+  const level: Level = !s.error && age != null && age <= 1 ? 'ok' : age != null && age < 4 ? 'due' : 'late';
+  return { ...base, how: 'Dropbox · daily, when the dashboard is opened', level, value: age == null ? 'None yet' : age === 0 ? 'Today' : age === 1 ? 'Yesterday' : `${age} days ago`, sub: s.error };
+}
+
 type Days = DayRow[];
 
 /** Latest date on or before today where the test holds. */

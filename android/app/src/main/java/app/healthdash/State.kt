@@ -40,6 +40,8 @@ data class State(
     /** ISO date of `suppTimes`: when supplements were ticked that day (minutes of the day). */
     val suppDay: String = "",
     val suppTimes: List<Int> = emptyList(),
+    /** Supplements due on `suppDay`, for the Today widget (empty when it isn't on the home screen). */
+    val suppDue: List<SuppDue> = emptyList(),
     /** Set when Google needs you to sign in again on the phone. */
     val needsSignIn: Boolean = false,
     /** When the sheet was last read (epoch ms). */
@@ -73,6 +75,7 @@ data class State(
         .put("waterMl", waterMl)
         .put("suppDay", suppDay)
         .put("suppTimes", org.json.JSONArray(suppTimes))
+        .put("suppDue", org.json.JSONArray(suppDue.map { org.json.JSONArray().put(it.slot).put(it.name).put(it.amount).put(it.taken) }))
         .put("needsSignIn", needsSignIn)
         .put("loadedAt", loadedAt)
 
@@ -103,6 +106,7 @@ data class State(
             waterMl = o.optInt("waterMl", 300),
             suppDay = o.optString("suppDay"),
             suppTimes = o.optJSONArray("suppTimes")?.let { a -> (0 until a.length()).map { a.getInt(it) } } ?: emptyList(),
+            suppDue = o.optJSONArray("suppDue")?.let { a -> (0 until a.length()).map { a.getJSONArray(it).let { d -> SuppDue(d.getString(0), d.getString(1), d.getString(2), d.getBoolean(3)) } } } ?: emptyList(),
             needsSignIn = o.optBoolean("needsSignIn"),
             loadedAt = o.optLong("loadedAt"),
         )

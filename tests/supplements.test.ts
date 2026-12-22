@@ -60,6 +60,7 @@ describe('Rules and slots', () => {
     expect(parseSlots('AM_With Food')).toEqual({ slots: ['am'], withFood: true });
     expect(parseSlots('AM/PM (Split)').slots).toEqual(['am', 'bed']);
     expect(parseSlots('When Fasting').slots).toEqual(['fasting']);
+    expect(parseSlots('With breakfast').slots).toEqual(['am']);
     expect(parseSlots('').slots).toEqual(['any']);
   });
 });

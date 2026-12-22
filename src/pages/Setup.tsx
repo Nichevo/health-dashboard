@@ -13,6 +13,7 @@ import { buildStatus } from '../calc/status';
 import { mergeDrinks, parseWaterExport, type ImportedDrink } from '../data/drinkImport';
 import { waitingCount } from '../data/store';
 import { useEdits } from './useEdits';
+import { BackupCard } from './Backup';
 
 export function SetupPage() {
   const app = useApp();
@@ -121,6 +122,8 @@ export function SetupPage() {
       )}
 
       {model && <DrinkImport />}
+
+      {model && <BackupCard />}
 
       {model && (
         <div class="card stack">

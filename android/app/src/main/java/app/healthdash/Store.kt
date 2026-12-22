@@ -96,6 +96,9 @@ sealed class Op(val id: String) {
     /** One part ("morning", "midday", "evening") of a day's check-in; answers by sheet column. */
     class CheckIn(id: String, val date: String, val part: String, val time: String, val answers: Map<String, Int>) : Op(id)
 
+    /** Supplements taken at one time of day; amounts and bottles are worked out when it's sent. */
+    class Supps(id: String, val date: String, val time: String, val slot: String, val names: List<String>) : Op(id)
+
     fun toJson(): JSONObject = JSONObject().put("id", id).apply {
         when (val o = this@Op) {
             is Drink -> put("kind", "drink").put("at", o.at).put("name", o.name).put("ml", o.ml)
@@ -103,6 +106,7 @@ sealed class Op(val id: String) {
             is FastEnd -> put("kind", "fastEnd").put("start", o.start).put("at", o.at).put("brokeWith", o.brokeWith).put("target", o.target ?: JSONObject.NULL)
             is Setting -> put("kind", "setting").put("key", o.key).put("value", o.value)
             is CheckIn -> put("kind", "checkin").put("date", o.date).put("part", o.part).put("time", o.time).put("answers", JSONObject(o.answers))
+            is Supps -> put("kind", "supps").put("date", o.date).put("time", o.time).put("slot", o.slot).put("names", JSONArray(o.names))
             is Sleep -> put("kind", "sleep").put("sleep", o.kind).put("bed", o.bed ?: JSONObject.NULL).put("at", o.at)
         }
     }
@@ -119,6 +123,7 @@ sealed class Op(val id: String) {
                 "fastEnd" -> FastEnd(id, o.getDouble("start"), o.getDouble("at"), o.optString("brokeWith", "Food"), target)
                 "setting" -> Setting(id, o.getString("key"), o.getString("value"))
                 "checkin" -> CheckIn(id, o.getString("date"), o.getString("part"), o.getString("time"), o.getJSONObject("answers").let { a -> a.keys().asSequence().associateWith { a.getInt(it) } })
+                "supps" -> Supps(id, o.getString("date"), o.getString("time"), o.getString("slot"), o.getJSONArray("names").let { a -> (0 until a.length()).map { a.getString(it) } })
                 "sleep" -> Sleep(id, o.getString("sleep"), if (o.isNull("bed")) null else o.optDouble("bed"), o.getDouble("at"))
                 else -> null
             }
