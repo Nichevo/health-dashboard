@@ -1,24 +1,18 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useApp } from '../state';
-import { AllowanceUsed, LoginEnded, NotSetUp, allowanceResets, readOverview, resetTime, run, stillToCopy, type Cell, type Overview, type Step, type TabResult, type TabState } from '../data/database';
+import { AllowanceUsed, LoginEnded, NotSetUp, allowanceResets, readOverview, resetTime, run, stillToCopy, type Overview, type Step, type TabResult, type TabState } from '../data/database';
 import { dayShare } from '../calc/status';
 import { formatShort } from '../data/dates';
+import { BackupsCard, Differences, Progress, PutBackCard, num, rowsOf, when } from './DatabaseBackups';
 import { BULK, FREE, type Usage } from '../../server/limits';
 
 // Settings › Your own database: copies the sheet into the dashboard's own
 // database and checks that the two match. The sheet stays the master.
 
-const num = (n: number) => n.toLocaleString('en-NZ');
-const when = (iso: string) => new Date(iso).toLocaleString('en-NZ', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 const share = (n: number, of: number) => (n > 0 && n / of < 0.01 ? 'under 1%' : `${Math.round((n / of) * 100)}%`);
-const shown = (c: Cell) => (c === '' ? 'blank' : typeof c === 'string' && c.length > 40 ? `${c.slice(0, 40)}…` : String(c));
 /** When the free allowance starts again, e.g. "1:00 pm on Thursday". */
 const resetsOn = () => `${resetTime()} on ${allowanceResets().toLocaleDateString('en-NZ', { weekday: 'long' })}`;
 const used = (u: Usage) => `${num(u.written)} rows written (${share(u.written, FREE.written)} of the free ${num(FREE.written)}) and ${num(u.read)} read (${share(u.read, FREE.read)} of ${num(FREE.read)})`;
-
-const rowsOf = (n: number) => `${num(n)} ${n === 1 ? 'row' : 'rows'}`;
-
-const DOING: Record<Step['doing'], string> = { reading: 'Reading', copying: 'Copying', checking: 'Checking' };
 
 export function DatabasePage() {
   const { config, signedIn, toast } = useApp();
@@ -117,8 +111,7 @@ export function DatabasePage() {
             <div class="small muted">Copies every tab, then reads it all back and compares each cell. Only rows that changed since last time are sent. The first copy is the big one and may need a second day.</div>
             {step ? (
               <>
-                <div class="small" role="status">{step.tab ? `${DOING[step.doing]} ${step.tab} (tab ${step.index + 1} of ${step.of})` : 'Starting…'}</div>
-                <div class="progress"><div style={{ width: `${((step.index + (step.doing === 'reading' ? 0 : step.doing === 'checking' ? 0.95 : 0.1 + 0.8 * (step.part ?? 0))) / step.of) * 100}%` }} /></div>
+                <Progress step={step} />
                 <button class="btn" onClick={() => stop.current?.abort()}>Stop</button>
                 <div class="small muted">Keep this page open. If it's interrupted, the next copy carries on from there.</div>
               </>
@@ -133,34 +126,13 @@ export function DatabasePage() {
             {unfinished && <div class="alert" role="status"><b>Not finished yet</b><p>{unfinished}</p></div>}
           </div>
 
-          {results.some((r) => r.differences || r.empty) && <Differences results={results} />}
+          {results.some((r) => r.differences || r.empty) && <Differences results={results} from="sheet" />}
           {state && <Tabs tabs={state.tabs} waiting={waiting} busy={busy} />}
+          {state && <BackupsCard state={state} onChange={load} />}
+          {state && state.tabs.length > 0 && <PutBackCard />}
           {state && <Allowance state={state} />}
         </>
       )}
-    </div>
-  );
-}
-
-function Differences({ results }: { results: TabResult[] }) {
-  return (
-    <div class="card stack">
-      <h2>What differs</h2>
-      <div class="small muted">Usually these are changes made in the sheet since the last copy. Copy and check brings them across.</div>
-      {results.filter((r) => r.differences || r.empty).map((r) => (
-        <div key={r.name}>
-          <b>{r.name}</b>
-          {r.empty ? <div class="small">The sheet's tab came back empty, so its copy was left alone.</div>
-          : r.missing ? <div class="small">The sheet has no tab with this name any more. Its copy ({rowsOf(r.differences)}) was kept.</div> : (
-            <>
-              <div class="small">{rowsOf(r.differences)} {r.differences === 1 ? 'differs' : 'differ'}.</div>
-              <ul class="small" style={{ margin: '4px 0 0', paddingLeft: '18px' }}>
-                {r.cells.map((c) => <li key={c.cell}>{c.cell}: sheet {shown(c.sheet)}, database {shown(c.database)}</li>)}
-              </ul>
-            </>
-          )}
-        </div>
-      ))}
     </div>
   );
 }

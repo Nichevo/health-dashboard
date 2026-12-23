@@ -43,19 +43,23 @@ const SCHEMA = [
     cells TEXT NOT NULL,
     PRIMARY KEY (tab, row_no)
   ) WITHOUT ROWID`,
+  // Single facts the server keeps for itself, such as how far a backup got (server/backup.ts).
+  `CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID`,
   // How much of the daily allowance this database has used, per UTC day.
   `CREATE TABLE IF NOT EXISTS usage (
     day TEXT PRIMARY KEY,
     rows_read INTEGER NOT NULL,
     rows_written INTEGER NOT NULL
   ) WITHOUT ROWID`,
+  // The first version kept old rows here. Nothing uses them any more.
+  `DROP TABLE IF EXISTS changes`,
 ];
 
-/** Makes the tables. Only needed once, for a new database: see the front door. */
+/** Makes the tables that aren't there yet. Only needed when one is missing: see the front door. */
 export const makeTables = (db: D1) => db.batch(SCHEMA.map((s) => db.prepare(s)));
 
 /** Adds what some statements used to today's count, and returns the day's total. */
-async function count(db: D1, done: D1Result<unknown>[]): Promise<Usage> {
+export async function addUse(db: D1, done: D1Result<unknown>[]): Promise<Usage> {
   const sum = (k: 'rows_read' | 'rows_written') => done.reduce((n, r) => n + (r.meta[k] ?? 0), 0);
   // The count's own row is one more read and one more write.
   const { results } = await db.prepare(
@@ -67,7 +71,7 @@ async function count(db: D1, done: D1Result<unknown>[]): Promise<Usage> {
 }
 
 /** Counting is a write, so it fails once the day's writes are used up. That mustn't stop a read. */
-const countRead = (db: D1, done: D1Result<unknown>) => count(db, [done]).catch(() => undefined);
+const countRead = (db: D1, done: D1Result<unknown>) => addUse(db, [done]).catch(() => undefined);
 
 const utcDay = () => new Date().toISOString().slice(0, 10);
 
@@ -149,7 +153,7 @@ export async function saveRows(db: D1, tab: string, rows: RowIn[], gone: number[
   if (gone.length) {
     work.push(db.prepare(`DELETE FROM sheet_rows WHERE tab = ?1 AND row_no IN (SELECT value FROM json_each(?2))`).bind(tab, JSON.stringify(gone)));
   }
-  return count(db, await db.batch(work));
+  return addUse(db, await db.batch(work));
 }
 
 /**
@@ -167,6 +171,6 @@ export async function noteTab(db: D1, tab: string, position: number, rows: numbe
        copied_at = COALESCE(excluded.copied_at, copied_at), checked_at = excluded.checked_at, differences = excluded.differences
      RETURNING name, row_count AS rows, copied_at AS copiedAt, checked_at AS checkedAt, differences`,
   ).bind(tab, position, rows, copied ? at : null, at, differences).all<TabState>();
-  await count(db, [got]);
+  await addUse(db, [got]);
   return got.results[0];
 }

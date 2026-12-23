@@ -6,7 +6,7 @@ import { todayIso } from '../data/dates';
 import { ROADMAP_COLUMNS } from '../data/roadmap';
 import { loginEnds } from '../google/auth';
 import { backupState } from '../data/dropbox';
-import { backupRow, buildStatus, databaseRows, loginRows, type Level, type StatusRow } from '../calc/status';
+import { backupRow, buildStatus, databaseBackupRow, databaseRows, loginRows, type Level, type StatusRow } from '../calc/status';
 
 const LEVEL_LABEL: Record<Level, string> = { ok: 'Fine', due: 'Due', late: 'Behind', info: 'Note' };
 
@@ -93,13 +93,16 @@ export function StatusPage() {
   );
 }
 
-/** How much of the free plan your own database uses. Hidden while there is no database, or it can't be reached. */
+/** How much of the free plan your own database uses, and its last backup. Hidden while there is no database, or it can't be reached. */
 function DatabaseUse() {
   const [rows, setRows] = useState<StatusRow[]>([]);
   useEffect(() => {
     let live = true;
-    const show = (o: Parameters<typeof databaseRows>[0]) => { if (live) setRows(databaseRows(o, new Date(), resetTime())); };
-    readOverview().then(show, (e) => { if (e instanceof AllowanceUsed) show('used up'); });
+    const show = (found: StatusRow[]) => { if (live) setRows(found); };
+    readOverview().then(
+      (o) => show([...databaseRows(o, new Date(), resetTime()), databaseBackupRow(o.backups, todayIso())]),
+      (e) => { if (e instanceof AllowanceUsed) show(databaseRows('used up', new Date(), resetTime())); },
+    );
     return () => { live = false; };
   }, []);
   if (!rows.length) return null;

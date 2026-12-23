@@ -9,14 +9,16 @@
 import { batchGet, sheetSizes, tab as quoted } from '../google/sheets';
 import { columnLetter } from './headers';
 import { rowDate } from './store';
-import type { Overview, TabState } from '../../server/database';
+import type { Backups } from '../../server/backup';
+import type { Overview as Tables, TabState } from '../../server/database';
 
 export type Cell = string | number | boolean;
 export type Row = Cell[];
 /** A tab's rows by row number. Blank rows are left out. */
 export type Rows = Map<number, Row>;
 
-export type { Overview, TabState } from '../../server/database';
+export type { TabState } from '../../server/database';
+export type Overview = Tables & { backups: Backups };
 
 /** The database isn't connected to the site yet. */
 export class NotSetUp extends Error {
@@ -42,7 +44,7 @@ const TIMEOUT_MS = 45_000;
 const RETRY_MS = [1_000, 4_000];
 
 /** One request to the front door. Every action can safely be sent twice, so passing problems are tried again. */
-async function call<T>(action: string, body: unknown = {}, signal?: AbortSignal): Promise<T> {
+export async function call<T>(action: string, body: unknown = {}, signal?: AbortSignal): Promise<T> {
   type Answer = { error?: string; message?: string } & T;
   const text = JSON.stringify(body);
   for (let i = 0; ; i++) {
@@ -159,11 +161,11 @@ async function readSheet(sheetId: string, t: SheetTab, signal?: AbortSignal): Pr
 }
 
 /** A tab's rows in the database, all of them or only those after a row number. */
-async function readDatabase(t: SheetTab, signal?: AbortSignal, after = 0): Promise<Rows> {
+async function readDatabase(name: string, columns: number, signal?: AbortSignal, after = 0): Promise<Rows> {
   const out: Rows = new Map();
-  const limit = Math.max(50, Math.min(MAX_ROWS, Math.floor(READ_CELLS / t.columns)));
+  const limit = Math.max(50, Math.min(MAX_ROWS, Math.floor(READ_CELLS / columns)));
   for (;;) {
-    const { rows, more } = await call<{ rows: [number, Row][]; more: boolean }>('read', { tab: t.title, after, limit }, signal);
+    const { rows, more } = await call<{ rows: [number, Row][]; more: boolean }>('read', { tab: name, after, limit }, signal);
     for (const [n, cells] of rows) out.set(n, cells);
     if (!more) return out;
     after = rows[rows.length - 1][0];
@@ -207,6 +209,38 @@ export interface TabResult {
 
 export interface Step { tab: string; index: number; of: number; doing: 'reading' | 'copying' | 'checking'; part?: number }
 
+/**
+ * Compares one tab of the database with the rows it should have. With `write`
+ * it first sends what differs, and then reads that back.
+ */
+export async function matchTab(name: string, columns: number, want: Rows, write: boolean, tell: (doing: Step['doing'], part?: number) => void, signal?: AbortSignal): Promise<{ database: Rows; diff: Diff; sent: number }> {
+  let database = await readDatabase(name, columns, signal);
+  let diff = diffRows(want, database);
+  let sent = 0;
+  if (write && (diff.changed.length || diff.gone.length)) {
+    const total = diff.changed.length + diff.gone.length;
+    tell('copying', 0);
+    for (const rows of batches(want, diff.changed)) {
+      await call('save', { tab: name, rows }, signal);
+      sent += rows.length;
+      tell('copying', sent / total);
+    }
+    for (let i = 0; i < diff.gone.length; i += SEND_ROWS) {
+      const gone = diff.gone.slice(i, i + SEND_ROWS);
+      await call('save', { tab: name, gone }, signal);
+      sent += gone.length;
+      tell('copying', sent / total);
+    }
+    tell('checking');
+    // The rows above the first change were compared a moment ago and haven't been touched since.
+    const first = [...diff.changed, ...diff.gone].reduce((a, b) => Math.min(a, b));
+    const above = [...database].filter(([n]) => n < first);
+    database = new Map([...above, ...(await readDatabase(name, columns, signal, first - 1))]);
+    diff = diffRows(want, database);
+  }
+  return { database, diff, sent };
+}
+
 interface Options { copy: boolean; onStep?: (s: Step) => void; onResult?: (r: TabResult) => void; signal?: AbortSignal }
 
 /**
@@ -219,49 +253,22 @@ export async function run(sheetId: string, { copy, onStep, onResult, signal }: O
   const inSheet = await sheetSizes(sheetId);
   const tabs = tabsToCopy(inSheet);
   const results: TabResult[] = [];
+  const add = (r: TabResult) => { results.push(r); onResult?.(r); };
 
   for (const [index, t] of tabs.entries()) {
-    const at = { tab: t.title, index, of: tabs.length };
-    onStep?.({ ...at, doing: 'reading' });
+    const tell = (doing: Step['doing'], part?: number) => onStep?.({ tab: t.title, index, of: tabs.length, doing, part });
+    tell('reading');
     const sheet = await readSheet(sheetId, t, signal);
-    let database = await readDatabase(t, signal);
-    let diff = diffRows(sheet, database);
-    let sent = 0;
     // A tab that suddenly reads as empty is more likely a mistake than a wish to clear the copy.
+    const { database, diff, sent } = await matchTab(t.title, t.columns, sheet, copy && sheet.size > 0, tell, signal);
     const empty = !sheet.size && database.size > 0;
-    if (copy && !empty && (diff.changed.length || diff.gone.length)) {
-      const total = diff.changed.length + diff.gone.length;
-      const progress = () => onStep?.({ ...at, doing: 'copying', part: sent / total });
-      progress();
-      for (const rows of batches(sheet, diff.changed)) {
-        await call('save', { tab: t.title, rows }, signal);
-        sent += rows.length;
-        progress();
-      }
-      for (let i = 0; i < diff.gone.length; i += SEND_ROWS) {
-        const gone = diff.gone.slice(i, i + SEND_ROWS);
-        await call('save', { tab: t.title, gone }, signal);
-        sent += gone.length;
-        progress();
-      }
-      onStep?.({ ...at, doing: 'checking' });
-      // The rows above the first change were compared a moment ago and haven't been touched since.
-      const first = [...diff.changed, ...diff.gone].reduce((a, b) => Math.min(a, b));
-      const above = [...database].filter(([n]) => n < first);
-      database = new Map([...above, ...(await readDatabase(t, signal, first - 1))]);
-      diff = diffRows(sheet, database);
-    }
     const differences = diff.changed.length + diff.gone.length;
     await call('note', { tab: t.title, position: index, rows: database.size, copied: copy && !empty, differences }, signal);
-    const result: TabResult = { name: t.title, rows: sheet.size, sent, differences, cells: firstCells(sheet, database, diff), ...(empty ? { empty } : {}) };
-    results.push(result);
-    onResult?.(result);
+    add({ name: t.title, rows: sheet.size, sent, differences, cells: firstCells(sheet, database, diff), ...(empty ? { empty } : {}) });
   }
   for (const [i, t] of before.tabs.filter((b) => !inSheet.some((s) => s.title === b.name)).entries()) {
     await call('note', { tab: t.name, position: tabs.length + i, rows: t.rows, copied: false, differences: t.rows }, signal);
-    const result: TabResult = { name: t.name, rows: 0, sent: 0, differences: t.rows, cells: [], missing: true };
-    results.push(result);
-    onResult?.(result);
+    add({ name: t.name, rows: 0, sent: 0, differences: t.rows, cells: [], missing: true });
   }
   return results;
 }

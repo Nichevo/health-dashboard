@@ -10,6 +10,7 @@
 // of daily copies and a copy for every month, with nothing to tidy up.
 
 import { exportSheet, type SheetFileCopy } from '../google/exportSheet';
+import { backUpAgain, shareDropbox } from './databaseBackup';
 import { todayIso, type IsoDate } from './dates';
 
 const KEY = 'hd.dropbox';
@@ -95,6 +96,8 @@ export async function finishDropbox(): Promise<string | null> {
     const t = await tokenCall({ grant_type: 'authorization_code', code, client_id: p.appKey, redirect_uri: redirectUri(), code_verifier: p.verifier });
     if (!t.refresh_token) throw new Error('Dropbox gave no lasting sign-in.');
     keep({ appKey: p.appKey, refresh: t.refresh_token });
+    // Your own database is backed up by the server, so that needs the sign-in too. Without a database this does nothing.
+    await shareDropbox(p.appKey, t.refresh_token).then(backUpAgain, () => {});
     return 'Dropbox connected. The first backup starts now.';
   } catch (e) {
     return `Dropbox wasn't connected: ${e instanceof Error ? e.message : String(e)}`;

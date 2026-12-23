@@ -5,6 +5,7 @@ import { isDone, type RoadmapItem } from '../data/roadmap';
 import { bpPage } from './bp';
 import { firstMonths, fromHistory } from './journeys';
 import { retestsDue } from './testKinds';
+import type { Backups } from '../../server/backup';
 import { BULK, FREE, type Usage } from '../../server/limits';
 
 // The Status page: what needs updating, what's missing, and what's planned.
@@ -91,6 +92,15 @@ export function databaseRows(o: { days: (Usage & { day: string })[]; bytes: numb
     },
     { key: 'storage', label: 'Database size', href: '#/setup/database', how: `Cloudflare · ${FREE.bytes / 1e6} MB free`, level: size >= 0.8 ? 'late' : size >= 0.5 ? 'due' : 'ok', value: percent(size), sub: `${(o.bytes / 1e6).toFixed(1)} MB` },
   ];
+}
+
+/** The daily backup of your own database. It isn't urgent, so it only speaks up after a week without one. */
+export function databaseBackupRow(c: Backups, today: IsoDate): StatusRow {
+  const base = { key: 'databaseBackup', label: 'Backup of your database', href: '#/setup/database', how: 'Dropbox · daily, sent by Cloudflare when the dashboard is opened' };
+  const age = c.last ? Math.max(0, daysBetween(c.last.day, today)) : null;
+  const value = age == null ? 'None yet' : age === 0 ? 'Today' : age === 1 ? 'Yesterday' : `${age} days ago`;
+  if (!c.on) return { ...base, level: 'info', value: 'Off', sub: c.last ? `last one ${value.toLowerCase()}` : undefined };
+  return { ...base, level: age == null || age <= 7 ? (c.error ? 'due' : age == null ? 'info' : 'ok') : age <= 14 ? 'due' : 'late', value, sub: c.error ?? undefined };
 }
 
 type Days = DayRow[];
