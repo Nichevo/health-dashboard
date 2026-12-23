@@ -1,4 +1,4 @@
-import { AccessUnavailable, accessSession, b64urlBytes, type AccessEnv, type AccessSession } from '../../../server/access';
+import { admit, b64urlBytes, type AccessEnv } from '../../../server/access';
 
 // Cloudflare Pages Function: keeps you signed in to Google.
 //
@@ -118,20 +118,8 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
   const secret = env.GOOGLE_CLIENT_SECRET?.trim();
   if (!secret || !clientId || !env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) return json({ error: 'not_set_up' }, 501);
 
-  // Same-origin only: the page sends this header, which another site can't
-  // add without a preflight that this function never approves.
-  const origin = request.headers.get('origin');
-  if (request.headers.get('x-hd') !== '1' || (origin && origin !== new URL(request.url).origin)) return json({ error: 'forbidden' }, 403);
-
-  let session: AccessSession | null;
-  try {
-    session = await accessSession(request, env);
-  } catch (e) {
-    // The login couldn't be checked just now: a passing problem, not a refusal.
-    if (e instanceof AccessUnavailable) return json({ error: 'try_again', message: 'Could not check the dashboard login. Try again in a minute.' }, 503);
-    throw e;
-  }
-  if (!session) return json({ error: 'access' }, 403);
+  const session = await admit(request, env);
+  if (session instanceof Response) return session;
   const { who } = session;
   /** When the two logins run out, for the Status page. */
   const ends = (g: GoogleToken) => ({

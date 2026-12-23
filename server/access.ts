@@ -72,6 +72,26 @@ export async function accessSession(request: Request, env: AccessEnv): Promise<A
 }
 
 /**
+ * Lets a request in, or gives the answer that turns it away. It has to come
+ * from the dashboard's own pages, by someone with a verified Access login.
+ */
+export async function admit(request: Request, env: AccessEnv): Promise<AccessSession | Response> {
+  const no = (status: number, body: Record<string, string>) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+  // Same-origin only: the page sends this header, which another site can't
+  // add without a preflight that these functions never approve.
+  const origin = request.headers.get('origin');
+  if (request.headers.get('x-hd') !== '1' || (origin && origin !== new URL(request.url).origin)) return no(403, { error: 'forbidden' });
+  try {
+    return (await accessSession(request, env)) ?? no(403, { error: 'access' });
+  } catch (e) {
+    // The login couldn't be checked just now: a passing problem, not a refusal.
+    if (e instanceof AccessUnavailable) return no(503, { error: 'try_again', message: 'Could not check the dashboard login. Try again in a minute.' });
+    throw e;
+  }
+}
+
+/**
  * True when the request came through Access. Without the two settings it only
  * checks that Access added its token (the old behaviour for the label reader).
  */
