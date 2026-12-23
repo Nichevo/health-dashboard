@@ -137,3 +137,28 @@ What a row held before a copy changed it isn't kept: the sheet has its own
 version history. The whole database can be put back to any minute of the last 7
 days (D1 Time Travel). Without the binding the page shows these steps and the
 rest of the app is unaffected.
+
+### Daily backup in Dropbox
+
+Cloudflare sends the whole database to your Dropbox the first time the dashboard
+is opened each day, on any device (`server/backup.ts`). No computer of your own
+has to be on, and a backup that is cut short carries on at the next opening, on
+that device or another.
+
+To turn it on, connect Dropbox once: **Settings → Daily backup to Dropbox** lists
+the steps. It uses a Dropbox app of your own that can only reach its own folder,
+and has permission to write there but not to read. The sign-in is kept in the
+database, because the server needs it. It never goes back to the app and isn't
+part of the backup.
+
+- Files: `Database daily - <weekday>.jsonl`, replaced every week, and
+  `Database monthly - <yyyy-mm>.jsonl`, the first backup of each month.
+- Format: plain text, one JSON value per line. First a heading, then
+  `[tab, row number, day, [cells]]` for every row, then `{"rows": <count>}`, so a
+  file that was cut off is noticed. Dates and times inside the cells are day
+  numbers, as in Google Sheets and Excel.
+- Test or restore one: **Settings → Your own database → Choose a backup**. It is
+  compared with the database cell by cell, and only what differs is put back,
+  after you say so.
+- A backup reads each row once, about 2% of the free allowance. The Status page
+  speaks up after a week without one, or when the last try failed.

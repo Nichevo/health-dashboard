@@ -24,6 +24,7 @@ Where those things live instead:
 | Height, goal, key dates, targets | `Settings` tab in your sheet |
 | Self-tests | `Tests` tab in your sheet |
 | Copy of the sheet (optional) | Your own Cloudflare D1 database, behind your Cloudflare Access login |
+| Daily backups (optional) | Your own Dropbox, in the folder of a Dropbox app only you use |
 | Google OAuth client ID | Cloudflare Pages environment variable `VITE_GOOGLE_CLIENT_ID` |
 | Private terms for the leak check | Untracked `.private-terms` file locally, `PRIVATE_TERMS` secret in GitHub |
 

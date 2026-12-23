@@ -1,65 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fakeD1 } from './d1';
+import { accessSetup, keepStorage, world, type Sheet } from './world';
 
 // The front door to the dashboard's own database, and the copy from the sheet
 // through it. Cloudflare Access and Google are faked, D1 is Node's SQLite, and
 // all data is made up.
 
-const TEAM = 'team.example.com';
-const AUD = 'aud-123';
-const SITE = 'https://health.example.com';
-const b64url = (b: Uint8Array | string) =>
-  btoa(String.fromCharCode(...(typeof b === 'string' ? new TextEncoder().encode(b) : b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-
-async function accessSetup(aud = AUD) {
-  const pair = (await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
-  const jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1' };
-  const head = b64url(JSON.stringify({ alg: 'RS256', kid: 'k1' }));
-  const body = b64url(JSON.stringify({ aud: [aud], exp: Math.floor(Date.now() / 1000) + 600, iss: `https://${TEAM}`, sub: 'user-1' }));
-  const sig = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, new TextEncoder().encode(`${head}.${body}`)));
-  return { jwt: `${head}.${body}.${b64url(sig)}`, jwk };
-}
-
-type Sheet = Record<string, unknown[][]>;
-
-/** Everything `fetch` reaches: the site's own server (with its database), Access's keys and Google Sheets. */
-async function world(sheet: Sheet = {}) {
-  const { onRequestPost } = await import('../functions/api/data/[action]');
-  const d1 = fakeD1();
-  const { jwt, jwk } = await accessSetup();
-  const env = { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, HEALTH_DB: d1.db };
-  const calls: string[] = [];
-  const door = (action: string, body: unknown, o: { jwt?: string | null; headers?: Record<string, string>; env?: object } = {}) => {
-    const headers: Record<string, string> = { 'x-hd': '1', origin: SITE, ...(o.jwt === null ? {} : { 'cf-access-jwt-assertion': o.jwt ?? jwt }), ...o.headers };
-    return onRequestPost({ request: new Request(`${SITE}/api/data/${action}`, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) }), env: (o.env ?? env) as typeof env, params: { action } });
-  };
-  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
-    const u = String(url);
-    if (u.startsWith('/api/data/')) {
-      calls.push(u.slice('/api/data/'.length));
-      return door(u.slice('/api/data/'.length), String(init?.body));
-    }
-    if (u.endsWith('/cdn-cgi/access/certs')) return Response.json({ keys: [jwk] });
-    if (u.includes('/values:batchGet')) {
-      const [, name, from, to] = new URL(u).searchParams.get('ranges')!.match(/^'(.*)'!A(\d+):[A-Z]+(\d+)$/)!;
-      // Like Google: rows after the last one with something in it are left off.
-      const rows = (sheet[name.replace(/''/g, "'")] ?? []).slice(Number(from) - 1, Number(to));
-      while (rows.length && !rows[rows.length - 1].length) rows.pop();
-      return Response.json({ valueRanges: [{ range: '', values: rows }] });
-    }
-    if (u.includes('sheets.googleapis.com')) {
-      return Response.json({ sheets: Object.entries(sheet).map(([title, rows]) => ({ properties: { title, gridProperties: { rowCount: Math.max(rows.length, 1) + 5, columnCount: 30 } } })) });
-    }
-    throw new Error(`Unexpected request to ${u}`);
-  });
-  return { door, d1, calls, env };
-}
-
-beforeEach(() => {
-  vi.resetModules();
-  const kept = new Map<string, string>([['hd.token', JSON.stringify({ value: 't', expiresAt: Date.now() + 3_600_000 })]]);
-  vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) });
-});
+beforeEach(() => { vi.resetModules(); keepStorage(); });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('the front door', () => {

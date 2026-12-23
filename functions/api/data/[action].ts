@@ -1,4 +1,5 @@
 import { admit, type AccessEnv } from '../../../server/access';
+import { DropboxProblem, backupPart, readBackups, forgetDropbox, keepDropbox } from '../../../server/backup';
 import { makeTables, noteTab, overview, readRows, saveRows, usedToday, type D1, type RowIn } from '../../../server/database';
 import { BULK } from '../../../server/limits';
 
@@ -13,11 +14,14 @@ import { BULK } from '../../../server/limits';
 //   Settings uses this, to copy the sheet and compare the two.
 // - Reading and saving stop for the day at a share of the free allowance
 //   (server/limits.ts), whatever the app asks for.
+// - A backup goes to Dropbox once a day, a part per request (server/backup.ts).
 //
-// POST /api/data/overview                                            -> { tabs, usage, days, bytes }
+// POST /api/data/overview                                            -> { tabs, usage, days, bytes, backups }
 // POST /api/data/read   { tab, after, limit }                        -> { rows: [[row, cells]], more }
 // POST /api/data/save   { tab, rows, gone }                          -> { usage }
 // POST /api/data/note   { tab, position, rows, copied, differences } -> { tab }
+// POST /api/data/backup { day, start }                               -> { done, rows, backups }
+// POST /api/data/dropbox { appKey, refresh } or { off: true }        -> { backups }
 
 interface Env extends AccessEnv { HEALTH_DB?: D1 }
 interface Ctx { request: Request; env: Env; params: { action?: string | string[] } }
@@ -34,6 +38,9 @@ const isRowNo = (v: unknown): v is number => Number.isInteger(v) && (v as number
 const isCount = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
 const isCell = (v: unknown) => typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
 const isDay = (v: unknown) => v === null || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v));
+/** The day where the user is: within a day of the one here. */
+const isToday = (v: unknown): v is string => typeof v === 'string' && isDay(v) && Math.abs(Date.parse(v) - Date.now()) < 2 * 86_400_000;
+const isWord = (v: unknown): v is string => typeof v === 'string' && /^[\w.-]{8,2000}$/.test(v);
 const isRow = (r: unknown): r is RowIn =>
   Array.isArray(r) && r.length === 3 && isRowNo(r[0]) && isDay(r[1]) && Array.isArray(r[2]) && r[2].length > 0 && r[2].length <= MAX_CELLS && r[2].every(isCell);
 
@@ -51,7 +58,10 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
   const tab = typeof body.tab === 'string' && body.tab && body.tab.length <= 200 ? body.tab : null;
 
   const answer = async (): Promise<Response> => {
-    if (action === 'overview') return json(await overview(db));
+    if (action === 'overview') {
+      const [all, backups] = await Promise.all([overview(db), readBackups(db)]);
+      return json({ ...all, backups });
+    }
     if (action === 'read' && tab) {
       if ((await usedToday(db)).read >= BULK.read) return json({ error: 'allowance' }, 429);
       const after = isRowNo(body.after) ? body.after : 0;
@@ -71,6 +81,17 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
       if (!(rows === null || isCount(rows)) || !isCount(body.differences)) return json({ error: 'bad_request' }, 400);
       return json({ tab: await noteTab(db, tab, isCount(body.position) ? body.position : 0, rows, body.copied === true, body.differences) });
     }
+    if (action === 'backup') {
+      if (!isToday(body.day)) return json({ error: 'bad_request' }, 400);
+      if ((await usedToday(db)).read >= BULK.read) return json({ error: 'allowance' }, 429);
+      return json(await backupPart(db, body.day, body.start === true));
+    }
+    if (action === 'dropbox') {
+      if (body.off === true) await forgetDropbox(db);
+      else if (isWord(body.appKey) && isWord(body.refresh)) await keepDropbox(db, body.appKey, body.refresh);
+      else return json({ error: 'bad_request' }, 400);
+      return json({ backups: await readBackups(db) });
+    }
     return json({ error: 'not_found' }, 404);
   };
 
@@ -84,6 +105,7 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
       return await answer();
     }
   } catch (e) {
+    if (e instanceof DropboxProblem) return json({ error: 'dropbox', message: e.message }, e.passing ? 503 : 409);
     const why = e instanceof Error ? e.message : String(e);
     // The free plan's daily allowance, shared by every database on the account. It starts again at midnight UTC.
     if (/daily row (read|write) limit/i.test(why)) return json({ error: 'allowance' }, 429);

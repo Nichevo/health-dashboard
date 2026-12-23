@@ -50,7 +50,7 @@ export function BackupCard() {
             {state.at ? <span class="good" style={{ fontWeight: 600 }}>Last backup {when(state.at)}, {mb(state.bytes ?? 0)}.</span> : <span class="muted">Connected. No backup made yet.</span>}
           </div>
           {state.error && <div class="alert" role="alert"><b>The last try didn't work</b><p>{state.error}</p></div>}
-          <div class="small muted">The first time you open the dashboard each day it saves a copy of your whole sheet to the app's own folder in Dropbox: one for each weekday, replaced every week, and one for each month.</div>
+          <div class="small muted">The first time you open the dashboard each day it saves a copy of your whole sheet to the app's own folder in Dropbox: one for each weekday, replaced every week, and one for each month. <a href="#/setup/database">Your own database</a> has a backup of its own, which doesn't depend on this device.</div>
           <div class="row" style={{ flexWrap: 'wrap' }}>
             <button class="btn primary" onClick={now} disabled={busy || !signedIn}>{busy ? 'Backing up…' : 'Back up now'}</button>
             <button class="btn" onClick={() => { disconnectDropbox(); setState(null); }} disabled={busy}>Disconnect</button>
@@ -67,6 +67,7 @@ export function BackupCard() {
           </ol>
           <label class="field">Dropbox app key<input type="text" value={key} autocomplete="off" autocapitalize="off" onInput={(e) => setKey((e.target as HTMLInputElement).value)} /></label>
           <button class="btn primary" onClick={connect} disabled={busy || !key.trim() || !signedIn}>{busy ? 'Opening Dropbox…' : 'Connect Dropbox'}</button>
+          <div class="small muted">This also turns on the daily backup of <a href="#/setup/database">your own database</a>, if you have one.</div>
         </>
       )}
     </div>

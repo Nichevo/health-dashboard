@@ -5,6 +5,7 @@ import { CantReach, NeedsSignIn, clearTouched, getToken, isSignedIn, quietSignIn
 import { dropAfterLogin, keepForAfterLogin, takeAfterLogin, type KeptSave } from './data/afterLogin';
 import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local';
 import { todayIso } from './data/dates';
+import { backUpDatabaseIfDue } from './data/databaseBackup';
 import { backUpIfDue, disconnectDropbox, finishDropbox } from './data/dropbox';
 import {
   addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, saveReview as storeSaveReview, saveExperiment as storeSaveExperiment, addLabs as storeAddLabs, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox, sheetUnchanged,
@@ -654,11 +655,15 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
   useEffect(() => {
     void finishDropbox().then((said) => { if (said) { toast(said); setDropbox((n) => n + 1); } });
   }, []);
-  // The day's backup, a few seconds after the sheet has loaded so it doesn't slow the opening down.
+  // The day's backups, of the sheet and of your own database, a few seconds after the sheet has loaded so they don't slow the opening down.
   useEffect(() => {
     const id = config.healthSheetId;
     if (!id || !model || loading) return;
-    const t = setTimeout(() => { if (navigator.onLine && isSignedIn()) void backUpIfDue(id); }, 5000);
+    const t = setTimeout(() => {
+      if (!navigator.onLine) return;
+      if (isSignedIn()) void backUpIfDue(id);
+      void backUpDatabaseIfDue();
+    }, 5000);
     return () => clearTimeout(t);
   }, [config.healthSheetId, model, loading, dropbox]);
 
