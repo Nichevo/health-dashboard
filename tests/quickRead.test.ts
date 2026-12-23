@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addDays, isoToSerial, todayIso } from '../src/data/dates';
+import { addDays, isoToSerial, rowDate, todayIso } from '../src/data/dates';
 
 // Made-up rows only. Checks that a refresh after the day's full read asks for
 // the recent rows only, keeps older rows from the device copy, and reads
@@ -142,7 +142,7 @@ describe('quick refresh', () => {
 
 describe('row dates', () => {
   it('reads serials, ISO text and day/month/year', async () => {
-    const { rowDate, recentStart } = await import('../src/data/store');
+    const { recentStart } = await import('../src/data/store');
     expect(rowDate([isoToSerial('2026-11-01')])).toBe('2026-11-01');
     expect(rowDate(['2026-11-01 19:00'])).toBe('2026-11-01');
     expect(rowDate(['2020', '4/03/2020'])).toBe('2020-03-04');

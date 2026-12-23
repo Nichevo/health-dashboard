@@ -71,6 +71,20 @@ export function isIsoDate(s: unknown): boolean {
   return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 }
 
+/** The day a row is about: its first cell that holds a date (sheet serial, 2026-11-23 or 23/11/2026). */
+export function rowDate(row: unknown[] | undefined): IsoDate | null {
+  for (const v of (row ?? []).slice(0, 2)) {
+    if (typeof v === 'number' && v > 20000 && v < 80000) return serialToIso(Math.floor(v));
+    if (typeof v === 'string') {
+      const iso = v.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+      const dmy = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+      if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    }
+  }
+  return null;
+}
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 

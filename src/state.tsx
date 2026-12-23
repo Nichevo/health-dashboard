@@ -6,9 +6,10 @@ import { dropAfterLogin, keepForAfterLogin, takeAfterLogin, type KeptSave } from
 import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local';
 import { todayIso } from './data/dates';
 import { backUpDatabaseIfDue } from './data/databaseBackup';
+import { compareIfDue, sendChanges } from './data/databaseSync';
 import { backUpIfDue, disconnectDropbox, finishDropbox } from './data/dropbox';
 import {
-  addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, saveReview as storeSaveReview, saveExperiment as storeSaveExperiment, addLabs as storeAddLabs, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox, sheetUnchanged,
+  addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, saveReview as storeSaveReview, saveExperiment as storeSaveExperiment, addLabs as storeAddLabs, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox, sheetUnchanged, tabCopies,
   pendingEntries, saveEntry, saveSettings as storeSaveSettings, type Model,
   flushFastOps, pendingFastOps, saveFast as storeSaveFast, saveFastOp, withPendingFasts, type FastOp,
   flushSleepOps, pendingSleepOps, saveSleepOp, withPendingSleep, saveSleepTap as storeSaveSleepTap, type SleepOp,
@@ -129,6 +130,8 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export const BUSY = 'Google asked the app to slow down for a moment. Showing the copy on this device; it will update again by itself in about a minute.';
 const AUTO_ON_SHOW_MS = 2 * 60_000;
 const AUTO_EVERY_MS = 5 * 60_000;
+/** Your own database gets what changed this long after a reload, so a row of taps goes in one go. */
+const SEND_AFTER_MS = 3_000;
 
 export function AppProvider({ children }: { children: ComponentChildren }) {
   const [config, setConfigState] = useState<LocalConfig>(loadLocalConfig);
@@ -257,6 +260,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
   const inFlight = useRef<Promise<void> | null>(null);
   const again = useRef<LoadHow | null>(null);
   const startedAt = useRef(0);
+  const sendSoon = useRef<ReturnType<typeof setTimeout>>();
   const load = useCallback((sheetId: string, how: LoadHow = {}): Promise<void> => {
     // Each request gives up after a minute, so a reload this old is stuck
     // (a phone put to sleep mid-download): start a fresh one instead of waiting on it.
@@ -274,6 +278,8 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
         await loadOnce(sheetId, next);
         next = again.current;
       }
+      clearTimeout(sendSoon.current);
+      sendSoon.current = setTimeout(() => void sendChanges(sheetId), SEND_AFTER_MS);
     };
     const p: Promise<void> = run().finally(() => { if (inFlight.current === p) inFlight.current = null; });
     inFlight.current = p;
@@ -655,14 +661,16 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
   useEffect(() => {
     void finishDropbox().then((said) => { if (said) { toast(said); setDropbox((n) => n + 1); } });
   }, []);
-  // The day's backups, of the sheet and of your own database, a few seconds after the sheet has loaded so they don't slow the opening down.
+  // Once a day, a few seconds after the sheet has loaded so it doesn't slow the opening down: the backups of the
+  // sheet and of your own database, and then the comparison of the two, which takes the longest.
   useEffect(() => {
     const id = config.healthSheetId;
     if (!id || !model || loading) return;
-    const t = setTimeout(() => {
+    const t = setTimeout(async () => {
       if (!navigator.onLine) return;
       if (isSignedIn()) void backUpIfDue(id);
-      void backUpDatabaseIfDue();
+      await backUpDatabaseIfDue();
+      if (isSignedIn()) await compareIfDue(id, tabCopies(model.snapshot));
     }, 5000);
     return () => clearTimeout(t);
   }, [config.healthSheetId, model, loading, dropbox]);

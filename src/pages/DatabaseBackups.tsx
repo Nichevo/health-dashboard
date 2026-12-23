@@ -10,7 +10,7 @@ import { backupState } from '../data/dropbox';
 export const num = (n: number) => n.toLocaleString('en-NZ');
 export const rowsOf = (n: number) => `${num(n)} ${n === 1 ? 'row' : 'rows'}`;
 export const when = (iso: string) => new Date(iso).toLocaleString('en-NZ', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
-const shown = (c: Cell) => (c === '' ? 'blank' : typeof c === 'string' && c.length > 40 ? `${c.slice(0, 40)}…` : String(c));
+export const shown = (c: Cell) => (c === '' ? 'blank' : typeof c === 'string' && c.length > 40 ? `${c.slice(0, 40)}…` : String(c));
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const DOING: Record<Step['doing'], string> = { reading: 'Reading', copying: 'Copying', checking: 'Checking' };
@@ -142,7 +142,7 @@ export function PutBackCard() {
         {backup && differ > 0 && !step && (
           <>
             <button class="btn" onClick={() => void go(backup, true)}>Put {rowsOf(differ)} back</button>
-            <div class="small muted">While your sheet is the master, the next Copy and check brings the sheet's values back.</div>
+            <div class="small muted">While your sheet is the master, the next daily comparison brings the sheet's values back.</div>
           </>
         )}
       </div>

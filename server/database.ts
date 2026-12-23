@@ -5,7 +5,8 @@
 // with the row's cells as a JSON list in column order, exactly as Google gives
 // them (dates are day numbers). Blank rows aren't stored. Keeping the sheet's
 // own shape means a copy can be compared cell by cell, and the app can later
-// read either one with the same code.
+// read either one with the same code. The app sends each row that changes in
+// the sheet, and compares everything once a day.
 //
 // One record per row (not per cell) also keeps the full copy near the free
 // plan's 100,000 rows written a day. That is why the big table has no second
@@ -51,6 +52,8 @@ const SCHEMA = [
     rows_read INTEGER NOT NULL,
     rows_written INTEGER NOT NULL
   ) WITHOUT ROWID`,
+  // What the daily comparison with the sheet found, one line per day: a JSON object with a Found (below) per tab.
+  `CREATE TABLE IF NOT EXISTS checks (day TEXT PRIMARY KEY, tabs TEXT NOT NULL) WITHOUT ROWID`,
   // The first version kept old rows here. Nothing uses them any more.
   `DROP TABLE IF EXISTS changes`,
 ];
@@ -93,6 +96,23 @@ export interface TabState {
 /** What one UTC day used. */
 export interface DayUsage extends Usage { day: string }
 
+/** A cell the database had wrong: where it is, what the sheet said and what the database said. A blank is ''. */
+export interface MissedCell {
+  cell: string;
+  /** The date the row is about, if it has one. */
+  day: string | null;
+  /** The column's heading. */
+  column: string;
+  sheet: string | number | boolean;
+  database: string | number | boolean;
+}
+
+/** Rows of a tab that should have been right already but weren't, with a few examples. Null when that couldn't be told. */
+export type Found = { missed: number; cells: MissedCell[] } | null;
+
+/** One day's comparison with the sheet, all tabs together. */
+export interface DayCheck { day: string; missed: number | null; cells: (MissedCell & { tab: string })[] }
+
 export interface Overview {
   tabs: TabState[];
   /** Used so far today. */
@@ -100,12 +120,18 @@ export interface Overview {
   /** The last 30 days with any use, newest first. */
   days: DayUsage[];
   bytes: number;
+  /** Which sheet this is a copy of. Null when that was never noted. */
+  sheet: string | null;
+  /** The last 30 daily comparisons, newest first. */
+  checks: DayCheck[];
 }
 
 export async function overview(db: D1): Promise<Overview> {
-  const [tabs, used] = await db.batch([
+  const [tabs, used, sheet, checks] = await db.batch([
     db.prepare(`SELECT name, row_count AS rows, copied_at AS copiedAt, checked_at AS checkedAt, differences FROM tabs ORDER BY position, name`),
     db.prepare(`SELECT day, rows_read AS read, rows_written AS written FROM usage ORDER BY day DESC LIMIT 30`),
+    db.prepare(`SELECT value FROM facts WHERE name = 'sheet'`),
+    db.prepare(`SELECT day, tabs FROM checks ORDER BY day DESC LIMIT 30`),
   ]);
   const days = used.results as unknown as DayUsage[];
   const today = days.find((d) => d.day === utcDay());
@@ -114,7 +140,14 @@ export async function overview(db: D1): Promise<Overview> {
     usage: { read: today?.read ?? 0, written: today?.written ?? 0 },
     days,
     bytes: tabs.meta.size_after ?? 0,
+    sheet: (sheet.results[0]?.value as string | undefined) ?? null,
+    checks: (checks.results as { day: string; tabs: string }[]).map((c) => together(c.day, JSON.parse(c.tabs) as Record<string, Found>)),
   };
+}
+
+function together(day: string, tabs: Record<string, Found>): DayCheck {
+  const told = Object.entries(tabs).flatMap(([tab, found]) => (found ? [{ tab, ...found }] : []));
+  return { day, missed: told.length ? told.reduce((n, t) => n + t.missed, 0) : null, cells: told.flatMap((t) => t.cells.map((c) => ({ tab: t.tab, ...c }))) };
 }
 
 /**
@@ -156,21 +189,50 @@ export async function saveRows(db: D1, tab: string, rows: RowIn[], gone: number[
   return addUse(db, await db.batch(work));
 }
 
-/**
- * Notes that a tab was copied or checked just now: how many rows it has and how
- * many of them still differ. The app has just read them all, so they aren't
- * counted here again, which would double the reads of every check. Only an app
- * that hasn't updated yet leaves the number out.
- */
-export async function noteTab(db: D1, tab: string, position: number, rows: number | null, copied: boolean, differences: number): Promise<TabState> {
+export interface TabNote {
+  position: number;
+  /** Rows the tab has here. The app has just read them all, so they aren't counted again, which would double the reads of every check. Only an app that hasn't updated yet leaves it out. */
+  rows: number | null;
+  copied: boolean;
+  /** Rows that differ from the sheet now. */
+  differences: number;
+  /** Which sheet it was copied from. */
+  sheet?: string;
+  /** What the comparison found, and the day it was where the user is. */
+  check?: { day: string; found: Found };
+}
+
+/** Notes that a tab was copied or checked just now, and how that went. */
+export async function noteTab(db: D1, tab: string, n: TabNote): Promise<TabState> {
   const at = new Date().toISOString();
-  const got = await db.prepare(
+  const work = [db.prepare(
     `INSERT INTO tabs (name, position, row_count, copied_at, checked_at, differences)
      VALUES (?1, ?2, COALESCE(?3, (SELECT COUNT(*) FROM sheet_rows WHERE tab = ?1)), ?4, ?5, ?6)
      ON CONFLICT (name) DO UPDATE SET position = excluded.position, row_count = excluded.row_count,
        copied_at = COALESCE(excluded.copied_at, copied_at), checked_at = excluded.checked_at, differences = excluded.differences
      RETURNING name, row_count AS rows, copied_at AS copiedAt, checked_at AS checkedAt, differences`,
-  ).bind(tab, position, rows, copied ? at : null, at, differences).all<TabState>();
-  await addUse(db, [got]);
-  return got.results[0];
+  ).bind(tab, n.position, n.rows, n.copied ? at : null, at, n.differences)];
+  if (n.sheet) {
+    work.push(db.prepare(`INSERT INTO facts (name, value) VALUES ('sheet', ?1) ON CONFLICT (name) DO UPDATE SET value = excluded.value WHERE value <> excluded.value`).bind(n.sheet));
+  }
+  const looked: D1Result<{ tabs: string }>[] = [];
+  if (n.check) {
+    const { day, found } = n.check;
+    const had = await db.prepare(`SELECT tabs FROM checks WHERE day = ?1`).bind(day).all<{ tabs: string }>();
+    looked.push(had);
+    const tabs = JSON.parse(had.results[0]?.tabs ?? '{}') as Record<string, Found>;
+    // The day's worst counts, so a second comparison (or the same request sent twice) changes nothing.
+    if (!(tab in tabs) || (tabs[tab]?.missed ?? -1) < (found?.missed ?? -1)) {
+      tabs[tab] = found;
+      work.push(db.prepare(`INSERT INTO checks (day, tabs) VALUES (?1, ?2) ON CONFLICT (day) DO UPDATE SET tabs = excluded.tabs`).bind(day, JSON.stringify(tabs)));
+    }
+  }
+  const done = await db.batch(work);
+  await addUse(db, [...looked, ...done]);
+  return done[0].results[0] as unknown as TabState;
+}
+
+/** Notes that a backup is being put back into a tab: until the next copy it isn't what the sheet was, and that is no fault. */
+export async function noteRestore(db: D1, tab: string): Promise<void> {
+  await addUse(db, [await db.prepare(`UPDATE tabs SET copied_at = NULL WHERE name = ?1`).bind(tab).all()]);
 }

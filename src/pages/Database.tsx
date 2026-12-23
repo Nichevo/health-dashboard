@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useApp } from '../state';
-import { AllowanceUsed, LoginEnded, NotSetUp, allowanceResets, readOverview, resetTime, run, stillToCopy, type Overview, type Step, type TabResult, type TabState } from '../data/database';
+import { AllowanceUsed, LoginEnded, NotSetUp, allowanceResets, readOverview, resetTime, stillToCopy, type Overview, type Step, type TabResult, type TabState } from '../data/database';
+import { compare, comparisons } from '../data/databaseSync';
+import { tabCopies } from '../data/store';
 import { dayShare } from '../calc/status';
 import { formatShort } from '../data/dates';
 import { BackupsCard, Differences, Progress, PutBackCard, num, rowsOf, when } from './DatabaseBackups';
+import { CheckCard } from './DatabaseCheck';
 import { BULK, FREE, type Usage } from '../../server/limits';
 
-// Settings › Your own database: copies the sheet into the dashboard's own
-// database and checks that the two match. The sheet stays the master.
+// Settings › Your own database: whether it keeps up with the sheet, copying the
+// sheet into it by hand, its backups, and how much of the free plan it uses.
+// The sheet stays the master.
 
 const share = (n: number, of: number) => (n > 0 && n / of < 0.01 ? 'under 1%' : `${Math.round((n / of) * 100)}%`);
 /** When the free allowance starts again, e.g. "1:00 pm on Thursday". */
@@ -15,14 +19,14 @@ const resetsOn = () => `${resetTime()} on ${allowanceResets().toLocaleDateString
 const used = (u: Usage) => `${num(u.written)} rows written (${share(u.written, FREE.written)} of the free ${num(FREE.written)}) and ${num(u.read)} read (${share(u.read, FREE.read)} of ${num(FREE.read)})`;
 
 export function DatabasePage() {
-  const { config, signedIn, toast } = useApp();
+  const { config, model, signedIn, toast } = useApp();
   const [state, setState] = useState<Overview>();
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<string>();
   const [loginEnded, setLoginEnded] = useState(false);
   const [notice, setNotice] = useState<string>();
   const [unfinished, setUnfinished] = useState<string>();
-  const [waiting, setWaiting] = useState<string[]>([]);
+  const [waiting, setWaiting] = useState<string[]>();
   const [step, setStep] = useState<Step>();
   const [results, setResults] = useState<TabResult[]>([]);
   const stop = useRef<AbortController>();
@@ -50,7 +54,10 @@ export function DatabasePage() {
   };
   useEffect(() => {
     void load();
-    return () => { alive.current = false; stop.current?.abort(); };
+    // The daily one may finish while this page is open.
+    const ended = () => void load();
+    comparisons.addEventListener('end', ended);
+    return () => { alive.current = false; stop.current?.abort(); comparisons.removeEventListener('end', ended); };
   }, []);
 
   // Tabs that no copy has reached yet. Without this the list below would look complete when it isn't.
@@ -69,7 +76,7 @@ export function DatabasePage() {
     setResults([]);
     setStep({ tab: '', index: 0, of: 1, doing: 'reading' });
     try {
-      const all = await run(config.healthSheetId, {
+      const all = await compare(config.healthSheetId, model && tabCopies(model.snapshot), {
         copy,
         signal: ctl.signal,
         onStep: (s) => { if (alive.current) setStep(s); },
@@ -83,7 +90,7 @@ export function DatabasePage() {
       else if (e instanceof AllowanceUsed) setUnfinished(`It reached today's share of the free allowance. Press ${copy ? 'Copy and check' : 'Check only'} again after ${resetsOn()}.${copy ? ' It carries on from here.' : ''}`);
       else failed(e);
     } finally {
-      if (alive.current) { setStep(undefined); await load(); }
+      if (alive.current) setStep(undefined);
     }
   };
 
@@ -106,9 +113,13 @@ export function DatabasePage() {
 
       {missing ? <SetUp onAgain={again} /> : (
         <>
+          {state?.sheet && state.sheet !== config.healthSheetId && (
+            <div class="alert" role="status"><b>This is a copy of another sheet</b><p>So nothing goes into it by itself from this device. Copy and check replaces it with the sheet you have connected here.</p></div>
+          )}
+          {state && state.tabs.length > 0 && <CheckCard state={state} waiting={waiting} />}
           <div class="card stack">
             <h2>Copy from the sheet</h2>
-            <div class="small muted">Copies every tab, then reads it all back and compares each cell. Only rows that changed since last time are sent. The first copy is the big one and may need a second day.</div>
+            <div class="small muted">Copies every tab, then reads it all back and compares each cell. Only rows that changed since last time are sent. The first copy is the big one and may need a second day. After that it happens by itself once a day, and this does it now.</div>
             {step ? (
               <>
                 <Progress step={step} />
@@ -127,7 +138,7 @@ export function DatabasePage() {
           </div>
 
           {results.some((r) => r.differences || r.empty) && <Differences results={results} from="sheet" />}
-          {state && <Tabs tabs={state.tabs} waiting={waiting} busy={busy} />}
+          {state && <Tabs tabs={state.tabs} waiting={waiting ?? []} busy={busy} />}
           {state && <BackupsCard state={state} onChange={load} />}
           {state && state.tabs.length > 0 && <PutBackCard />}
           {state && <Allowance state={state} />}
@@ -199,7 +210,7 @@ export function DatabaseLink() {
     <a class="card between" href="#/setup/database" style={{ color: 'inherit' }}>
       <div>
         <h2 style={{ margin: 0 }}>Your own database</h2>
-        <div class="small muted">Being tested. Copy the sheet into it and check they match</div>
+        <div class="small muted">Being tested. Keeps up with your sheet by itself, with a daily check</div>
       </div>
       <span aria-hidden="true">›</span>
     </a>

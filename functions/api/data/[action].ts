@@ -1,6 +1,6 @@
 import { admit, type AccessEnv } from '../../../server/access';
 import { DropboxProblem, backupPart, readBackups, forgetDropbox, keepDropbox } from '../../../server/backup';
-import { makeTables, noteTab, overview, readRows, saveRows, usedToday, type D1, type RowIn } from '../../../server/database';
+import { makeTables, noteRestore, noteTab, overview, readRows, saveRows, usedToday, type D1, type Found, type MissedCell, type RowIn, type TabNote } from '../../../server/database';
 import { BULK } from '../../../server/limits';
 
 // Cloudflare Pages Function: the front door to the dashboard's own database.
@@ -10,16 +10,18 @@ import { BULK } from '../../../server/limits';
 //   and ACCESS_AUD set) and has to come from the dashboard's own pages.
 // - The database is a D1 binding called HEALTH_DB. Without it these routes
 //   answer 501 and the app carries on with the sheet alone.
-// - The Google Sheet is still the master. For now only the Database page in
-//   Settings uses this, to copy the sheet and compare the two.
+// - The Google Sheet is still the master. The app sends the rows that change
+//   there, and compares the two once a day or when asked.
 // - Reading and saving stop for the day at a share of the free allowance
 //   (server/limits.ts), whatever the app asks for.
 // - A backup goes to Dropbox once a day, a part per request (server/backup.ts).
 //
-// POST /api/data/overview                                            -> { tabs, usage, days, bytes, backups }
+// POST /api/data/overview                                            -> { tabs, usage, days, bytes, sheet, checks, backups }
 // POST /api/data/read   { tab, after, limit }                        -> { rows: [[row, cells]], more }
 // POST /api/data/save   { tab, rows, gone }                          -> { usage }
-// POST /api/data/note   { tab, position, rows, copied, differences } -> { tab }
+// POST /api/data/note   { tab, position, rows, copied, differences,
+//                         sheet, check: { day, found } }             -> { tab }
+// POST /api/data/restore { tab }                                     -> {}
 // POST /api/data/backup { day, start }                               -> { done, rows, backups }
 // POST /api/data/dropbox { appKey, refresh } or { off: true }        -> { backups }
 
@@ -41,6 +43,17 @@ const isDay = (v: unknown) => v === null || (typeof v === 'string' && /^\d{4}-\d
 /** The day where the user is: within a day of the one here. */
 const isToday = (v: unknown): v is string => typeof v === 'string' && isDay(v) && Math.abs(Date.parse(v) - Date.now()) < 2 * 86_400_000;
 const isWord = (v: unknown): v is string => typeof v === 'string' && /^[\w.-]{8,2000}$/.test(v);
+const isShort = (v: unknown) => isCell(v) && String(v).length <= 200;
+const isFound = (v: unknown): v is Found => {
+  if (v === null) return true;
+  const { missed, cells } = (v ?? {}) as { missed?: unknown; cells?: unknown };
+  return isCount(missed) && Array.isArray(cells) && cells.length <= 10 && cells.every((c: Partial<MissedCell> | null) =>
+    !!c && typeof c.cell === 'string' && typeof c.column === 'string' && isDay(c.day) && [c.cell, c.column, c.sheet, c.database].every(isShort));
+};
+const isCheck = (v: unknown): v is TabNote['check'] => {
+  const { day, found } = (v ?? {}) as { day?: unknown; found?: unknown };
+  return v === undefined || (isToday(day) && isFound(found));
+};
 const isRow = (r: unknown): r is RowIn =>
   Array.isArray(r) && r.length === 3 && isRowNo(r[0]) && isDay(r[1]) && Array.isArray(r[2]) && r[2].length > 0 && r[2].length <= MAX_CELLS && r[2].every(isCell);
 
@@ -77,9 +90,13 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
       return json({ usage: await saveRows(db, tab, rows, gone) });
     }
     if (action === 'note' && tab) {
-      const rows = body.rows ?? null;
-      if (!(rows === null || isCount(rows)) || !isCount(body.differences)) return json({ error: 'bad_request' }, 400);
-      return json({ tab: await noteTab(db, tab, isCount(body.position) ? body.position : 0, rows, body.copied === true, body.differences) });
+      const { position, rows = null, copied, differences, sheet, check } = body;
+      if (!(rows === null || isCount(rows)) || !isCount(differences) || !(sheet === undefined || isWord(sheet)) || !isCheck(check)) return json({ error: 'bad_request' }, 400);
+      return json({ tab: await noteTab(db, tab, { position: isCount(position) ? position : 0, rows, copied: copied === true, differences, sheet, check }) });
+    }
+    if (action === 'restore' && tab) {
+      await noteRestore(db, tab);
+      return json({});
     }
     if (action === 'backup') {
       if (!isToday(body.day)) return json({ error: 'bad_request' }, 400);

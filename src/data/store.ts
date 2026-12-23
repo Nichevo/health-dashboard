@@ -18,11 +18,12 @@ import { dailyFastHours } from '../calc/fasts';
 import { SLEEP_COLUMNS, openBed, parseSleepTimes, sleepToRow, type SleepTap } from './sleepTimes';
 import { bedToLightsByEvening, biteToBed, buildNights, type Night } from '../calc/day';
 import { nowSerial } from './fasts';
-import { serialToIso, todayIso } from './dates';
+import { rowDate, todayIso } from './dates';
 import { BLANK_LOG_ROW, SUPP_LIST_COLUMNS, SUPP_LOG_COLUMNS, parseSuppList, parseSuppLog, settingToRow, takeToRow, type SuppSetting, type SuppTake } from './supplements';
 import { buildSuppItems, keyOf, parseSlots, type SuppItem } from '../calc/supplements';
 import { BOTTLE_COLUMNS, bottleToRows, parseBottles, type Bottle } from './bottles';
-import { columnLetter } from './headers';
+import { columnLetter, columnNumber } from './headers';
+import { SYNC_KEY, noteChanges } from './databaseSync';
 import { EX_LOG_COLUMNS, LEVEL_COLUMNS, exLogToRow, levelToRow, parseExLog, parseLevels, type ExLogRow } from './exercise';
 import { buildExercise, type ExerciseModel } from '../calc/exerciseModel';
 import type { LevelChange } from '../calc/levels';
@@ -531,6 +532,12 @@ export async function ensureAppTabs(sheetId: string, existing?: string[]): Promi
   return writes.length ? sheetTitles(sheetId) : tabs;
 }
 
+/** Everything a refresh reads: the three tabs the app can't do without, then the others. */
+function allRanges(names: ReturnType<typeof parseSettings>['tabs'], tabs: string[]): { name: string; range: string }[] {
+  const range = (name: string, cells: string) => ({ name, range: `${tab(name)}!${cells}` });
+  return [range(TRACKING_TAB, 'A1:ZZ'), range(SETTINGS_TAB, 'A1:C'), range(TESTS_TAB, 'A1:Z'), ...extraRanges(names, tabs)];
+}
+
 /** The extra tabs a refresh reads, by the tab names in Settings, with narrow ranges where it helps. */
 function extraRanges(names: ReturnType<typeof parseSettings>['tabs'], tabs: string[]): { name: string; range: string }[] {
   const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments, names.exerciseLevels, names.exerciseLog];
@@ -546,20 +553,6 @@ function longTabs(names: ReturnType<typeof parseSettings>['tabs']): Set<string> 
 
 /** How far back a quick refresh reads the long tabs. Older rows come from this device's copy. */
 export const RECENT_DAYS = 60;
-
-/** The day a row is about: its first cell that holds a date (sheet serial, 2026-11-23 or 23/11/2026). */
-export function rowDate(row: unknown[] | undefined): IsoDate | null {
-  for (const v of (row ?? []).slice(0, 2)) {
-    if (typeof v === 'number' && v > 20000 && v < 80000) return serialToIso(Math.floor(v));
-    if (typeof v === 'string') {
-      const iso = v.match(/^(\d{4})-(\d{2})-(\d{2})/);
-      if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
-      const dmy = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-      if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
-    }
-  }
-  return null;
-}
 
 /**
  * Where a quick refresh starts reading a long tab (0-based row): the first row
@@ -588,14 +581,34 @@ export interface ReadStats {
   at: number;
 }
 
-/** The snapshot's row lists by tab name, so a quick refresh can keep the older rows. */
+/** The snapshot's row lists by tab name. */
 function rowsByTab(s: Snapshot, names: ReturnType<typeof parseSettings>['tabs']): Map<string, unknown[][]> {
   const pairs: [string, unknown[][] | undefined][] = [
-    [TRACKING_TAB, s.tracking], [names.ouraDaily, s.ouraDailyRows], [names.ouraWorkouts, s.ouraWorkoutRows], [names.history, s.historyRows],
-    [names.foodDaily, s.foodDailyRows], [names.foodFeed, s.foodFeedRows], [names.portions, s.portionRows], [names.drinks, s.drinkRows],
-    [names.fasts, s.fastRows], [names.suppLog, s.suppLogRows], [names.sleepTimes, s.sleepRows], [names.checkins, s.checkinRows], [names.exerciseLog, s.exLogRows],
+    [TRACKING_TAB, s.tracking], [SETTINGS_TAB, s.settingsRows], [TESTS_TAB, s.testsRows], [FINDINGS_TAB, s.findingRows],
+    [names.ouraDaily, s.ouraDailyRows], [names.ouraWorkouts, s.ouraWorkoutRows], [names.history, s.historyRows], [names.roadmap, s.roadmapRows],
+    [names.foodDaily, s.foodDailyRows], [names.foodFeed, s.foodFeedRows], [names.portions, s.portionRows], [names.drinks, s.drinkRows], [names.plan, s.planRows],
+    [names.lifeEvents, s.lifeEventRows], [names.glucose, s.glucoseRows], [names.fasts, s.fastRows], [names.sleepTimes, s.sleepRows],
+    [names.suppList, s.suppListRows], [names.suppLog, s.suppLogRows], [names.suppBottles, s.bottleRows], [names.reviews, s.reviewRows], [names.labs, s.labRows],
+    [names.checkins, s.checkinRows], [names.experiments, s.experimentRows], [names.exerciseLevels, s.levelRows], [names.exerciseLog, s.exLogRows],
   ];
   return new Map(pairs.filter((p): p is [string, unknown[][]] => !!p[1]));
+}
+
+/** What a copy on this device holds of one tab: its rows from the first on, and how much of the tab was read. */
+export interface TabCopy {
+  rows: unknown[][];
+  columns: number;
+  lastRow: number;
+}
+
+/** Every tab a copy holds, by name. */
+export function tabCopies(s: Snapshot): Map<string, TabCopy> {
+  const names = parseSettings(s.settingsRows).tabs;
+  const rows = rowsByTab(s, names);
+  return new Map(allRanges(names, s.tabs).map(({ name, range }) => {
+    const [, letters, last] = range.match(/:([A-Z]+)(\d*)$/)!;
+    return [name, { rows: rows.get(name) ?? [], columns: columnNumber(letters), lastRow: Number(last) || Infinity }];
+  }));
 }
 
 /**
@@ -649,7 +662,7 @@ async function readSome(sheetId: string, prev: Snapshot | undefined, tabs: strin
   const modified = sheetModified(sheetId);
   const [header] = await batchGet(sheetId, [`${tab(TRACKING_TAB)}!1:${HEADER_ROWS}`], 'FORMATTED_VALUE');
   const prevNames = parseSettings(prev?.settingsRows ?? []).tabs;
-  const guessed = extraRanges(prevNames, tabs);
+  const guessed = allRanges(prevNames, tabs);
   const since = addDays(todayIso(), -RECENT_DAYS);
   const kept = !full && prev ? rowsByTab(prev, prevNames) : new Map<string, unknown[][]>();
   const long = longTabs(prevNames);
@@ -665,7 +678,7 @@ async function readSome(sheetId: string, prev: Snapshot | undefined, tabs: strin
     const rest = `${tab(name)}!A${from + 1}:${last}`;
     return { name, ranges: from > 0 ? [`${tab(name)}!A1:A${from}`, rest] : [rest], from };
   };
-  const parts = [plan(TRACKING_TAB, `${tab(TRACKING_TAB)}!A1:ZZ`), plan(SETTINGS_TAB, `${tab(SETTINGS_TAB)}!A1:C`), plan(TESTS_TAB, `${tab(TESTS_TAB)}!A1:Z`), ...guessed.map((g) => plan(g.name, g.range))];
+  const parts = guessed.map((g) => plan(g.name, g.range));
   const got = await batchGet(sheetId, parts.flatMap((p) => p.ranges));
   const byName = new Map<string, unknown[][]>();
   let at = 0;
@@ -729,6 +742,11 @@ async function readSome(sheetId: string, prev: Snapshot | undefined, tabs: strin
     modifiedTime,
     lastRead: { kind: full ? 'full' : 'quick', ms: now - started, bytes: readSoFar() - bytes0, at: now },
   };
+  // Your own database gets what changed since the last copy: noted before that copy is replaced, so nothing slips
+  // through. If it fails, the daily comparison finds it. It must never stop the sheet itself from loading.
+  try {
+    await noteChanges(sheetId, prev && { at: prev.loadedAt, tabs: tabCopies(prev) }, { at: now, tabs: tabCopies(snapshot) });
+  } catch { /* see above */ }
   await set(CACHE_KEY, snapshot).catch(() => {});
   return snapshot;
 }
@@ -780,7 +798,7 @@ export async function cachedSnapshot(): Promise<Snapshot | undefined> {
 /** Removes everything of yours kept on this device, entries still waiting to be sent included. */
 export async function clearCache(): Promise<void> {
   await Promise.all(
-    [CACHE_KEY, OUTBOX_KEY, ENTRIES_KEY, FAST_OUTBOX_KEY, SLEEP_OUTBOX_KEY, SUPP_OUTBOX_KEY, DRINK_OUTBOX_KEY, CHECKIN_OUTBOX_KEY, READINGS_KEY, FINDINGS_KEY].map((k) => del(k)),
+    [CACHE_KEY, OUTBOX_KEY, ENTRIES_KEY, FAST_OUTBOX_KEY, SLEEP_OUTBOX_KEY, SUPP_OUTBOX_KEY, DRINK_OUTBOX_KEY, CHECKIN_OUTBOX_KEY, READINGS_KEY, FINDINGS_KEY, SYNC_KEY].map((k) => del(k)),
   ).catch(() => {});
 }
 

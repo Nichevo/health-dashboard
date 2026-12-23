@@ -6,7 +6,8 @@ the browser with your Google sign-in. The host serves the app's code and a few s
 server functions.
 
 A database of your own (Cloudflare D1) is being tested as a replacement for the sheet.
-It is optional, holds a copy of the sheet, and the sheet stays the master.
+It is optional, holds a copy that keeps up with the sheet by itself, and the sheet
+stays the master.
 
 ## Privacy rules for this repo
 
@@ -41,6 +42,9 @@ pre-commit hook. Tests use made-up data only.
   holds a formula is never overwritten.
 - **Offline**: the last copy of your data is cached on the device (IndexedDB) so
   the app opens instantly; log entries made offline are queued and synced later.
+- **Two places (optional)**: with a database of your own connected, rows that change
+  in the sheet are sent there after each refresh, and once a day the two are compared
+  cell by cell.
 - **Layouts**: phone (bottom tabs), Fold open / tablet portrait (side rail, Log
   beside Today), tablet landscape and desktop (topic list, full tables).
 

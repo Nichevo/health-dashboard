@@ -37,6 +37,9 @@ export function columnLetter(index: number): string {
   return s;
 }
 
+/** "A" is 1, "AZ" is 52. */
+export const columnNumber = (letters: string) => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+
 const norm = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 export function buildHeaderMap(rows: unknown[][]): HeaderMap {

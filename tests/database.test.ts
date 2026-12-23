@@ -105,7 +105,7 @@ describe('copying the sheet', () => {
     const s = sheet();
     const { d1 } = await world(s);
     const { run, readOverview } = await import('../src/data/database');
-    const done = await run('sheet-1', { copy: true });
+    const done = await run('made-up-sheet', { copy: true });
     expect(done.map((r) => [r.name, r.rows, r.sent, r.differences])).toEqual([['Tracking', 5, 5, 0], ['Oura Daily', 1201, 1201, 0], ["It's mine", 1, 1, 0], ['Empty', 0, 0, 0]]);
     expect(d1.sql(`SELECT row_no, day FROM sheet_rows WHERE tab = 'Tracking'`)).toEqual([{ row_no: 1, day: null }, { row_no: 2, day: null }, { row_no: 4, day: '2026-01-05' }, { row_no: 5, day: '2026-01-06' }, { row_no: 6, day: '2026-01-07' }]);
     const o = await readOverview();
@@ -121,10 +121,10 @@ describe('copying the sheet', () => {
     const s = sheet();
     const { d1 } = await world(s);
     const { run, readOverview } = await import('../src/data/database');
-    await run('sheet-1', { copy: true });
+    await run('made-up-sheet', { copy: true });
     const reads = async (copy: boolean) => {
       d1.sql('DELETE FROM usage');
-      const done = await run('sheet-1', { copy });
+      const done = await run('made-up-sheet', { copy });
       expect(done.every((r) => !r.differences)).toBe(true);
       return (await readOverview()).usage.read;
     };
@@ -141,17 +141,17 @@ describe('copying the sheet', () => {
     const s = sheet();
     const { calls } = await world(s);
     const { run } = await import('../src/data/database');
-    await run('sheet-1', { copy: true });
+    await run('made-up-sheet', { copy: true });
     s.Tracking[3][1] = 81.5;
     s.Tracking[4] = [];
     s['Oura Daily'].push(['2026-01-08', 77]);
     calls.length = 0;
-    const checked = await run('sheet-1', { copy: false });
+    const checked = await run('made-up-sheet', { copy: false });
     expect(calls).not.toContain('save');
     expect(checked[0]).toMatchObject({ name: 'Tracking', sent: 0, differences: 2 });
     expect(checked[0].cells[0]).toEqual({ cell: 'B4', sheet: 81.5, database: 0.1 + 0.2 });
     expect(checked[1].cells).toEqual([{ cell: 'A1202', sheet: '2026-01-08', database: '' }, { cell: 'B1202', sheet: 77, database: '' }]);
-    const again = await run('sheet-1', { copy: true });
+    const again = await run('made-up-sheet', { copy: true });
     expect(again.map((r) => [r.sent, r.differences])).toEqual([[2, 0], [1, 0], [0, 0], [0, 0]]);
   });
 
@@ -159,9 +159,9 @@ describe('copying the sheet', () => {
     const s = sheet();
     const { d1 } = await world(s);
     const { run } = await import('../src/data/database');
-    await run('sheet-1', { copy: true });
+    await run('made-up-sheet', { copy: true });
     s['Oura Daily'] = [];
-    const [, oura] = await run('sheet-1', { copy: true });
+    const [, oura] = await run('made-up-sheet', { copy: true });
     expect(oura).toMatchObject({ empty: true, sent: 0, differences: 1201 });
     expect(d1.sql(`SELECT COUNT(*) AS n FROM sheet_rows WHERE tab = 'Oura Daily'`)).toEqual([{ n: 1201 }]);
   });
@@ -170,10 +170,10 @@ describe('copying the sheet', () => {
     const s = sheet();
     const { d1 } = await world(s);
     const { run, readOverview } = await import('../src/data/database');
-    await run('sheet-1', { copy: true });
+    await run('made-up-sheet', { copy: true });
     s['Oura days'] = s['Oura Daily'];
     delete s['Oura Daily'];
-    const done = await run('sheet-1', { copy: true });
+    const done = await run('made-up-sheet', { copy: true });
     expect(done.map((r) => [r.name, r.differences, !!r.missing])).toEqual([['Tracking', 0, false], ["It's mine", 0, false], ['Empty', 0, false], ['Oura days', 0, false], ['Oura Daily', 1201, true]]);
     expect(d1.sql(`SELECT COUNT(*) AS n FROM sheet_rows WHERE tab LIKE 'Oura%'`)).toEqual([{ n: 2402 }]);
     expect((await readOverview()).tabs.map((t) => [t.name, t.differences]).at(-1)).toEqual(['Oura Daily', 1201]);
@@ -187,14 +187,14 @@ describe('copying the sheet', () => {
     await readOverview(); // makes the tables
     const today = new Date().toISOString().slice(0, 10);
     d1.sql(`INSERT INTO usage VALUES ('${today}', 0, ${BULK.written - 100})`);
-    await expect(run('sheet-1', { copy: true })).rejects.toBeInstanceOf(AllowanceUsed);
+    await expect(run('made-up-sheet', { copy: true })).rejects.toBeInstanceOf(AllowanceUsed);
     expect(d1.sql('SELECT tab, COUNT(*) AS n FROM sheet_rows GROUP BY tab')).toEqual([{ tab: 'Oura Daily', n: 500 }, { tab: 'Tracking', n: 5 }]);
     // The tabs it didn't finish are named, also the one it was half way through.
-    expect(await stillToCopy('sheet-1', (await readOverview()).tabs)).toEqual(['Oura Daily', "It's mine", 'Empty']);
+    expect(await stillToCopy('made-up-sheet', (await readOverview()).tabs)).toEqual(['Oura Daily', "It's mine", 'Empty']);
     d1.sql('DELETE FROM usage'); // the next day
-    const done = await run('sheet-1', { copy: true });
+    const done = await run('made-up-sheet', { copy: true });
     expect(done.map((r) => [r.sent, r.differences])).toEqual([[0, 0], [701, 0], [1, 0], [0, 0]]);
-    expect(await stillToCopy('sheet-1', (await readOverview()).tabs)).toEqual([]);
+    expect(await stillToCopy('made-up-sheet', (await readOverview()).tabs)).toEqual([]);
   });
 });
 
