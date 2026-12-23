@@ -48,17 +48,21 @@ export const readSoFar = () => bytesRead;
  * refresh reads each tab from there down, so the app's own edits to older rows
  * show straight away. Appends land at the end, which a quick refresh reads anyway.
  */
-const written = new Map<string, number>();
+const written = new Map<string, { row: number; no: number }>();
+let writes = 0;
 export function noteWritten(a1: string): void {
   const m = a1.match(/^'((?:[^']|'')*)'!\$?[A-Z]*\$?(\d*)/);
   if (!m) return;
   const name = m[1].replace(/''/g, "'");
   const row = m[2] ? Number(m[2]) : 1;
-  written.set(name, Math.min(written.get(name) ?? Infinity, row));
+  written.set(name, { row: Math.min(written.get(name)?.row ?? Infinity, row), no: ++writes });
 }
-/** The rows written per tab since the last read, emptied by the read that picks them up. */
-export const writtenRows = () => new Map(written);
-export const clearWritten = (names: Iterable<string>) => { for (const n of names) written.delete(n); };
+/** The rows written per tab since the last read, and how many writes there have been: give both back to `clearWritten` once they're read. */
+export const writtenRows = () => ({ rows: new Map([...written].map(([name, w]) => [name, w.row])), upTo: writes });
+/** Forgets the rows a read has picked up. A tab written to while that read was going on is read again next time. */
+export const clearWritten = ({ rows, upTo }: ReturnType<typeof writtenRows>) => {
+  for (const name of rows.keys()) if ((written.get(name)?.no ?? Infinity) <= upTo) written.delete(name);
+};
 
 /** Waits after a "too many requests" answer: Retry-After if given, else 5 s, 15 s, 40 s. */
 const BACKOFF_MS = [5_000, 15_000, 40_000];
@@ -167,11 +171,14 @@ export async function batchGet(id: string, ranges: string[], render: Render = 'U
 
 export async function batchUpdateValues(id: string, data: { range: string; values: unknown[][] }[]): Promise<void> {
   if (!data.length) return;
-  for (const d of data) noteWritten(d.range);
+  const note = () => { for (const d of data) noteWritten(d.range); };
+  note();
   await call(`${BASE}/${encodeURIComponent(id)}/values:batchUpdate`, {
     method: 'POST',
     body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data }),
   });
+  // Again now that it's in: a refresh that started while this was under way may have read the old values.
+  note();
 }
 
 /** Appends rows after the last row with data; returns the A1 range written. */

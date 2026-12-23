@@ -2,6 +2,7 @@ import { useMemo, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { dueOn } from '../calc/supplements';
 import { addDays, formatWithDay, todayIso, isIsoDate, type IsoDate } from '../data/dates';
+import { hasScale } from '../data/dailyNumbers';
 import { TRACKING_FIELDS } from '../data/fields';
 import type { LogEntry } from '../data/write';
 import { StatusBar } from '../ui/StatusBar';
@@ -93,6 +94,7 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
           <Field label="Ketosis level" value={f.ketosis} onInput={setF('ketosis')} />
           <Field label="Ketosis (ppm)" value={f.ketosisPpm} onInput={setF('ketosisPpm')} />
         </div>
+        {hasScale(model.map, model.settings) && <a class="small" href={`#/data/${date}`} style={{ fontWeight: 600 }}>Body fat, water, muscle and the rest ›</a>}
         <div class="small muted">Blood pressure, morning (before coffee, average of two)</div>
         <div class="form-grid three">
           <Field label="Sys" mode="numeric" value={f.bpAmSys} onInput={setF('bpAmSys')} />
@@ -193,7 +195,10 @@ export function LogPage({ date: param }: { date?: string }) {
           <button class="btn" aria-label="Next day" disabled={date >= today} onClick={() => go(addDays(date, 1))}>›</button>
         </div>
       </div>
-      <a class="small" href={`#/day/${date}`} style={{ fontWeight: 600, alignSelf: 'flex-end' }}>See the whole day ›</a>
+      <div class="between small" style={{ fontWeight: 600 }}>
+        <a href={`#/data/${date}`}>Daily numbers, any day ›</a>
+        <a href={`#/day/${date}`}>See the whole day ›</a>
+      </div>
       <StatusBar />
       <LogForm date={date} />
       <LifeEventsCard date={date} />

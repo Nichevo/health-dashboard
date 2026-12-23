@@ -1,5 +1,6 @@
 import { addDays, daysBetween, type IsoDate } from '../data/dates';
 import type { Model } from '../data/store';
+import { hasScale } from '../data/dailyNumbers';
 import { PART_FROM, PART_LABEL, answerOf, answerText, checkItemsFrom, parseWhen, partsInUse, partsOf, type Part } from '../data/checkins';
 import { bpPage, overLabel } from './bp';
 import { walkMinutesByDay } from './oura';
@@ -123,7 +124,7 @@ export function todayTodo(model: Model, today: IsoDate, hour: number, minute?: n
     out.push({
       key: 'weight', label: 'Weigh in', done: typeof w === 'number',
       detail: typeof w === 'number' ? `${w.toFixed(1)} kg` : last ? `Last ${daysBetween(last.date, today) === 1 ? 'yesterday' : `${daysBetween(last.date, today)} days ago`}` : 'No weigh-ins yet',
-      href: '#/log', cta: 'Log', when: 'morning',
+      href: hasScale(model.map, s) ? `#/data/${today}` : '#/log', cta: 'Log', when: 'morning',
     });
   }
 

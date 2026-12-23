@@ -24,6 +24,7 @@ import { buildSuppItems, keyOf, parseSlots, type SuppItem } from '../calc/supple
 import { BOTTLE_COLUMNS, bottleToRows, parseBottles, type Bottle } from './bottles';
 import { columnLetter, columnNumber } from './headers';
 import { SYNC_KEY, noteChanges } from './databaseSync';
+import { CELLS_KEY, noteSavedRows, waitingChanges } from './cells';
 import { EX_LOG_COLUMNS, LEVEL_COLUMNS, exLogToRow, levelToRow, parseExLog, parseLevels, type ExLogRow } from './exercise';
 import { buildExercise, type ExerciseModel } from '../calc/exerciseModel';
 import type { LevelChange } from '../calc/levels';
@@ -581,6 +582,9 @@ export interface ReadStats {
   at: number;
 }
 
+/** When the read that made a copy started: anything saved after that may not be in it. */
+export const readFrom = (s: Snapshot) => (s.lastRead ? s.lastRead.at - s.lastRead.ms : s.loadedAt);
+
 /** The snapshot's row lists by tab name. */
 function rowsByTab(s: Snapshot, names: ReturnType<typeof parseSettings>['tabs']): Map<string, unknown[][]> {
   const pairs: [string, unknown[][] | undefined][] = [
@@ -658,6 +662,7 @@ async function readSome(sheetId: string, prev: Snapshot | undefined, tabs: strin
   if (!tabs.includes(TRACKING_TAB)) throw new Error(`The sheet has no "${TRACKING_TAB}" tab.`);
   const started = Date.now();
   const bytes0 = readSoFar();
+  if (prev) await noteSavedRows(readFrom(prev));
   const written = writtenRows();
   const modified = sheetModified(sheetId);
   const [header] = await batchGet(sheetId, [`${tab(TRACKING_TAB)}!1:${HEADER_ROWS}`], 'FORMATTED_VALUE');
@@ -673,7 +678,7 @@ async function readSome(sheetId: string, prev: Snapshot | undefined, tabs: strin
   const plan = (name: string, range: string): Part => {
     const old = long.has(name) ? kept.get(name) : undefined;
     if (!old) return { name, ranges: [range], from: 0 };
-    const from = recentStart(old, since, written.get(name));
+    const from = recentStart(old, since, written.rows.get(name));
     const last = range.split('!')[1].split(':')[1]?.replace(/\d+$/, '') || 'ZZ';
     const rest = `${tab(name)}!A${from + 1}:${last}`;
     return { name, ranges: from > 0 ? [`${tab(name)}!A1:A${from}`, rest] : [rest], from };
@@ -704,7 +709,7 @@ async function readSome(sheetId: string, prev: Snapshot | undefined, tabs: strin
   const present = wanted.map((w) => w.name);
   const rowsOf = (t: string) => (present.includes(t) ? byName.get(t) ?? [] : []);
   const modifiedTime = await modified;
-  clearWritten(written.keys());
+  clearWritten(written);
   const now = Date.now();
   const snapshot: Snapshot = {
     loadedAt: now,
@@ -798,13 +803,13 @@ export async function cachedSnapshot(): Promise<Snapshot | undefined> {
 /** Removes everything of yours kept on this device, entries still waiting to be sent included. */
 export async function clearCache(): Promise<void> {
   await Promise.all(
-    [CACHE_KEY, OUTBOX_KEY, ENTRIES_KEY, FAST_OUTBOX_KEY, SLEEP_OUTBOX_KEY, SUPP_OUTBOX_KEY, DRINK_OUTBOX_KEY, CHECKIN_OUTBOX_KEY, READINGS_KEY, FINDINGS_KEY, SYNC_KEY].map((k) => del(k)),
+    [CACHE_KEY, OUTBOX_KEY, ENTRIES_KEY, FAST_OUTBOX_KEY, SLEEP_OUTBOX_KEY, SUPP_OUTBOX_KEY, DRINK_OUTBOX_KEY, CHECKIN_OUTBOX_KEY, CELLS_KEY, READINGS_KEY, FINDINGS_KEY, SYNC_KEY].map((k) => del(k)),
   ).catch(() => {});
 }
 
 /** Entries and taps on this device that haven't reached the sheet. */
 export async function waitingCount(): Promise<number> {
-  const boxes = await Promise.all([pendingEntries(), pendingFastOps(), pendingSleepOps(), pendingSuppOps(), pendingDrinkOps(), pendingCheckIns()]);
+  const boxes = await Promise.all([pendingEntries(), pendingFastOps(), pendingSleepOps(), pendingSuppOps(), pendingDrinkOps(), pendingCheckIns(), waitingChanges()]);
   return boxes.reduce((n, b) => n + b.length, 0);
 }
 

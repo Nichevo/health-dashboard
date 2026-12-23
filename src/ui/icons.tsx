@@ -12,3 +12,4 @@ export const IconRefresh = () => <svg {...base} width="18" height="18"><path d="
 export const IconExercise = () => <svg {...base}><path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12" /></svg>;
 export const IconTrack = () => <svg {...base}><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h4" /><circle cx="15" cy="16" r="3" /></svg>;
 export const IconInsights = () => <svg {...base}><path d="M3 17l6-6 4 4 8-8" /><circle cx="18" cy="18" r="3" /></svg>;
+export const IconData = () => <svg {...base}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 10h18M3 15h18M9.5 4v16" /></svg>;

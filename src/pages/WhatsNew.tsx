@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'data-page',
+    date: '2026-12-24',
+    title: 'Data: your daily numbers, easy to put right',
+    text: 'Everything you type from the scale, with your chores and comments, one day at a time or many days at once. Type over any number, move or swap days that got mixed up, paste a block, and undo any of it. Days that look mixed up are marked. Open it from the menu, from "Weigh in" on Today, or in Track.',
+    href: '#/data',
+    link: 'Open Data',
+  },
+  {
     id: 'backup',
     date: '2026-12-23',
     title: 'Daily backup to Dropbox',

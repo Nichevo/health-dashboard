@@ -27,6 +27,8 @@ describe('Today: one To do list', () => {
     const done = todayTodo(m, addDays(START, 9), 8).find((i) => i.key === 'weight')!;
     expect(done.done).toBe(true);
     expect(done.detail).toBe('99.1 kg');
+    // The sheet has the scale's other numbers too, so it opens where all of them are typed.
+    expect(done.href).toBe(`#/data/${addDays(START, 9)}`);
     const missing = todayTodo(m, addDays(START, 5), 8).find((i) => i.key === 'weight')!;
     expect(missing.done).toBe(false);
     expect(missing.detail).toBe('Last 3 days ago');
