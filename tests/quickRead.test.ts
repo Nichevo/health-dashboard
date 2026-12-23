@@ -130,6 +130,21 @@ describe('quick refresh', () => {
     expect(again.lastRead?.kind).toBe('full');
   });
 
+  it('reads lights-out times back, so getting up keeps them', async () => {
+    const bed = isoToSerial(day(1)) + 22.5 / 24;
+    const lights = bed + 40 / 1440;
+    sheet['Sleep times'] = [['Bed', 'Up', 'Hours', 'Source', 'Note', 'Lights out'], [bed, '', '', 'App', '', lights]];
+    fakeApi();
+    vi.stubGlobal('navigator', { onLine: true });
+    const { buildModel, fetchSnapshot, saveSleepOp } = await import('../src/data/store');
+    const model = buildModel(await fetchSnapshot(ID));
+    expect(model.sleepTaps).toMatchObject([{ bed, lights }]);
+    const written: { range: string; values: unknown[][] }[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => { written.push(...JSON.parse(String(init.body)).data); return new Response('{}'); });
+    await saveSleepOp(ID, model, { kind: 'up', bed, at: bed + 8 / 24 });
+    expect(written).toEqual([{ range: "'Sleep times'!A2:F2", values: [[`${day(1)} 22:30`, `${day(0)} 06:30`, 8, 'App', '', `${day(1)} 23:10`]] }]);
+  });
+
   it('tells when the sheet has not changed since the copy', async () => {
     fakeApi();
     const { fetchSnapshot, sheetUnchanged } = await import('../src/data/store');

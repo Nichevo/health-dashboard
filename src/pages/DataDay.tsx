@@ -21,7 +21,7 @@ function DayStrip({ d, day, go }: { d: Daily; day: IsoDate; go: (day: IsoDate) =
     if (el) box.current!.scrollTo({ left: el.offsetLeft - box.current!.clientWidth / 2 + el.offsetWidth / 2 });
   }, [day]);
   return (
-    <div class="day-strip" ref={box}>
+    <div class="data-days" ref={box}>
       {[...days].reverse().map((x) => {
         const mark = d.flag(x) ? 'odd' : d.missed(x) ? 'bare' : undefined;
         const [name, no] = formatWithDay(x).split(' ');

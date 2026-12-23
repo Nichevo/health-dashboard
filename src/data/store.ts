@@ -542,8 +542,9 @@ function allRanges(names: ReturnType<typeof parseSettings>['tabs'], tabs: string
 /** The extra tabs a refresh reads, by the tab names in Settings, with narrow ranges where it helps. */
 function extraRanges(names: ReturnType<typeof parseSettings>['tabs'], tabs: string[]): { name: string; range: string }[] {
   const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments, names.exerciseLevels, names.exerciseLog];
-  // Narrow ranges for the food tabs keep the download small.
-  const width: Record<string, string> = { [names.suppList]: 'A1:I', [names.suppLog]: 'A1:K', [names.suppBottles]: 'A1:N', [names.fasts]: 'A1:I', [names.sleepTimes]: 'A1:E', [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: 'A1:H', [names.plan]: 'A1:Z120' };
+  // Narrow ranges for the food tabs keep the download small. The app's own tabs are read as wide as it writes them.
+  const all = (columns: readonly string[]) => `A1:${columnLetter(columns.length - 1)}`;
+  const width: Record<string, string> = { [names.suppList]: all(SUPP_LIST_COLUMNS), [names.suppLog]: all(SUPP_LOG_COLUMNS), [names.suppBottles]: all(BOTTLE_COLUMNS), [names.fasts]: all(FAST_COLUMNS), [names.sleepTimes]: all(SLEEP_COLUMNS), [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: all(DRINK_COLUMNS), [names.plan]: 'A1:Z120' };
   return [...new Set(extra.filter((t) => tabs.includes(t)))].map((t) => ({ name: t, range: `${tab(t)}!${width[t] ?? 'A1:AZ'}` }));
 }
 
