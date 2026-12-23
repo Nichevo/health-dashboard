@@ -4,7 +4,8 @@ import { asText, cellKey, isUndone, overlayOf, rowsOverlay, sameCell, undoOf, ty
 import { bmiOf, dailyColumns, fractionAt, isBlank, pickedColumns, readTyped, refOf, sayPicked, valueOf, type DailyKind, type Raw, type Typed } from '../data/dailyNumbers';
 import { formatWithDay, isoToSerial, todayIso, type IsoDate } from '../data/dates';
 import { findColumn, parseColumnRef } from '../data/headers';
-import { readFrom, wholeTab, type Model } from '../data/store';
+import { readFrom, wholeTab } from '../data/snapshot';
+import type { Model } from '../data/store';
 import { keptFacts, keptTab, readFacts, readTab, rowsToLookAt, worksOut, type TabFacts, type TabRead } from '../data/tableRows';
 import { arrange, asOf, findTables, headingRow, isFiltering, read, rowName, seenTable, show, sumUp, trackingTable, usualSort, valueIn, valuesIn, writtenWhole, type Filter, type Format, type Kind, type Sort, type TableColumn, type View } from '../data/tables';
 import { TRACKING_TAB } from '../data/tracking';

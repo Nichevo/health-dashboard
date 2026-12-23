@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Snapshot } from '../src/data/store';
+import type { Snapshot } from '../src/data/snapshot';
 import type { OwnCell } from '../src/google/sheets';
 import { fakeGoogle } from './google';
 
@@ -99,7 +99,7 @@ describe('asking the sheet', () => {
 
 describe("the app's own copy", () => {
   it('counts as the whole tab only when all of it was read', async () => {
-    const { wholeTab } = await import('../src/data/store');
+    const { wholeTab } = await import('../src/data/snapshot');
     const { parseSettings } = await import('../src/data/settings');
     const { drinks } = parseSettings([]).tabs;
     const copy = (heads: string[]) => ({ loadedAt: 1, header: [], tracking: [], trackingFirstRow: 6, settingsRows: [['key', 'value']], testsRows: [], tabs: ['Fasts', drinks, 'Odds and ends'], fastRows: [['Start', 'End'], [1, 2]], drinkRows: [heads, [1]] }) as unknown as Snapshot;

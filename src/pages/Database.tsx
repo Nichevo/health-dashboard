@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { AllowanceUsed, LoginEnded, NotSetUp, allowanceResets, readOverview, resetTime, stillToCopy, type Overview, type Step, type TabResult, type TabState } from '../data/database';
 import { compare, compareSums, comparisons } from '../data/databaseSync';
-import { tabCopies } from '../data/store';
+import { checkOwnRead } from '../data/ownCheck';
+import { tabCopies } from '../data/snapshot';
 import { dayShare } from '../calc/status';
 import { formatShort } from '../data/dates';
 import { BackupsCard, Differences, Progress, PutBackCard, num, rowsOf, when } from './DatabaseBackups';
-import { CheckCard, SumsCard } from './DatabaseCheck';
+import { CheckCard, DevicesCard, SumsCard } from './DatabaseCheck';
 import { BULK, FREE, type Usage } from '../../server/limits';
 
 // Settings › Your own database: whether it keeps up with the sheet, copying the
@@ -84,8 +85,10 @@ export function DatabasePage() {
       });
       const off = all.filter((r) => r.differences || r.empty).length;
       setNotice(off ? `${num(all.length - off)} of ${num(all.length)} tabs match. The others are listed below.` : `All ${num(all.length)} tabs match the sheet, cell by cell.`);
-      // Its card says how this went, and on which day. When it can't be done now, it's done tomorrow.
-      if (model) await compareSums(config.healthSheetId, tabCopies(model.snapshot)).catch(() => {});
+      // Their cards say how these went, and on which day. What can't be done now is done tomorrow.
+      const copies = model && tabCopies(model.snapshot);
+      if (copies) await compareSums(config.healthSheetId, copies).catch(() => {});
+      if (copies && copy) await checkOwnRead(config.healthSheetId, copies).then(load, () => {});
     } catch (e) {
       if (!alive.current) return;
       if (ctl.signal.aborted) setNotice('Stopped. The next copy carries on from here.');
@@ -120,6 +123,7 @@ export function DatabasePage() {
           )}
           {state && state.tabs.length > 0 && <CheckCard state={state} waiting={waiting} />}
           {state?.sums && <SumsCard sums={state.sums} />}
+          {!!state?.devices?.length && <DevicesCard devices={state.devices} />}
           <div class="card stack">
             <h2>Copy from the sheet</h2>
             <div class="small muted">Copies every tab, then reads it all back and compares each cell. Only rows that changed since last time are sent. The first copy is the big one and may need a second day. After that it happens by itself once a day, and this does it now.</div>

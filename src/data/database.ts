@@ -161,6 +161,7 @@ export interface SheetTab { title: string; rows: number; columns: number }
 const SHEET_PAGE = 10_000;
 /** Cells asked of the database at a time, to stay inside the free plan's computing time per request. */
 const READ_CELLS = 30_000;
+const FIRST_ROWS = 200;
 const MAX_ROWS = 2_000;
 
 /** Tabs to copy: all of them, except ones named with a leading underscore (sync tests and the like). */
@@ -201,15 +202,17 @@ async function readSheet(sheetId: string, tabs: SheetTab[], signal?: AbortSignal
   return out;
 }
 
-/** A tab's rows in the database, all of them or only those after a row number. */
-export async function readDatabase(name: string, columns: number, signal?: AbortSignal, after = 0): Promise<Rows> {
+/** A tab's rows in the database, all of them or only those after a row number. Without its number of columns, the first few rows tell how wide it is. */
+export async function readDatabase(name: string, columns?: number, signal?: AbortSignal, after = 0): Promise<Rows> {
   const out: Rows = new Map();
-  const limit = Math.max(50, Math.min(MAX_ROWS, Math.floor(READ_CELLS / columns)));
+  let wide = columns ?? READ_CELLS / FIRST_ROWS;
   for (;;) {
+    const limit = Math.max(50, Math.min(MAX_ROWS, Math.floor(READ_CELLS / wide)));
     const { rows, more } = await call<{ rows: [number, Row][]; more: boolean }>('read', { tab: name, after, limit }, signal);
     for (const [n, cells] of rows) out.set(n, cells);
     if (!more) return out;
     after = rows[rows.length - 1][0];
+    wide = columns ?? Math.max(...rows.map(([, cells]) => cells.length));
   }
 }
 

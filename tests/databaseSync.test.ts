@@ -36,9 +36,10 @@ afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 async function start(sheet: Sheet = madeUp()) {
   const w = await world(sheet);
   const store = await import('../src/data/store');
+  const { tabCopies } = await import('../src/data/snapshot');
   const sync = await import('../src/data/databaseSync');
   const db = await import('../src/data/database');
-  const refresh = async (full = false) => store.tabCopies(await store.fetchSnapshot(ID, { full }));
+  const refresh = async (full = false) => tabCopies(await store.fetchSnapshot(ID, { full }));
   const row = (tab: string, n: number) => {
     const [r] = w.d1.sql(`SELECT cells FROM sheet_rows WHERE tab = '${tab}' AND row_no = ${n}`);
     return r ? JSON.parse(r.cells as string) as unknown[] : null;
@@ -75,10 +76,10 @@ describe('sending what changed in the sheet', () => {
     expect(row('Tracking', 203)).toEqual([serial(0), 79.4, 55]);
     expect(row('My Water', 32)).toEqual([serial(0), 0.6, 'Coffee', 200, '', '', '', '', '', 'from the widget']);
     expect(row('My Water', 4)).toBeNull();
-    // One request to Google for all of them, one to the database for each tab, three rows written and the counting.
+    // One request to Google for all of them, one to the database for each tab. Three rows written, and a line in the log and the counting for each request.
     expect(asked).toEqual([["'Tracking'!A203:ZZ203", "'My Water'!A4:ZZ4", "'My Water'!A32:ZZ32"]]);
     expect(calls).toEqual(['overview', 'save', 'save', 'save']);
-    expect(d1.sql('SELECT rows_written FROM usage')).toEqual([{ rows_written: 3 + 3 }]);
+    expect(d1.sql('SELECT rows_written FROM usage')).toEqual([{ rows_written: 3 + 3 + 3 }]);
     // Nothing left to send.
     calls.length = asked.length = 0;
     await refresh();

@@ -6,7 +6,7 @@ import { call, tidyRow, type Rows } from './database';
 import { daysBetween, todayIso } from './dates';
 import { columnLetter } from './headers';
 import { SETTINGS_TAB, parseSettings, type Settings } from './settings';
-import type { TabCopy } from './store';
+import type { TabCopy } from './snapshot';
 import type { SumsCheck, SumsFound } from '../../server/database';
 
 // Holds what the app works out itself (calc/sheetSums.ts) against what the

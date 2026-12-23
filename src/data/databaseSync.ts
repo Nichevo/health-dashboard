@@ -14,10 +14,10 @@
 
 import { get, update } from 'idb-keyval';
 import { SheetsError, batchGet, tab as quoted } from '../google/sheets';
-import { AllowanceUsed, FRESH_MS, NotSetUp, allowanceResets, inTurn, readOverview, run, sameRow, sendRows, tidyRow, type Cell, type Compared, type Overview, type Rows, type Step, type TabResult, type TabState } from './database';
+import { AllowanceUsed, FRESH_MS, NotSetUp, allowanceResets, inTurn, readOverview, run, sameRow, sendRows, tidyRow, type Cell, type Compared, type Overview, type Row, type Rows, type Step, type TabResult, type TabState } from './database';
 import { daysBetween, rowDate, todayIso, type IsoDate } from './dates';
 import { columnLetter } from './headers';
-import type { TabCopy } from './store';
+import type { TabCopy } from './snapshot';
 import { checkSums } from './sumsCheck';
 import type { Found, MissedCell } from '../../server/database';
 
@@ -80,9 +80,9 @@ const sent = (name: string, at: number, rows?: number[]) => update<Noted | undef
 /** Rows this near each other are read as one stretch: each stretch makes the request longer. */
 const NEAR = 20;
 /** Stretches asked for in one request. */
-const MOST_PARTS = 50;
+export const MOST_PARTS = 50;
 
-interface Part { name: string; from: number; to: number }
+export interface Part { name: string; from: number; to: number }
 
 /** Row numbers as stretches from–to. */
 export function stretches(rows: number[]): [from: number, to: number][] {
@@ -99,7 +99,7 @@ export function stretches(rows: number[]): [from: number, to: number][] {
  * The rows of some stretches as they are in the sheet now, in full: the app
  * itself reads only the first columns of some tabs. Null for a tab that is gone.
  */
-async function readRows(sheet: string, parts: Part[]): Promise<(unknown[][] | null)[]> {
+export async function readRows(sheet: string, parts: Part[]): Promise<(unknown[][] | null)[]> {
   try {
     const got = await batchGet(sheet, parts.map((p) => `${quoted(p.name)}!A${p.from}:ZZ${p.to}`));
     return parts.map((_, i) => got[i]?.values ?? []);
@@ -173,9 +173,18 @@ function heading(sheet: Rows, column: number): string {
 }
 
 /** Examples kept per tab, and from one row. */
-const MOST_CELLS = 5;
+export const MOST_CELLS = 5;
 const MOST_IN_ROW = 2;
 const short = (c: Cell | undefined): Cell => (typeof c === 'string' ? c.slice(0, 100) : c ?? '');
+
+/** The first cells of row `n` that aren't the same on both sides, among the columns the app reads. `tab` is for the headings. */
+export function cellsOff(tab: Rows, n: number, sheet: Row, database: Row, columns: number): MissedCell[] {
+  const out: MissedCell[] = [];
+  for (let i = 0; i < Math.min(columns, Math.max(sheet.length, database.length)) && out.length < MOST_IN_ROW; i++) {
+    if ((sheet[i] ?? '') !== (database[i] ?? '')) out.push({ cell: `${columnLetter(i)}${n}`, day: rowDate(sheet.length ? sheet : database), column: heading(tab, i).slice(0, 100), sheet: short(sheet[i]), database: short(database[i]) });
+  }
+  return out;
+}
 
 /**
  * Tells what the database had really missed from what no device had seen yet.
@@ -192,15 +201,8 @@ export function missedRows(c: Compared, copy: TabCopy | undefined, noted: Pick<N
     const now = part(c.sheet.get(n));
     return sameRow(now, part(copy.rows[n - 1])) && !sameRow(now, part(c.database.get(n)));
   });
-  const cells: MissedCell[] = [];
-  for (const n of rows) {
-    const [a, b] = [c.sheet.get(n) ?? [], c.database.get(n) ?? []];
-    const most = Math.min(MOST_CELLS, cells.length + MOST_IN_ROW);
-    for (let i = 0; i < Math.min(copy.columns, Math.max(a.length, b.length)) && cells.length < most; i++) {
-      if ((a[i] ?? '') !== (b[i] ?? '')) cells.push({ cell: `${columnLetter(i)}${n}`, day: rowDate(a.length ? a : b), column: heading(c.sheet, i).slice(0, 100), sheet: short(a[i]), database: short(b[i]) });
-    }
-  }
-  return { missed: rows.length, cells };
+  const cells = rows.slice(0, MOST_CELLS).flatMap((n) => cellsOff(c.sheet, n, c.sheet.get(n) ?? [], c.database.get(n) ?? [], copy.columns));
+  return { missed: rows.length, cells: cells.slice(0, MOST_CELLS) };
 }
 
 /** The comparison going on now, by itself or asked for by hand. */
@@ -241,7 +243,12 @@ export async function compareSums(sheet: string, copies: Map<string, TabCopy>, d
 }
 
 const CHECK_KEY = 'hd.databaseCheck';
-const RETRY_MS = 60 * 60_000;
+/** The day this device last saw a comparison through. */
+export function comparedOn(): IsoDate | undefined {
+  try { return (JSON.parse(localStorage.getItem(CHECK_KEY) ?? '{}') as { day?: IsoDate }).day; } catch { return undefined; }
+}
+/** What failed is tried again after this long. */
+export const RETRY_MS = 60 * 60_000;
 /** On mobile data the comparison, some megabytes, waits this many days for Wi-Fi. */
 const PATIENCE_DAYS = 3;
 let looking = false;

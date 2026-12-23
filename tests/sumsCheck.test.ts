@@ -56,9 +56,10 @@ async function start(change?: (tabs: Record<string, unknown[][]>) => void) {
   const google = globalThis.fetch;
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => (/^\/api\/|\/cdn-cgi\//.test(String(url)) ? site : google)(url, init));
   const store = await import('../src/data/store');
+  const { tabCopies } = await import('../src/data/snapshot');
   const { checkSums } = await import('../src/data/sumsCheck');
   const { readOverview } = await import('../src/data/database');
-  const copies = store.tabCopies(await store.fetchSnapshot(ID, { full: true }));
+  const copies = tabCopies(await store.fetchSnapshot(ID, { full: true }));
   g.asked.length = 0;
   return { g, calls, check: () => checkSums(ID, copies), kept: async () => (await readOverview()).sums };
 }

@@ -1,3 +1,4 @@
+import { noteEntered } from '../data/entered';
 import { columnLetter } from '../data/headers';
 import { NeedsSignIn, dropToken, getToken } from './auth';
 
@@ -170,16 +171,21 @@ export async function batchGet(id: string, ranges: string[], render: Render = 'U
   return r.valueRanges ?? [];
 }
 
+/** Asks for the cells back as they are after a save, in the way a refresh reads them. */
+const ANSWER = { includeValuesInResponse: true, responseValueRenderOption: 'UNFORMATTED_VALUE', responseDateTimeRenderOption: 'SERIAL_NUMBER' };
+interface Updated { updatedRange?: string; updatedData?: { values?: unknown[][] } }
+
 export async function batchUpdateValues(id: string, data: { range: string; values: unknown[][] }[]): Promise<void> {
   if (!data.length) return;
   const note = () => { for (const d of data) noteWritten(d.range); };
   note();
-  await call(`${BASE}/${encodeURIComponent(id)}/values:batchUpdate`, {
+  const { responses } = await call<{ responses?: Updated[] }>(`${BASE}/${encodeURIComponent(id)}/values:batchUpdate`, {
     method: 'POST',
-    body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data }),
+    body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data, ...ANSWER }),
   });
   // Again now that it's in: a refresh that started while this was under way may have read the old values.
   note();
+  data.forEach((d, i) => { const now = responses?.[i]?.updatedData; if (now) noteEntered(d.range, d.values, now.values ?? []); });
 }
 
 /**
@@ -188,11 +194,13 @@ export async function batchUpdateValues(id: string, data: { range: string; value
  * which leaves a table beside this one alone.
  */
 export async function append(id: string, range: string, values: unknown[][], insert = true): Promise<string> {
-  const r = await call<{ updates: { updatedRange: string } }>(
-    `${BASE}/${encodeURIComponent(id)}/values/${encodeURIComponent(range)}:append?${q({ valueInputOption: 'USER_ENTERED', insertDataOption: insert ? 'INSERT_ROWS' : 'OVERWRITE' })}`,
+  const { updates } = await call<{ updates: Updated & { updatedRange: string } }>(
+    `${BASE}/${encodeURIComponent(id)}/values/${encodeURIComponent(range)}:append?${q({ valueInputOption: 'USER_ENTERED', insertDataOption: insert ? 'INSERT_ROWS' : 'OVERWRITE', ...ANSWER, includeValuesInResponse: 'true' })}`,
     { method: 'POST', body: JSON.stringify({ values }) },
   );
-  return r.updates.updatedRange;
+  // With a gap in front it isn't certain which column the answer starts at.
+  if (updates.updatedData && values.every((line) => line[0] != null)) noteEntered(updates.updatedRange, values, updates.updatedData.values ?? []);
+  return updates.updatedRange;
 }
 
 /** One cell, and where what it holds comes from. */
