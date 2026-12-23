@@ -7,6 +7,7 @@ import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local
 import { todayIso } from './data/dates';
 import { backUpDatabaseIfDue } from './data/databaseBackup';
 import { compareIfDue, sendChanges } from './data/databaseSync';
+import { addChange, allChanges, sendCells, waitingChanges, type Change } from './data/cells';
 import { backUpIfDue, disconnectDropbox, finishDropbox } from './data/dropbox';
 import {
   addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, saveReview as storeSaveReview, saveExperiment as storeSaveExperiment, addLabs as storeAddLabs, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox, sheetUnchanged, tabCopies,
@@ -97,6 +98,12 @@ interface AppCtx {
   importDrinks: (drinks: ImportedDrink[]) => Promise<DrinkMerge>;
   /** Level changes for the Exercise levels tab; `quiet` skips the sign-in prompt. */
   saveLevels: (rows: LevelChange[], quiet?: boolean) => Promise<void>;
+  /** Changes made to Tracking's cells on the Data page of this device, oldest first. */
+  changes: Change[];
+  /** Keeps changes to cells on this device and sends them a moment later, so a row of numbers goes in one go. */
+  changeCells: (...c: Parameters<typeof addChange>[0][]) => Promise<void>;
+  /** Tells that the Data page was opened or left. After it's left nothing waits any more: the other pages show the new numbers. */
+  onDataPage: (open: boolean) => void;
   /** Amounts for added moves, to the Exercise log tab. */
   addExLog: (rows: (Omit<ExLogRow, 'row'> & { unit: string })[]) => Promise<void>;
   toast: (msg: string) => void;
@@ -121,8 +128,8 @@ export function useApp(): AppCtx {
 /** No connection, no answer, no sign-in or "too busy": nothing else would get through either. */
 const stopsAll = (e: unknown) => e instanceof NeedsSignIn || e instanceof CantReach || e instanceof SheetsTimeout || e instanceof TypeError || isQuotaError(e);
 
-/** Day log entries and check-ins waiting on this device, for the banner. */
-const countPending = async () => (await pendingEntries()).length + (await pendingCheckIns()).length;
+/** Day log entries, check-ins and changed cells waiting on this device, for the banner. */
+const countPending = async () => (await pendingEntries()).length + (await pendingCheckIns()).length + (await waitingChanges()).length;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -132,6 +139,13 @@ const AUTO_ON_SHOW_MS = 2 * 60_000;
 const AUTO_EVERY_MS = 5 * 60_000;
 /** Your own database gets what changed this long after a reload, so a row of taps goes in one go. */
 const SEND_AFTER_MS = 3_000;
+/** Changed cells go to the sheet this long after the last one, but the first never waits longer than the second figure. */
+const CELLS_AFTER_MS = 2_500;
+const CELLS_WITHIN_MS = 10_000;
+/** And again this long after a try that failed. */
+const CELLS_AGAIN_MS = 60_000;
+/** The rest of the app gets the changed numbers once you've stopped typing for this long: rebuilding everything takes a phone a moment. */
+const CELLS_RELOAD_MS = 10_000;
 
 export function AppProvider({ children }: { children: ComponentChildren }) {
   const [config, setConfigState] = useState<LocalConfig>(loadLocalConfig);
@@ -146,6 +160,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
   const [suppOps, setSuppOps] = useState<SuppOp[]>([]);
   const [drinkOps, setDrinkOps] = useState<DrinkOp[]>([]);
   const [checkInOps, setCheckInOps] = useState<CheckInOp[]>([]);
+  const [changes, setChanges] = useState<Change[]>([]);
   /** The queues on this device have been read, so the model shown includes them. */
   const [ready, setReady] = useState(false);
   // Supplement taps shown at once while they're being saved (the save then reloads the sheet).
@@ -178,11 +193,23 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     return s === 'ok';
   }, []);
 
+  const dataPage = useRef(false);
+  /** Sends changed cells, says so when one couldn't be done, and returns how many were (and how many weren't). */
+  const sendAndTell = useCallback(async (sheetId: string) => {
+    const ended = await sendCells(sheetId);
+    const refused = ended.find((c) => c.state === 'refused');
+    // The Data page itself says how the last change ended.
+    const seen = dataPage.current && (await allChanges()).pop()?.id === refused?.id;
+    if (refused && !seen) toast(`Not saved: ${refused.what}. ${refused.note}`);
+    const saved = ended.filter((c) => c.state === 'saved').length;
+    return { saved, refused: ended.length - saved };
+  }, [toast]);
+
   const loadOnce = useCallback(async (sheetId: string, how: LoadHow = {}) => {
     // An automatic refresh is skipped when the sheet hasn't changed since the
     // copy on this device was read and nothing is waiting to be sent.
     if (how.auto && !how.full) {
-      const waiting = (await pendingEntries()).length + (await pendingFastOps()).length + (await pendingSleepOps()).length + (await pendingSuppOps()).length + (await pendingDrinkOps()).length + (await pendingCheckIns()).length;
+      const waiting = (await pendingEntries()).length + (await pendingFastOps()).length + (await pendingSleepOps()).length + (await pendingSuppOps()).length + (await pendingDrinkOps()).length + (await pendingCheckIns()).length + (await waitingChanges()).length;
       const snap = await cachedSnapshot();
       const sameDay = !!snap?.fullReadAt && todayIso(new Date(snap.fullReadAt)) === todayIso();
       if (!waiting && sameDay && (await sheetUnchanged(sheetId, snap))) {
@@ -216,6 +243,8 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       let stale = false;
       const sent = await attempt(() => flushOutbox(sheetId, m));
       if (sent) stale = true;
+      const cellsSent = await attempt(async () => (await sendAndTell(sheetId)).saved);
+      if (cellsSent) stale = true;
       const fresh = async () => {
         if (stale) m = buildModel(await fetchSnapshot(sheetId));
         stale = true;
@@ -230,8 +259,9 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       const filled = await saveDrinkBackfill(sheetId, stale ? await fresh() : m).catch(() => false);
       // Short fasts saved by an older phone app over the day's real fast in Tracking.
       const repaired = await saveTrackingFastRepairs(sheetId, stale ? await fresh() : m).catch(() => false);
-      if (sent || fastSent || sleepSent || suppSent || drinkSent || checkInSent || filled || repaired || failed) {
-        if (sent) toast(`Synced ${sent} saved ${sent === 1 ? 'entry' : 'entries'}`);
+      if (sent || cellsSent || fastSent || sleepSent || suppSent || drinkSent || checkInSent || filled || repaired || failed) {
+        const n = sent + (dataPage.current ? 0 : cellsSent);
+        if (n) toast(`Synced ${n} saved ${n === 1 ? 'entry' : 'entries'}`);
         m = buildModel(await fetchSnapshot(sheetId));
         setModel(m);
       }
@@ -252,6 +282,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       setSuppOps(await pendingSuppOps());
       setDrinkOps(await pendingDrinkOps());
       setCheckInOps(await pendingCheckIns());
+      setChanges(await allChanges());
     }
   }, [toast]);
 
@@ -299,6 +330,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       setSuppOps(await pendingSuppOps());
       setDrinkOps(await pendingDrinkOps());
       setCheckInOps(await pendingCheckIns());
+      setChanges(await allChanges());
       setReady(true);
       // Refresh when a sign-in from earlier is still valid or the server can
       // renew it quietly. Otherwise the cached copy shows with a Sign in
@@ -368,6 +400,59 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     setSignedIn(true);
   };
 
+  // Changed cells wait a moment for the next one. They're on this device already, so nothing is lost if the app closes first.
+  const cellsDue = useRef<ReturnType<typeof setTimeout>>();
+  const cellsSince = useRef(0);
+  const cellsReload = useRef<ReturnType<typeof setTimeout>>();
+  const sendCellsNow = useCallback(async () => {
+    clearTimeout(cellsDue.current);
+    cellsSince.current = 0;
+    const id = cfg.current.healthSheetId;
+    if (!id) return;
+    try {
+      // No sign-in page opens by itself while you're typing: the banner asks for it.
+      if (navigator.onLine && (await quiet())) {
+        const { saved, refused } = await sendAndTell(id);
+        if (saved || refused) {
+          clearTimeout(cellsReload.current);
+          // One that couldn't be done means the sheet has something else by now, so that's shown at once.
+          cellsReload.current = setTimeout(() => { cellsReload.current = undefined; void load(id); }, dataPage.current && !refused ? CELLS_RELOAD_MS : 0);
+        }
+      }
+    } catch {
+      // It waits on this device for the next try.
+      clearTimeout(cellsDue.current);
+      cellsDue.current = setTimeout(() => void sendCellsNow(), CELLS_AGAIN_MS);
+    }
+    setChanges(await allChanges());
+    setPending(await countPending());
+  }, [load, quiet, toast]);
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === 'hidden' && cellsSince.current) void sendCellsNow(); };
+    document.addEventListener('visibilitychange', onHide);
+    return () => document.removeEventListener('visibilitychange', onHide);
+  }, [sendCellsNow]);
+  const changeCells = async (...c: Parameters<typeof addChange>[0][]) => {
+    for (const x of c) await addChange(x);
+    setChanges(await allChanges());
+    clearTimeout(cellsReload.current);
+    cellsReload.current = undefined;
+    clearTimeout(cellsDue.current);
+    const now = Date.now();
+    cellsSince.current ||= now;
+    cellsDue.current = setTimeout(() => void sendCellsNow(), dataPage.current ? Math.max(0, Math.min(CELLS_AFTER_MS, cellsSince.current + CELLS_WITHIN_MS - now)) : 0);
+  };
+  const onDataPage = useCallback((open: boolean) => {
+    dataPage.current = open;
+    if (open) return;
+    if (cellsSince.current) void sendCellsNow();
+    else if (cellsReload.current && cfg.current.healthSheetId) {
+      clearTimeout(cellsReload.current);
+      cellsReload.current = undefined;
+      void load(cfg.current.healthSheetId);
+    }
+  }, [sendCellsNow, load]);
+
   /** After a tap was put in its queue: sign in if that's needed (it can take the page away), then send it. */
   const sendQueued = async (sheetId: string, wait = false) => {
     if (!navigator.onLine) return;
@@ -433,6 +518,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       setSuppOps([]);
       setDrinkOps([]);
       setCheckInOps([]);
+      setChanges([]);
       setModel(undefined);
       setSignedIn(false);
     },
@@ -525,6 +611,9 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       await storeAddLevelRows(config.healthSheetId, model, rows);
       await load(config.healthSheetId);
     },
+    changes,
+    changeCells,
+    onDataPage,
     addExLog: async (rows) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
       await tapSignIn({ name: 'addExLog', args: [rows] });
@@ -643,7 +732,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       await storeSaveFast(config.healthSheetId, model, f, old);
       await load(config.healthSheetId);
     },
-  }), [config, model, shown, loading, error, signedIn, pending, toastMsg, toast, load]);
+  }), [config, model, shown, loading, error, signedIn, pending, toastMsg, toast, load, changes]);
 
   // Level starts and step ups found on a fresh load are written to the
   // Exercise levels tab once, quietly, so the record and the next load agree.

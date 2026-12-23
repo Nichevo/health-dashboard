@@ -21,6 +21,7 @@ const DayPage = lazy(() => import('./pages/Day').then((m) => m.DayPage));
 const ExplorePage = lazy(() => import('./pages/Explore').then((m) => m.ExplorePage));
 const ReviewsPage = lazy(() => import('./pages/Reviews').then((m) => m.ReviewsPage));
 const TrendsPage = lazy(() => import('./pages/Trends').then((m) => m.TrendsPage));
+const DataPage = lazy(() => import('./pages/Data').then((m) => m.DataPage));
 
 /** The route, and how many times one was opened: the same shortcut twice in a row is two visits. */
 function useRoute(): { route: string; visit: number } {
@@ -50,6 +51,7 @@ function Router() {
   else if (!needsSetup && section === 'setup' && rest[0] === 'database') page = <DatabasePage />;
   else if (needsSetup || section === 'setup') page = <SetupPage />;
   else if (section === 'log' || section === 'track') page = <LogPage date={rest[0]} />;
+  else if (section === 'data') page = <DataPage date={rest[0]} />;
   else if (section === 'exercise') page = <ExercisePage sub={rest[0]} arg={rest[1]} />;
   else if (section === 'insights') page = <InsightsPage />;
   else if (section === 'fast') page = <FastPage sub={rest[0]} arg={rest[1]} />;
