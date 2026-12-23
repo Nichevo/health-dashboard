@@ -6,6 +6,9 @@ import { bmiOf, dailyColumns, fractionAt, isBlank, readTyped, sayCell, showCell,
 import { addDays, daysBetween, formatWithDay, todayIso, type IsoDate } from '../data/dates';
 import { parseDateList } from '../data/settings';
 import { readFrom, type Model } from '../data/store';
+import { show } from '../data/tables';
+import { TRACKING_TAB } from '../data/tracking';
+import type { Saved } from './DataCell';
 
 // Everything the Data page shows and does with your daily numbers, whether as
 // one day (phones) or many days at once.
@@ -15,7 +18,7 @@ export interface Gap { from: IsoDate; to: IsoDate }
 export const isGap = (x: IsoDate | Gap): x is Gap => typeof x !== 'string';
 
 /** How long the Undo button reaches back. */
-const UNDO_MS = 2 * 3600_000;
+export const UNDO_MS = 2 * 3600_000;
 
 /** Longer stretches without rows (a year you didn't track) aren't listed day by day. */
 const LONG_GAP = 31;
@@ -46,10 +49,11 @@ export const inText = (c: DailyColumn) => (c.scale && !/^[A-Z]{2}/.test(c.label)
 export type Daily = ReturnType<typeof useDaily>;
 
 export function useDaily(model: Model) {
-  const { changes, changeCells, saveSettings, toast } = useApp();
+  const { changes: all, changeCells, saveSettings, toast } = useApp();
   const today = todayIso();
   const { snapshot: snap, settings, map } = model;
   const rows = snap.tracking;
+  const changes = useMemo(() => all.filter((c) => c.tab === TRACKING_TAB), [all]);
 
   const rowAt = useMemo(() => new Map(model.days.map((d) => [d.date, d.row - snap.trackingFirstRow])), [model.days, snap]);
   const days = useMemo(() => listDays(model.days.map((d) => d.date), today), [model.days, today]);
@@ -60,13 +64,13 @@ export function useDaily(model: Model) {
   const weight = cols.find((c) => c.key === 'weight');
 
   // What the sheet had when it was last read, with the changes made since on top.
-  const over = useMemo(() => overlayOf(changes, readFrom(snap)), [changes, snap]);
+  const over = useMemo(() => overlayOf(changes, readFrom(snap), map.columns), [changes, snap]);
   const inSheet = (day: IsoDate, c: DailyColumn): Raw => {
     const v = rows[rowAt.get(day) ?? -1]?.[c.column.index];
     return isBlank(v) ? null : typeof v === 'number' ? v : String(v);
   };
   const raw = (day: IsoDate, c: DailyColumn): Raw => {
-    const key = cellKey(day, c.column);
+    const key = cellKey(day, c.column.index);
     return over.has(key) ? over.get(key)! : inSheet(day, c);
   };
   /** The same, with the BMI worked out where the sheet has none. */
@@ -127,6 +131,9 @@ export function useDaily(model: Model) {
     return got;
   };
 
+  /** The same, for a box to type in. */
+  const save = (day: IsoDate, c: DailyColumn, text: string): Saved => { const got = type(day, c, text); return got.ok ? { ok: true, text: showCell(c, got.raw) } : got; };
+
   const count = (n: number) => `${n} ${n === 1 ? 'number' : 'numbers'}`;
   const inSet = (habits: boolean) => (habits ? cols : scale);
   /** Habits and comments of two days on one: neither is lost. */
@@ -173,15 +180,20 @@ export function useDaily(model: Model) {
     const has = typed.filter((c) => !isBlank(raw(day, c))).map((c) => `${c.key === 'weight' ? '' : `${inText(c)} `}${sayCell(c, raw(day, c))}`);
     return has.length > 4 ? `${has.slice(0, 3).join(', ')} and ${has.length - 3} more` : has.join(', ');
   };
+  /** What a cell of a change holds, for "See changes". */
+  const say = (e: CellEdit, v: Raw) => {
+    const c = cols.find((x) => x.column.name === e.column.name && x.column.group === e.column.group);
+    return isBlank(v) ? 'empty' : c ? sayCell(c, v) : show({ kind: e.as, places: 2 }, v, today);
+  };
   const newest = changes[changes.length - 1];
   // What Undo undoes: the last change of the past couple of hours that still stands. Older ones are under "See changes".
   const lastDone = [...changes].reverse().find((c) => c.kind !== 'undone' && c.state !== 'refused' && !isUndone(changes, c.id));
 
   return {
-    today, days, cols, scale, typed, missing, changes, newest, lastDone: lastDone && Date.now() - lastDone.at < UNDO_MS ? lastDone : undefined,
+    today, days, cols, scale, typed, missing, changes, say, newest, lastDone: lastDone && Date.now() - lastDone.at < UNDO_MS ? lastDone : undefined,
     raw, shown, text: (day: IsoDate, c: DailyColumn) => showCell(c, shown(day, c)),
     flag, empty, lacks, missed, usual: checker.usual, lastBefore, inLine,
-    read, type, put, move, swap, clear, fix, undo, itsRight,
+    read, type, save, put, move, swap, clear, fix, undo, itsRight,
     undone: (c: Change) => isUndone(changes, c.id),
     waiting: changes.filter((c) => c.state === 'waiting').length,
   };

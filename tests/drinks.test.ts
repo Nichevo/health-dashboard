@@ -138,6 +138,7 @@ describe('importing a water-app export', () => {
       ['2020-01-02', '09:00', 'Water', '', ''],
       ['2020-01-02', '09:00', 'Water', 0, 0],
     ]);
+    expect(m.fresh.map((r) => r[2])).toEqual(['Wine', 'Water']);
     // Running it again adds nothing.
     expect(mergeDrinks([OLD_HEAD, ...m.rows], parseWaterExport(csv), rules).added).toEqual([]);
   });

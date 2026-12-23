@@ -73,7 +73,7 @@ describe('reading the sheet', () => {
     expect(snap.tabs).toEqual(ALL);
     const ranges = new URL(urls[2]).searchParams.getAll('ranges');
     expect(ranges).toContain("'Oura Daily'!A1:AZ");
-    expect(ranges).toContain("'Fasts'!A1:I");
+    expect(ranges).toContain("'Fasts'!A1:AZ");
     // A refresh a moment later reuses the tab list: two requests.
     urls.length = 0;
     const again = await fetchSnapshot('sheet-id-00000000000000000000');
@@ -106,7 +106,7 @@ describe('reading the sheet', () => {
     idb.set('hd.snapshot', { settingsRows: [['key', 'value'], ['tab.fasts', 'Elsewhere']], tabs: ALL, tabsReadAt: Date.now() });
     await fetchSnapshot('sheet-id-00000000000000000000');
     expect(urls).toHaveLength(3);
-    expect(new URL(urls[2]).searchParams.getAll('ranges')).toEqual(["'Fasts'!A1:I"]);
+    expect(new URL(urls[2]).searchParams.getAll('ranges')).toEqual(["'Fasts'!A1:AZ"]);
   });
 
   it('waits and tries again when Google says too many requests', async () => {

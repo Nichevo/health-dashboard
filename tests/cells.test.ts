@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addDays, isoToSerial, todayIso } from '../src/data/dates';
 import type { CellEdit, Change } from '../src/data/cells';
+import { buildHeaderMap } from '../src/data/headers';
+import { fakeGoogle, type Google } from './google';
 
 // Made-up rows only. What happens to numbers changed on the Data page: where
 // they land when the sheet has changed since, what is left alone, and what
@@ -23,57 +25,8 @@ vi.mock('../src/google/auth', () => ({
 const ID = 'sheet-id-00000000000000000000';
 const today = todayIso();
 const day = (n: number) => addDays(today, -n);
-const num = (c: string) => [...c].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
 let rows: unknown[][];
-let asked: string[][];
-let sent: { range: string; values: unknown[][] }[][];
-let down: boolean;
-
-/** Tracking as Google serves it. A cell with a formula is { f, v }. */
-function fakeApi() {
-  asked = [];
-  sent = [];
-  down = false;
-  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-    if (down) throw new TypeError('Failed to fetch');
-    const u = new URL(url);
-    if (url.includes('/drive/v3/files/')) return json({ modifiedTime: 'm1' });
-    if (u.pathname.endsWith('values:batchUpdate')) {
-      const { data } = JSON.parse(String(init!.body)) as { data: { range: string; values: unknown[][] }[] };
-      if (data.some((d) => d.values[0][0] === 66.6)) return json({ error: { message: 'Invalid value' } }, 400);
-      for (const d of data) {
-        const m = d.range.match(/!([A-Z]+)(\d+)/)!;
-        const v = d.values[0][0];
-        const typed = typeof v === 'string' && /^[\d.]+%$/.test(v) ? Number((parseFloat(v) / 100).toFixed(8)) : typeof v === 'string' && v.startsWith("'") ? v.slice(1) : v;
-        (rows[Number(m[2]) - 1] ??= [])[num(m[1])] = typed;
-      }
-      sent.push(data);
-      return json({});
-    }
-    if (u.pathname.includes(':append')) {
-      const { values } = JSON.parse(String(init!.body)) as { values: unknown[][] };
-      const at = rows.length + 1;
-      rows.push(...values.map((v) => [isoToSerial(String(v[0]))]));
-      return json({ updates: { updatedRange: `'Tracking'!A${at}:A${rows.length}` } });
-    }
-    if (!u.pathname.endsWith('values:batchGet')) return json({ sheets: [{ properties: { title: 'Tracking' } }] });
-    const formulas = u.searchParams.get('valueRenderOption') === 'FORMULA';
-    const ranges = u.searchParams.getAll('ranges');
-    asked.push(ranges);
-    const cell = (x: unknown) => (x && typeof x === 'object' ? (formulas ? (x as { f: string }).f : (x as { v: unknown }).v) : x ?? '');
-    return json({
-      valueRanges: ranges.map((range) => {
-        const a1 = range.slice(range.indexOf("'!") + 2);
-        if (!range.startsWith("'Tracking'")) return { range };
-        const whole = a1.match(/^(\d+):(\d+)$/);
-        if (whole) return { range, values: rows.slice(Number(whole[1]) - 1, Number(whole[2])).map((r) => r.map(cell)) };
-        const m = a1.match(/^([A-Z]+)(\d+):([A-Z]+)(\d*)$/)!;
-        return { range, values: rows.slice(Number(m[2]) - 1, m[4] ? Number(m[4]) : undefined).map((r) => Array.from(r ?? []).slice(num(m[1]), num(m[3]) + 1).map(cell)) };
-      }),
-    });
-  }));
-}
+let g: Google;
 
 const HEAD = [['', 'Measures', '', '', '', 'Rewards'], ['Date', 'Weight (Kg)', 'BF%', 'Water', 'Fat (kg)', 'Comments'], [''], [''], ['']];
 const at = { weight: 1, fat: 2, water: 3, kg: 4, comments: 5 };
@@ -82,7 +35,7 @@ beforeEach(() => {
   idb.clear();
   vi.stubGlobal('navigator', { onLine: true });
   rows = [...HEAD.map((r) => [...r]), ...[4, 3, 2, 1].map((n) => [isoToSerial(day(n)), 80 + n, 0.2 + n / 100, 0.5 + n / 100, { f: `=B${10 - n}*C${10 - n}`, v: 25 }, ''])];
-  fakeApi();
+  g = fakeGoogle({ Tracking: rows });
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -104,11 +57,12 @@ const last = (list: Change[]) => list[list.length - 1];
 describe('changing cells of Tracking', () => {
   it('writes only the cells that changed, percentages as you would type them', async () => {
     const c = await open();
-    await c.addChange({ kind: 'typed', what: 'a', cells: [edit(day(2), 'weight', 82, 79.5), edit(day(2), 'fat', 0.22, 0.214), edit(day(2), 'water', 0.52, 0.52)] });
+    await c.addChange({ kind: 'typed', what: 'a', cells: [edit(day(2), 'weight', 82, 79.5), edit(day(2), 'fat', 0.22, 0.214), edit(day(2), 'water', 0.52, 0.52), edit(day(2), 'comments', '', 'Late')] });
     const [done] = await c.sendCells(ID);
     expect(done.state).toBe('saved');
-    expect(sent).toEqual([[{ range: "'Tracking'!B8", values: [[79.5]] }, { range: "'Tracking'!C8", values: [['21.4%']] }]]);
-    expect(done.cells.map((e) => e.row)).toEqual([8, 8, 8]);
+    // Those side by side in one piece.
+    expect(g.sent).toEqual([[{ range: "'Tracking'!B8:C8", values: [[79.5, '21.4%']] }, { range: "'Tracking'!F8", values: [['Late']] }]]);
+    expect(done.cells.map((e) => e.row)).toEqual([8, 8, 8, 8]);
     expect(await c.waitingChanges()).toEqual([]);
   });
 
@@ -116,9 +70,9 @@ describe('changing cells of Tracking', () => {
     const c = await open();
     await c.addChange({ kind: 'typed', what: 'a', cells: [edit(day(2), 'water', 0.52, 0.55)] });
     rows.splice(5, 0, [isoToSerial(day(9)), 99, 0.25, 0.4]);
-    rows = rows.map((r, i) => [r[0], i === 1 ? 'New' : 1, ...r.slice(1)]);
+    rows.forEach((r, i) => r.splice(1, 0, i === 1 ? 'New' : 1));
     await c.sendCells(ID);
-    expect(sent[0].map((d) => d.range)).toEqual(["'Tracking'!E9"]);
+    expect(g.sent[0].map((d) => d.range)).toEqual(["'Tracking'!E9"]);
   });
 
   it("never writes over a formula: that column stays as it is, the rest is saved and the note says so", async () => {
@@ -160,14 +114,14 @@ describe('changing cells of Tracking', () => {
     const [done] = await c.sendCells(ID);
     expect(done.state).toBe('refused');
     expect(done.note).toMatch(/^Weight on .+ has changed since: it's 82 now\.$/);
-    expect([sent, cell(day(1), 'weight'), cell(day(2), 'weight')]).toEqual([[], 81, 82]);
+    expect([g.sent, cell(day(1), 'weight'), cell(day(2), 'weight')]).toEqual([[], 81, 82]);
   });
 
   it('swaps two days in one go and puts them back', async () => {
     const c = await open();
     const swap = await c.addChange({ kind: 'swapped', what: 'a', cells: [edit(day(1), 'weight', 81, 82), edit(day(2), 'weight', 82, 81), edit(day(1), 'fat', 0.21, 0.22), edit(day(2), 'fat', 0.22, 0.21)] });
     await c.sendCells(ID);
-    expect(sent.length).toBe(1);
+    expect(g.sent.length).toBe(1);
     expect([cell(day(1), 'weight'), cell(day(2), 'weight'), cell(day(1), 'fat'), cell(day(2), 'fat')]).toEqual([82, 81, 0.22, 0.21]);
     await c.addChange(c.undoOf(swap));
     expect(c.isUndone(await c.allChanges(), swap.id)).toBe(true);
@@ -193,16 +147,16 @@ describe('changing cells of Tracking', () => {
     rows[8][1] = '';
     rows.push([isoToSerial(today), 81]);
     const [done] = await c.sendCells(ID);
-    expect([done.state, sent, done.cells[0].before]).toEqual(['saved', [], 81]);
+    expect([done.state, g.sent, done.cells[0].before]).toEqual(['saved', [], 81]);
   });
 
   it('keeps everything on the device while there is no connection', async () => {
     const c = await open();
     await c.addChange({ kind: 'typed', what: 'a', cells: [edit(day(1), 'weight', 81, 79)] });
-    down = true;
+    g.down = true;
     await expect(c.sendCells(ID)).rejects.toThrow();
     expect((await c.waitingChanges()).length).toBe(1);
-    down = false;
+    g.down = false;
     await c.sendCells(ID);
     expect(cell(day(1), 'weight')).toBe(79);
   });
@@ -241,16 +195,17 @@ describe('showing a change before the sheet has been read again', () => {
   it('puts it on top of the copy until a later copy has it', async () => {
     const c = await open();
     const a = await c.addChange({ kind: 'typed', what: 'a', cells: [edit(day(1), 'weight', 81, 79)] });
-    const key = c.cellKey(day(1), COLUMN.weight);
-    expect(c.overlayOf(await c.allChanges(), Date.now() + 1e6).get(key)).toBe(79);
+    const key = c.cellKey(day(1), at.weight);
+    const { columns } = buildHeaderMap(HEAD);
+    expect(c.overlayOf(await c.allChanges(), Date.now() + 1e6, columns).get(key)).toBe(79);
     await c.sendCells(ID);
     const { savedAt } = (await c.allChanges()).find((x) => x.id === a.id)!;
-    expect(c.overlayOf(await c.allChanges(), savedAt!).get(key)).toBe(79);
-    expect(c.overlayOf(await c.allChanges(), savedAt! + 1).has(key)).toBe(false);
+    expect(c.overlayOf(await c.allChanges(), savedAt!, columns).get(key)).toBe(79);
+    expect(c.overlayOf(await c.allChanges(), savedAt! + 1, columns).has(key)).toBe(false);
   });
 
   it('reads an old row again after the app was closed right after saving', async () => {
-    rows = [...HEAD.map((r) => [...r]), ...Array.from({ length: 400 }, (_, i) => [isoToSerial(day(399 - i)), 80, 0.2])];
+    rows.splice(5, 4, ...Array.from({ length: 400 }, (_, i) => [isoToSerial(day(399 - i)), 80, 0.2]));
     vi.useFakeTimers({ toFake: ['Date'], now: new Date() });
     let store = await import('../src/data/store');
     await store.fetchSnapshot(ID);
@@ -261,13 +216,13 @@ describe('showing a change before the sheet has been read again', () => {
     // The app is closed and opened again: only what's on the device is left.
     vi.resetModules();
     vi.setSystemTime(Date.now() + 60_000);
-    asked = [];
+    g.asked = [];
     store = await import('../src/data/store');
     const snap = await store.fetchSnapshot(ID);
     const row = 5 + 100;
     expect(snap.tracking[row - snap.trackingFirstRow][1]).toBe(77);
     // From that row on, not all of it, and next time only the recent rows again.
-    const from = () => Number(asked.flat().map((r) => r.match(/^'Tracking'!A(\d+):[A-Z]+$/)?.[1]).filter(Boolean).pop());
+    const from = () => Number(g.asked.flat().map((r) => r.match(/^'Tracking'!A(\d+):[A-Z]+$/)?.[1]).filter(Boolean).pop());
     expect(from()).toBeLessThanOrEqual(row);
     expect(from()).toBeGreaterThan(50);
     vi.setSystemTime(Date.now() + 60_000);

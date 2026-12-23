@@ -25,6 +25,7 @@ import { BOTTLE_COLUMNS, bottleToRows, parseBottles, type Bottle } from './bottl
 import { columnLetter, columnNumber } from './headers';
 import { SYNC_KEY, noteChanges } from './databaseSync';
 import { CELLS_KEY, noteSavedRows, waitingChanges } from './cells';
+import { TABLES_KEY, forgetTabs } from './tableRows';
 import { EX_LOG_COLUMNS, LEVEL_COLUMNS, exLogToRow, levelToRow, parseExLog, parseLevels, type ExLogRow } from './exercise';
 import { buildExercise, type ExerciseModel } from '../calc/exerciseModel';
 import type { LevelChange } from '../calc/levels';
@@ -542,9 +543,8 @@ function allRanges(names: ReturnType<typeof parseSettings>['tabs'], tabs: string
 /** The extra tabs a refresh reads, by the tab names in Settings, with narrow ranges where it helps. */
 function extraRanges(names: ReturnType<typeof parseSettings>['tabs'], tabs: string[]): { name: string; range: string }[] {
   const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments, names.exerciseLevels, names.exerciseLog];
-  // Narrow ranges for the food tabs keep the download small. The app's own tabs are read as wide as it writes them.
-  const all = (columns: readonly string[]) => `A1:${columnLetter(columns.length - 1)}`;
-  const width: Record<string, string> = { [names.suppList]: all(SUPP_LIST_COLUMNS), [names.suppLog]: all(SUPP_LOG_COLUMNS), [names.suppBottles]: all(BOTTLE_COLUMNS), [names.fasts]: all(FAST_COLUMNS), [names.sleepTimes]: all(SLEEP_COLUMNS), [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.drinks]: all(DRINK_COLUMNS), [names.plan]: 'A1:Z120' };
+  // Narrow ranges for the food tabs keep the download small. The others are read with room for columns you add.
+  const width: Record<string, string> = { [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.plan]: 'A1:Z120' };
   return [...new Set(extra.filter((t) => tabs.includes(t)))].map((t) => ({ name: t, range: `${tab(t)}!${width[t] ?? 'A1:AZ'}` }));
 }
 
@@ -614,6 +614,13 @@ export function tabCopies(s: Snapshot): Map<string, TabCopy> {
     const [, letters, last] = range.match(/:([A-Z]+)(\d*)$/)!;
     return [name, { rows: rows.get(name) ?? [], columns: columnNumber(letters), lastRow: Number(last) || Infinity }];
   }));
+}
+
+/** A tab's rows, when this copy has all of it. */
+export function wholeTab(s: Snapshot, name: string): unknown[][] | undefined {
+  const c = tabCopies(s).get(name);
+  // Filled up to the last column that was read, there may be more.
+  return c && c.lastRow === Infinity && c.rows.every((r) => (r?.length ?? 0) < c.columns) ? c.rows : undefined;
 }
 
 /**
@@ -803,8 +810,9 @@ export async function cachedSnapshot(): Promise<Snapshot | undefined> {
 
 /** Removes everything of yours kept on this device, entries still waiting to be sent included. */
 export async function clearCache(): Promise<void> {
+  forgetTabs();
   await Promise.all(
-    [CACHE_KEY, OUTBOX_KEY, ENTRIES_KEY, FAST_OUTBOX_KEY, SLEEP_OUTBOX_KEY, SUPP_OUTBOX_KEY, DRINK_OUTBOX_KEY, CHECKIN_OUTBOX_KEY, CELLS_KEY, READINGS_KEY, FINDINGS_KEY, SYNC_KEY].map((k) => del(k)),
+    [CACHE_KEY, OUTBOX_KEY, ENTRIES_KEY, FAST_OUTBOX_KEY, SLEEP_OUTBOX_KEY, SUPP_OUTBOX_KEY, DRINK_OUTBOX_KEY, CHECKIN_OUTBOX_KEY, CELLS_KEY, READINGS_KEY, FINDINGS_KEY, SYNC_KEY, TABLES_KEY].map((k) => del(k)),
   ).catch(() => {});
 }
 
@@ -1519,7 +1527,9 @@ async function sendDrinkOp(sheetId: string, model: Model, op: DrinkOp): Promise<
   }
   const old = find(op.kind === 'edit' ? op.old : op.drink);
   if (op.kind === 'remove') {
-    if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [DRINK_COLUMNS.map(() => '')] }]);
+    // With what's in columns you added yourself.
+    const wide = Math.max(DRINK_COLUMNS.length, model.snapshot.drinkRows?.[0]?.length ?? 0);
+    if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${columnLetter(wide - 1)}${old.row}`, values: [Array.from({ length: wide }, () => '')] }]);
     return;
   }
   if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [drinkRow(op.drink, rules)] }]);
@@ -1639,6 +1649,11 @@ export async function importDrinks(sheetId: string, model: Model, imported: Impo
   const old = cur.values ?? [];
   const merged = mergeDrinks(old, imported, model.settings.drinks);
   if (!merged.added.length) return merged;
+  // Columns you added yourself stay with their rows: the new drinks go below, which is just as good.
+  if ((model.snapshot.drinkRows?.[0]?.length ?? 0) > DRINK_COLUMNS.length) {
+    for (let i = 0; i < merged.fresh.length; i += 5000) await append(sheetId, `${tab(name)}!A:H`, merged.fresh.slice(i, i + 5000));
+    return merged;
+  }
   const total = merged.rows.length + 1;
   const height = Math.max(total, old.length);
   await ensureColumns(sheetId, name, DRINK_COLUMNS.length, height + 10);

@@ -44,7 +44,7 @@ function Box({ d, c, day }: { d: Daily; c: DailyColumn; day: IsoDate }) {
   return (
     <label class={cls}>
       <span>{c.label}{c.unit && c.unit.length < 3 && <i> {c.unit}</i>}</span>
-      <CellInput c={c} text={text} label={`${c.label}, ${dayName(day, d.today)}`} save={(t) => d.type(day, c, t)} onBad={setBad} />
+      <CellInput text={text} number={c.kind !== 'text'} label={`${c.label}, ${dayName(day, d.today)}`} save={(t) => d.save(day, c, t)} onBad={setBad} />
       {bad ? <small class="bad">{bad}</small> : last ? <small>{when} {last.text}</small> : null}
     </label>
   );

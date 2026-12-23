@@ -1,3 +1,4 @@
+import { columnLetter } from '../data/headers';
 import { NeedsSignIn, dropToken, getToken } from './auth';
 
 // Thin wrapper over the Sheets REST API v4, called straight from the browser
@@ -181,13 +182,48 @@ export async function batchUpdateValues(id: string, data: { range: string; value
   note();
 }
 
-/** Appends rows after the last row with data; returns the A1 range written. */
-export async function append(id: string, range: string, values: unknown[][]): Promise<string> {
+/**
+ * Appends rows after the last row with data; returns the A1 range written.
+ * `insert` makes new rows for them. Without it they go in the empty rows below,
+ * which leaves a table beside this one alone.
+ */
+export async function append(id: string, range: string, values: unknown[][], insert = true): Promise<string> {
   const r = await call<{ updates: { updatedRange: string } }>(
-    `${BASE}/${encodeURIComponent(id)}/values/${encodeURIComponent(range)}:append?${q({ valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS' })}`,
+    `${BASE}/${encodeURIComponent(id)}/values/${encodeURIComponent(range)}:append?${q({ valueInputOption: 'USER_ENTERED', insertDataOption: insert ? 'INSERT_ROWS' : 'OVERWRITE' })}`,
     { method: 'POST', body: JSON.stringify({ values }) },
   );
   return r.updates.updatedRange;
+}
+
+/** One cell, and where what it holds comes from. */
+export interface OwnCell {
+  v: string | number | null;
+  /** Worked out by the sheet: a formula, or filled in by one in another cell. Never to be written over. */
+  auto?: 'formula' | 'filled';
+  /** Google's kind of number format: DATE, PERCENT… */
+  format?: string;
+}
+
+interface CellValue { numberValue?: number; stringValue?: string; boolValue?: boolean; formulaValue?: string; errorValue?: { type?: string } }
+const plainValue = (v: CellValue | undefined) => v?.numberValue ?? v?.stringValue ?? (v?.boolValue != null ? String(v.boolValue).toUpperCase() : v?.errorValue ? `#${v.errorValue.type ?? 'ERROR'}` : null);
+
+/**
+ * The cells of some ranges of one tab, a list of rows per range. Unlike the
+ * plain values, this tells which cells the sheet works out itself, also those
+ * that a formula elsewhere fills in: writing in one of those breaks the formula.
+ */
+export async function ownCells(id: string, ranges: string[]): Promise<OwnCell[][][]> {
+  if (!ranges.length) return [];
+  type Row = { values?: { userEnteredValue?: CellValue; effectiveValue?: CellValue; effectiveFormat?: { numberFormat?: { type?: string } } }[] };
+  const r = await call<{ sheets?: { data?: { rowData?: Row[] }[] }[] }>(
+    `${BASE}/${encodeURIComponent(id)}?${q({ ranges, fields: ['userEnteredValue', 'effectiveValue', 'effectiveFormat.numberFormat.type'].map((f) => `sheets.data.rowData.values.${f}`).join(',') })}`,
+  );
+  const data = r.sheets?.[0]?.data ?? [];
+  return ranges.map((_, i) => (data[i]?.rowData ?? []).map((row) => (row.values ?? []).map((c): OwnCell => {
+    const auto = c.userEnteredValue?.formulaValue != null ? 'formula' : !c.userEnteredValue && c.effectiveValue ? 'filled' : undefined;
+    const format = c.effectiveFormat?.numberFormat?.type;
+    return { v: plainValue(auto ? c.effectiveValue : c.userEnteredValue), ...(auto ? { auto } : {}), ...(format ? { format } : {}) };
+  })));
 }
 
 /**
@@ -223,26 +259,66 @@ export async function sheetSizes(id: string): Promise<{ title: string; rows: num
 }
 
 export async function addTab(id: string, title: string): Promise<void> {
-  await call(`${BASE}/${encodeURIComponent(id)}:batchUpdate`, {
-    method: 'POST',
-    body: JSON.stringify({ requests: [{ addSheet: { properties: { title } } }] }),
-  });
+  await change(id, [{ addSheet: { properties: { title } } }]);
 }
+
+interface TabProperties { sheetId: number; title: string; gridProperties?: { columnCount?: number; rowCount?: number } }
+
+async function tabProperties(id: string, title: string): Promise<TabProperties | undefined> {
+  const r = await call<{ sheets: { properties: TabProperties }[] }>(
+    `${BASE}/${encodeURIComponent(id)}?${q({ fields: 'sheets.properties(sheetId,title,gridProperties(columnCount,rowCount))' })}`,
+  );
+  return r.sheets.find((s) => s.properties.title === title)?.properties;
+}
+
+/** Changes to the spreadsheet itself, such as its size and formats. All of them are done, or none. */
+const change = (id: string, requests: unknown[]) => call(`${BASE}/${encodeURIComponent(id)}:batchUpdate`, { method: 'POST', body: JSON.stringify({ requests }) });
 
 /** Makes a tab at least `columns` wide (and `rows` tall), so writes past its edge don't fail. */
 export async function ensureColumns(id: string, title: string, columns: number, rows = 0): Promise<void> {
-  const r = await call<{ sheets: { properties: { sheetId: number; title: string; gridProperties?: { columnCount?: number; rowCount?: number } } }[] }>(
-    `${BASE}/${encodeURIComponent(id)}?${q({ fields: 'sheets.properties(sheetId,title,gridProperties(columnCount,rowCount))' })}`,
-  );
-  const p = r.sheets.find((s) => s.properties.title === title)?.properties;
+  const p = await tabProperties(id, title);
   if (!p) return;
   const haveC = p.gridProperties?.columnCount ?? 0;
   const haveR = p.gridProperties?.rowCount ?? 0;
   const requests: unknown[] = [];
   if (haveC < columns) requests.push({ appendDimension: { sheetId: p.sheetId, dimension: 'COLUMNS', length: columns - haveC } });
   if (haveR < rows) requests.push({ appendDimension: { sheetId: p.sheetId, dimension: 'ROWS', length: rows - haveR } });
-  if (!requests.length) return;
-  await call(`${BASE}/${encodeURIComponent(id)}:batchUpdate`, { method: 'POST', body: JSON.stringify({ requests }) });
+  if (requests.length) await change(id, requests);
+}
+
+/** A new column to the right of everything on a tab. */
+export interface NewColumn {
+  /** Its place, from 0: one past the last column in use, as you saw it. */
+  index: number;
+  /** Rows above the first one with data. The last of them has the headings. */
+  head: number;
+  name: string;
+  /** What to write in the top row, over the heading. */
+  band?: string;
+  /** How its cells show what's in them. */
+  format?: { type: 'DATE' | 'TIME' | 'PERCENT'; pattern: string };
+}
+
+/** Puts a new column in at the far right, so nothing else on the tab moves. False when something is there already. */
+export async function addColumn(id: string, title: string, { index, head, name, band, format }: NewColumn): Promise<boolean> {
+  const p = await tabProperties(id, title);
+  if (!p) throw new Error(`Your sheet has no tab “${title}” any more.`);
+  const width = p.gridProperties?.columnCount ?? 0;
+  if (width > index) {
+    const [there] = await batchGet(id, [`${tab(title)}!${columnLetter(index)}1:${columnLetter(width - 1)}`]);
+    if ((there?.values ?? []).some((r) => r.some((v) => v != null && v !== ''))) return false;
+  }
+  const cells = (from: number, to: number | undefined, column: number) => ({ sheetId: p.sheetId, startRowIndex: from, ...(to == null ? {} : { endRowIndex: to }), startColumnIndex: column, endColumnIndex: column + 1 });
+  const write = (rowIndex: number, words: string) => ({ updateCells: { start: { sheetId: p.sheetId, rowIndex, columnIndex: index }, rows: [{ values: [{ userEnteredValue: { stringValue: words } }] }], fields: 'userEnteredValue' } });
+  await change(id, [
+    ...(width <= index ? [{ appendDimension: { sheetId: p.sheetId, dimension: 'COLUMNS', length: index + 1 - width } }] : []),
+    // Its heading looks like the one beside it.
+    ...(index > 0 ? [{ copyPaste: { source: cells(head - 1, head, index - 1), destination: cells(head - 1, head, index), pasteType: 'PASTE_FORMAT' } }] : []),
+    write(head - 1, name),
+    ...(band ? [write(0, band)] : []),
+    ...(format ? [{ repeatCell: { range: cells(head, undefined, index), cell: { userEnteredFormat: { numberFormat: format } }, fields: 'userEnteredFormat.numberFormat' } }] : []),
+  ]);
+  return true;
 }
 
 /** Pulls the spreadsheet ID out of a pasted Google Sheets link (or returns a bare ID). */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bmiOf, dailyColumns, fractionAt, hasScale, readTyped, sayCell, showCell, valueOf, type DailyColumn } from '../src/data/dailyNumbers';
+import { bmiOf, dailyColumns, fractionAt, hasScale, pickedColumns, readTyped, refOf, sayCell, sayPicked, showCell, valueOf, type DailyColumn } from '../src/data/dailyNumbers';
 import { buildHeaderMap } from '../src/data/headers';
 
 // Made-up rows only. Which columns the Data page shows, how the sheet holds
@@ -43,6 +43,17 @@ describe('the columns of the Data page', () => {
     expect(own.columns.map((c) => [c.key, c.column.index])).toEqual([['weight', 1], ['water', 2]]);
     expect(own.missing).toContain('Body fat');
     expect(own.missing).not.toContain('Water');
+  });
+
+  it('adds the ones you picked yourself, before your comments', () => {
+    const picks = [{ ref: refOf({ name: 'Fat (kg)', group: 'Measures' }), kind: 'number' as const }, { ref: refOf({ name: 'Protein', group: 'Vits' }), kind: 'tick' as const }];
+    expect(sayPicked(picks)).toBe('Measures › Fat (kg): number; Vits › Protein: tick');
+    expect(pickedColumns(sayPicked(picks))).toEqual(picks);
+    const own = (daily_columns: string) => dailyColumns(map, { ...settings, raw: { daily_columns } }, rows).columns.slice(10).map((c) => [c.label, c.kind, c.column.index, !!c.picked]);
+    expect(own(sayPicked(picks))).toEqual([['Chess', 'tick', 14, false], ['Lawns', 'text', 15, false], ['Fat (kg)', 'number', 11, true], ['Protein', 'tick', 18, true], ['Comments', 'text', 13, false]]);
+    // Typed by hand in Settings, one that isn't there any more, and one that shows already.
+    expect(own('Rules; Gone: number; Measures › Water: number; ;').filter((c) => c[3])).toEqual([['Rules', 'text', 12, true]]);
+    expect([pickedColumns(undefined), pickedColumns('Lap time: 5 km: number')]).toEqual([[], [{ ref: 'Lap time: 5 km', kind: 'number' }]]);
   });
 
   it('knows whether there is more than the weight to type', () => {
