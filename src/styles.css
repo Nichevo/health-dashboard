@@ -1080,15 +1080,15 @@ a.open-day { font-weight: 600; margin-left: 6px; }
 .data-foot .key.odd { background: var(--odd); border-color: var(--odd-line); }
 @media (pointer: coarse), (max-width: 699px) { .data-foot .typing { display: none; } }
 
-.day-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
-.day-strip::-webkit-scrollbar { display: none; }
-.day-strip button { position: relative; flex: 0 0 calc((100% - 48px) / 7); min-width: 44px; max-width: 72px; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 12px; border: 1px solid var(--line); background: var(--card); font-size: 12px; color: var(--ink-2); cursor: pointer; }
-.day-strip button b { font-size: 16px; color: var(--ink); }
-.day-strip button[aria-current] { background: var(--accent); border-color: var(--accent); }
-.day-strip button[aria-current], .day-strip button[aria-current] b { color: #fff; }
-@media (prefers-color-scheme: dark) { .day-strip button[aria-current], .day-strip button[aria-current] b { color: #0f1216; } }
-.day-strip i { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 4px; background: var(--goal); }
-.day-strip i.odd { background: var(--bad); }
+.data-days { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.data-days::-webkit-scrollbar { display: none; }
+.data-days button { position: relative; flex: 0 0 calc((100% - 48px) / 7); min-width: 44px; max-width: 72px; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 12px; border: 1px solid var(--line); background: var(--card); font-size: 12px; color: var(--ink-2); cursor: pointer; }
+.data-days button b { font-size: 16px; color: var(--ink); }
+.data-days button[aria-current] { background: var(--accent); border-color: var(--accent); }
+.data-days button[aria-current], .data-days button[aria-current] b { color: #fff; }
+@media (prefers-color-scheme: dark) { .data-days button[aria-current], .data-days button[aria-current] b { color: #0f1216; } }
+.data-days i { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 4px; background: var(--goal); }
+.data-days i.odd { background: var(--bad); }
 .daily-form { gap: 14px 10px; }
 .daily-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; }
 .daily-field > span { font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
