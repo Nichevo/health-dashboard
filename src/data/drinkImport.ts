@@ -62,6 +62,8 @@ const keyFor = (date: string, time: string, name: string, ml: number) => `${date
 export interface DrinkMerge {
   /** Every data row for the tab (no header), oldest first. */
   rows: unknown[][];
+  /** Only the new ones. */
+  fresh: unknown[][];
   added: ImportedDrink[];
   already: number;
 }
@@ -75,7 +77,7 @@ export interface DrinkMerge {
 export function mergeDrinks(sheetRows: unknown[][], imported: ImportedDrink[], rules: DrinkRules): DrinkMerge {
   const head = (sheetRows[0] ?? []).map((h) => String(h ?? '').trim().toLowerCase());
   const col = DRINK_COLUMNS.map((h) => head.indexOf(h.toLowerCase()));
-  const kept: { date: string; time: string; row: unknown[] }[] = [];
+  const kept: { date: string; time: string; row: unknown[]; fresh?: boolean }[] = [];
   const count = new Map<string, number>();
   for (const r of sheetRows.slice(1)) {
     const get = (i: number) => (col[i] >= 0 ? r?.[col[i]] ?? '' : '');
@@ -95,8 +97,8 @@ export function mergeDrinks(sheetRows: unknown[][], imported: ImportedDrink[], r
     const n = count.get(k) ?? 0;
     if (n > 0) { count.set(k, n - 1); already++; continue; }
     added.push(d);
-    kept.push({ date: d.date, time: d.time, row: [d.date, d.time, d.name, d.ml, d.balance ?? '', caffeineOf(d.name, d.ml, rules), stdDrinksOf(d.name, d.ml, rules), ''] });
+    kept.push({ date: d.date, time: d.time, row: [d.date, d.time, d.name, d.ml, d.balance ?? '', caffeineOf(d.name, d.ml, rules), stdDrinksOf(d.name, d.ml, rules), ''], fresh: true });
   }
   kept.sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : a.date + a.time > b.date + b.time ? 1 : 0));
-  return { rows: kept.map((k) => k.row), added, already };
+  return { rows: kept.map((k) => k.row), fresh: kept.filter((k) => k.fresh).map((k) => k.row), added, already };
 }

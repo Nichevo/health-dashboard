@@ -1,7 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Change, CellEdit } from '../data/cells';
-import { isBlank, readTyped, sayCell, valueOf, type DailyColumn } from '../data/dailyNumbers';
+import { isBlank, readTyped, valueOf, type DailyColumn, type Raw } from '../data/dailyNumbers';
 import { addDays, formatWithDay, isIsoDate, type IsoDate } from '../data/dates';
 import { pastedDate } from '../data/pasted';
 import type { Pasted } from './DataGrid';
@@ -10,7 +10,7 @@ import { dayName, inText, isGap, type Daily, type Put } from './useDaily';
 // What the Data page opens above the numbers: moving or swapping days, looking
 // back at changes, and checking a pasted block before it's saved.
 
-function Panel({ name, children }: { name: string; children: ComponentChildren }) {
+export function Panel({ name, children }: { name: string; children: ComponentChildren }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => box.current!.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), []);
   return <div class="data-panel" role="group" aria-label={name} ref={box}>{children}</div>;
@@ -47,35 +47,48 @@ export function MovePanel({ d, kind, day, close }: { d: Daily; kind: 'move' | 's
   );
 }
 
-const cellText = (d: Daily, e: CellEdit, v: CellEdit['before']) => {
-  const c = d.cols.find((x) => x.column.name === e.column.name && x.column.group === e.column.group);
-  return isBlank(v) ? 'empty' : c ? sayCell(c, v) : String(v);
-};
+/** The changes of one table, as the Data page keeps them. */
+export interface ChangeLog {
+  changes: Change[];
+  newest?: Change;
+  undone: (c: Change) => boolean;
+  undo: (c: Change) => void;
+  say: (e: CellEdit, v: Raw) => string;
+}
 
-/** Changes made on this device, newest first: all of them, or those that touched some days. */
-export function ChangesPanel({ d, days, close }: { d: Daily; days: IsoDate[]; close: () => void }) {
+/** What a change did, in a line. */
+function detail(log: ChangeLog, c: Change): string {
+  if (c.whole) {
+    const rows = c.rows!.slice(0, 2).map((r) => r.was.flatMap((v, i) => (isBlank(v) ? [] : [log.say({ as: c.table!.as[i] } as CellEdit, v)])).slice(0, 5).join(', '));
+    return `${rows.join('; ')}${c.rows!.length > 2 ? ` and ${c.rows!.length - 2} more rows` : ''}`;
+  }
+  // What was moved is told once, as what it is, not as leaving one day and landing on another.
+  const cells = c.cells.filter((e) => !e.quiet && !(c.kind === 'moved' && isBlank(e.after)));
+  const one = (e: CellEdit) => (c.kind === 'moved'
+    ? `${e.label} ${log.say(e, e.after)}`
+    : `${e.day && cells.some((x) => x.day !== e.day) ? `${formatWithDay(e.day)} ` : ''}${e.label} ${log.say(e, e.before)} → ${log.say(e, e.after)}`);
+  return `${cells.slice(0, 4).map(one).join('; ')}${cells.length > 4 ? ` and ${cells.length - 4} more` : ''}`;
+}
+
+/** Changes made on this device, newest first: all of them, or only those `about` something. */
+export function ChangesPanel({ log, about, close }: { log: ChangeLog; about?: { name: string; has: (c: Change) => boolean }; close: () => void }) {
   const [more, setMore] = useState(false);
-  const list = [...d.changes].reverse().filter((c) => !days.length || c.cells.some((e) => days.includes(e.day)));
-  const detail = (c: Change, cells: CellEdit[], e: CellEdit) => (c.kind === 'moved'
-    ? `${e.label} ${cellText(d, e, e.after)}`
-    : `${cells.some((x) => x.day !== e.day) ? `${formatWithDay(e.day)} ` : ''}${e.label} ${cellText(d, e, e.before)} → ${cellText(d, e, e.after)}`);
+  const list = [...log.changes].reverse().filter((c) => !about || about.has(c));
   const time = (c: Change) => new Date(c.at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   return (
     <Panel name="Changes">
-      <div class="between"><b>{days.length ? `Changes to ${days.map((x) => dayName(x, d.today)).join(' and ')}` : 'Changes'}</b><button class="btn small-btn" onClick={close}>Close</button></div>
+      <div class="between"><b>{about ? `Changes to ${about.name}` : 'Changes'}</b><button class="btn small-btn" onClick={close}>Close</button></div>
       {!list.length && <div class="small muted">None made on this device.</div>}
       {list.slice(0, more ? undefined : 8).map((c) => {
-        // What was moved is told once, as what it is, not as leaving one day and landing on another.
-        const cells = c.cells.filter((e) => !e.quiet && !(c.kind === 'moved' && isBlank(e.after)));
-        const undone = d.undone(c);
+        const undone = log.undone(c);
         return (
           <div key={c.id} class="data-change">
             <div class="grow">
               <div>{c.kind === 'undone' ? 'Put back: ' : ''}{c.what}{undone && <span class="muted"> · undone</span>}{c.state === 'refused' && <span class="bad"> · not saved</span>}{c.state === 'waiting' && <span class="muted"> · waiting to be sent</span>}</div>
-              <div class="small muted">{time(c)} · {cells.slice(0, 4).map((e) => detail(c, cells, e)).join('; ')}{cells.length > 4 && ` and ${cells.length - 4} more`}</div>
+              <div class="small muted">{time(c)} · {detail(log, c)}</div>
               {c.note && <div class="small muted">{c.note}</div>}
             </div>
-            {c.state !== 'refused' && !undone && c.kind !== 'undone' && <button class="btn small-btn" onClick={() => d.undo(c)}>Undo</button>}
+            {c.state !== 'refused' && !undone && c.kind !== 'undone' && <button class="btn small-btn" onClick={() => log.undo(c)}>Undo</button>}
           </div>
         );
       })}
@@ -86,14 +99,14 @@ export function ChangesPanel({ d, days, close }: { d: Daily; days: IsoDate[]; cl
 }
 
 /** The last change, with a way back. Also says when one couldn't be saved. */
-export function ChangeBar({ d, since }: { d: Daily; since: number }) {
-  const c = d.newest;
+export function ChangeBar({ log, since }: { log: ChangeLog; since: number }) {
+  const c = log.newest;
   if (!c || c.at < since) return null;
   if (c.state === 'refused') return <div class="change-bar warn" role="alert"><span>Not done: {c.what}. {c.note}</span></div>;
   return (
     <div class="change-bar" role="status">
       <span>{c.kind === 'undone' ? 'Put back: ' : ''}{c.what}{c.note ? `. ${c.note}` : ''}<span class="muted small"> · {c.state === 'saved' ? 'saved' : navigator.onLine ? 'saving…' : 'kept on this device'}</span></span>
-      <button class="link-btn" onClick={() => d.undo(c)}>{c.kind === 'undone' ? 'Redo' : 'Undo'}</button>
+      <button class="link-btn" onClick={() => log.undo(c)}>{c.kind === 'undone' ? 'Redo' : 'Undo'}</button>
     </div>
   );
 }
@@ -111,7 +124,7 @@ export function FlagNote({ d, day }: { d: Daily; day: IsoDate }) {
   );
 }
 
-const Choice = ({ say, a, b, first, pick }: { say: string; a: string; b: string; first: boolean; pick: (first: boolean) => void }) => (
+export const Choice = ({ say, a, b, first, pick }: { say: string; a: string; b: string; first: boolean; pick: (first: boolean) => void }) => (
   <div class="row wrap small"><span class="muted" style={{ minWidth: '56px' }}>{say}</span><div class="seg"><button aria-pressed={first ? 'true' : 'false'} onClick={() => pick(true)}>{a}</button><button aria-pressed={first ? 'false' : 'true'} onClick={() => pick(false)}>{b}</button></div></div>
 );
 

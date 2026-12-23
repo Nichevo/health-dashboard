@@ -40,10 +40,14 @@ pre-commit hook. Tests use made-up data only.
   row number. Settings can point any field at another column (`column.<field>`).
 - **Writes are careful**: only values you changed are written, and a cell that
   holds a formula is never overwritten.
-- **Data page**: the numbers you type by hand, one day at a time or many days at once.
+- **Data page**: the numbers you type by hand, one day at a time or many days at once,
+  and every other tab as a table to sort, filter, fix and add to.
   A change is kept on the device first and sent a moment later, and it can be undone.
   Before it is written, the sheet is asked where that day's row is now and what the cells
   hold: a day isn't moved, swapped, cleared or put back over numbers you haven't seen.
+  A row without a day of its own is only changed while everything in it is as you saw it.
+  Cells that a formula fills in, their own or one elsewhere, are never written in.
+  A column of your own goes to the far right of its tab, so nothing else moves.
 - **Offline**: the last copy of your data is cached on the device (IndexedDB) so
   the app opens instantly; log entries made offline are queued and synced later.
 - **Two places (optional)**: with a database of your own connected, rows that change

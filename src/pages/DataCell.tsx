@@ -1,15 +1,16 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { DailyColumn, Typed } from '../data/dailyNumbers';
-import { showCell } from '../data/dailyNumbers';
+
+/** How saving what was typed went: what the cell shows now, or why it isn't saved. */
+export type Saved = { ok: true; text: string } | { ok: false; why: string };
 
 /**
  * One cell to type in. What you're typing stays yours until you leave the
  * cell, also when fresh numbers come in meanwhile. Something that can't be
  * right stays on show in red and isn't saved.
  */
-export function CellInput({ c, text: held, label, save, onBad, ...at }: {
-  c: DailyColumn; text: string; label: string; save: (text: string) => Typed; onBad?: (why: string | undefined) => void;
-  'data-r'?: number; 'data-c'?: number; class?: string; id?: string;
+export function CellInput({ text: held, label, number, list, save, onBad, ...at }: {
+  text: string; label: string; /** Brings up the number keys on a phone. */ number?: boolean; /** Id of a list with suggestions. */ list?: string;
+  save: (text: string) => Saved; onBad?: (why: string | undefined) => void; class?: string; id?: string;
 }) {
   // A box has no room for line breaks and drops them. Left in here, looking at a comment would count as changing it.
   const text = held.replace(/\s*[\r\n]+\s*/g, ' ');
@@ -30,17 +31,16 @@ export function CellInput({ c, text: held, label, save, onBad, ...at }: {
     if (!el) return;
     if (el.value === text || el.value === sent.current) { say(undefined); return; }
     const got = save(el.value);
-    if (got.ok) sent.current = el.value = showCell(c, got.raw);
+    if (got.ok) sent.current = el.value = got.text;
     say(got.ok ? undefined : got.why);
   };
   // Going to another day or page while typing keeps what you typed.
   const leave = useRef<() => void>();
   leave.current = () => { const el = box.current; if (el && el.value !== text && el.value !== sent.current) save(el.value); };
   useLayoutEffect(() => () => leave.current!(), []);
-  const number = c.kind === 'number' || c.kind === 'percent';
   return (
     <input
-      {...at} ref={box} type="text" defaultValue={text} aria-label={label} title={bad} aria-invalid={bad ? 'true' : undefined}
+      {...at} ref={box} type="text" defaultValue={text} aria-label={label} title={bad} aria-invalid={bad ? 'true' : undefined} list={list}
       inputMode={number ? 'decimal' : 'text'} enterkeyhint="next" autocomplete="off" autocapitalize={number ? 'off' : 'sentences'} spellcheck={!number}
       onBlur={done}
       // At once, so that a quick first key replaces what's there, and again after a click has put the cursor somewhere.

@@ -51,7 +51,7 @@ function Router() {
   else if (!needsSetup && section === 'setup' && rest[0] === 'database') page = <DatabasePage />;
   else if (needsSetup || section === 'setup') page = <SetupPage />;
   else if (section === 'log' || section === 'track') page = <LogPage date={rest[0]} />;
-  else if (section === 'data') page = <DataPage date={rest[0]} />;
+  else if (section === 'data') page = <DataPage sub={rest[0]} arg={rest[1]} />;
   else if (section === 'exercise') page = <ExercisePage sub={rest[0]} arg={rest[1]} />;
   else if (section === 'insights') page = <InsightsPage />;
   else if (section === 'fast') page = <FastPage sub={rest[0]} arg={rest[1]} />;

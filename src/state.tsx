@@ -1,6 +1,6 @@
 import { createContext, type ComponentChildren } from 'preact';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { SheetsTimeout, isQuotaError } from './google/sheets';
+import { SheetsTimeout, addColumn, isQuotaError, type NewColumn } from './google/sheets';
 import { CantReach, NeedsSignIn, clearTouched, getToken, isSignedIn, quietSignIn, signOut as gSignOut, staysSignedIn, warmUp } from './google/auth';
 import { dropAfterLogin, keepForAfterLogin, takeAfterLogin, type KeptSave } from './data/afterLogin';
 import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local';
@@ -56,6 +56,8 @@ interface AppCtx {
   refreshAll: () => Promise<void>;
   saveLog: (e: LogEntry) => Promise<{ plan: WritePlan; queued: boolean }>;
   saveSettings: (v: Record<string, string>) => Promise<void>;
+  /** Puts a new column in on a tab, with what goes in Settings about it. */
+  addField: (tab: string, c: NewColumn, settings?: Record<string, string>) => Promise<void>;
   addTest: (t: Omit<TestDef, 'row'>) => Promise<void>;
   addTests: (ts: Omit<TestDef, 'row'>[]) => Promise<void>;
   setTestStatus: (t: TestDef, status: string) => Promise<void>;
@@ -558,6 +560,16 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       await storeSaveSettings(config.healthSheetId, model, v);
       clearTouched();
       void load(config.healthSheetId);
+    },
+    addField: async (name, c, settings) => {
+      if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      await tapSignIn();
+      if (!(await addColumn(config.healthSheetId, name, c))) throw new Error('Your sheet has got another column there in the meantime. Refresh, then add it again.');
+      try { if (settings) await storeSaveSettings(config.healthSheetId, model, settings); } finally {
+        clearTouched();
+        // Headings of long tabs only come along with everything.
+        await load(config.healthSheetId, { full: true });
+      }
     },
     addTest: async (t) => {
       if (!config.healthSheetId) throw new Error('Connect your sheet first.');

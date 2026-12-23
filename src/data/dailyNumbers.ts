@@ -2,8 +2,8 @@ import { findColumn, parseColumnRef, type Column, type ColumnRef, type HeaderMap
 import type { Settings } from './settings';
 
 // The columns of Tracking you type yourself each day: the scale's numbers, the
-// habits group and your comments. The Data page shows many days of them at
-// once. This file knows where they are, how the sheet holds them and how to
+// habits group, the ones you picked yourself and your comments. The Data page
+// shows many days of them at once. This file knows where they are, how the sheet holds them and how to
 // read what you type.
 
 /** What a cell holds, as Google gives it: 0.214 for 21.4%. Null is empty. */
@@ -46,7 +46,20 @@ export const SCALE: ScaleDef[] = [
 const BMI: ScaleDef = { key: 'bmi', label: 'BMI', kind: 'number', refs: [{ group: M, header: 'BMI' }, { header: 'BMI' }], places: 1, min: 8, max: 100, far: 1.5 };
 
 /** The group over the columns for habits: each named column in it is shown once you've used it lately. */
-const HABITS = 'Other Habits';
+export const HABITS = 'Other Habits';
+
+/** A column you put on the daily page yourself, held in Settings as "Waist (cm): number; Measures › Fat (kg): number". */
+export interface PickedColumn { ref: string; kind: DailyKind }
+const KINDS: DailyKind[] = ['number', 'percent', 'text', 'tick'];
+
+export const pickedColumns = (setting: string | undefined): PickedColumn[] => (setting ?? '').split(';').flatMap((part) => {
+  const m = part.trim().match(/^(.*\S)\s*:\s*(\w+)$/);
+  const kind = KINDS.find((k) => k === m?.[2].toLowerCase());
+  return m && kind ? [{ ref: m[1], kind }] : part.trim() ? [{ ref: part.trim(), kind: 'text' as const }] : [];
+});
+export const sayPicked = (list: PickedColumn[]) => list.map((x) => `${x.ref}: ${x.kind}`).join('; ');
+/** What a column is called in that setting. */
+export const refOf = (c: Pick<Column, 'name' | 'group'>) => (c.group ? `${c.group} › ${c.name}` : c.name);
 
 export interface DailyColumn {
   key: string;
@@ -57,6 +70,8 @@ export interface DailyColumn {
   scale: boolean;
   /** Worked out from your weight and height, so you don't type it. */
   auto?: boolean;
+  /** You put it here yourself. */
+  picked?: boolean;
   column: Column;
   def?: ScaleDef;
 }
@@ -83,7 +98,7 @@ function columnOf(map: HeaderMap, settings: Pick<Settings, 'columns'>, { key, re
 export const hasScale = (map: HeaderMap, settings: Pick<Settings, 'columns'>) => SCALE.some((d) => d.key !== 'weight' && columnOf(map, settings, d));
 
 /** `rows` are Tracking's rows up to today, oldest first. */
-export function dailyColumns(map: HeaderMap, settings: Pick<Settings, 'columns' | 'heightM'>, rows: unknown[][]): DailyColumns {
+export function dailyColumns(map: HeaderMap, settings: Pick<Settings, 'columns' | 'heightM'> & Partial<Pick<Settings, 'raw'>>, rows: unknown[][]): DailyColumns {
   const columns: DailyColumn[] = [];
   const missing: string[] = [];
   const taken = new Set<number>([0]);
@@ -101,6 +116,10 @@ export function dailyColumns(map: HeaderMap, settings: Pick<Settings, 'columns' 
     if (!used.length) continue;
     const ticks = used.filter((v) => String(v).trim().toLowerCase() === 'x').length;
     add({ key: `habit:${column.name}`, label: column.name, kind: ticks >= used.length * 0.9 ? 'tick' : 'text', scale: false, column });
+  }
+  for (const { ref, kind } of pickedColumns(settings.raw?.daily_columns)) {
+    const { column } = findColumn(map, parseColumnRef(ref));
+    if (column?.name && !taken.has(column.index)) add({ key: `picked:${column.letter}`, label: column.name, ...(kind === 'percent' ? { unit: '%' } : {}), kind, scale: false, picked: true, column });
   }
   const comments = columnOf(map, settings, { key: 'comments', refs: [{ header: 'Comments' }] }, taken);
   if (comments) add({ key: 'comments', label: 'Comments', kind: 'text', scale: false, column: comments });
@@ -142,7 +161,7 @@ export function sayCell(c: DailyColumn, v: Raw | undefined): string {
 }
 
 /** Reads 80.2, 21,4 and 1,650 (with or without a unit): a comma before exactly three digits splits thousands, any other is a decimal comma. */
-function toNumber(text: string): number {
+export function toNumber(text: string): number {
   const t = text.trim().replace(/\s+/g, '').replace(/(kg|kcal|%)+$/i, '');
   if (!/^[+-]?[\d.,]+$/.test(t)) return NaN;
   if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) return Number(t.replace(/,/g, ''));

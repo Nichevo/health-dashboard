@@ -1,34 +1,51 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
 import { useApp } from '../state';
 import { formatWithDay, isIsoDate, todayIso, type IsoDate } from '../data/dates';
 import type { Model } from '../data/store';
+import { tableGroups } from '../data/tables';
 import { StatusBar } from '../ui/StatusBar';
 import { DataDay } from './DataDay';
 import { DataGrid, type Pasted } from './DataGrid';
 import { ChangeBar, ChangesPanel, FlagNote, MovePanel, PastePanel, ToLookAt } from './DataPanels';
-import { isGap, useDaily } from './useDaily';
+import { DataTable } from './DataTable';
+import { dayName, useDaily } from './useDaily';
 
 // The numbers you type yourself, a day at a time or many days at once, so a
 // day that was missed or mixed up is as easy to put right here as in the sheet.
+// And every other table of the sheet, by its name.
 
 const VIEW_KEY = 'hd.dataView';
 type View = 'day' | 'days';
 const savedView = (): View | undefined => { try { const v = localStorage.getItem(VIEW_KEY); return v === 'day' || v === 'days' ? v : undefined; } catch { return undefined; } };
 
-/** Days shown at first, and added by "Show earlier days". */
-const PAGE = 60;
-
-export function DataPage({ date }: { date?: string }) {
+/** `sub` is a date, or "t" with a table's name after it. */
+export function DataPage({ sub, arg }: { sub?: string; arg?: string }) {
   const { model, onDataPage } = useApp();
   useEffect(() => { onDataPage(true); return () => onDataPage(false); }, [onDataPage]);
+  const table = sub === 't' && arg ? decodeURIComponent(arg) : '';
+  const pick = model && <TablePick model={model} table={table} />;
   return (
     <div class="page data-page">
-      {model ? <DailyNumbers model={model} date={date} /> : <><h1>Data</h1><StatusBar /><div class="card muted">Your sheet hasn't loaded yet.</div></>}
+      {!model ? <><h1>Data</h1><StatusBar /><div class="card muted">Your sheet hasn't loaded yet.</div></>
+        : table ? <DataTable key={table} model={model} id={table} pick={pick} /> : <DailyNumbers model={model} date={sub} pick={pick} />}
     </div>
   );
 }
 
-function DailyNumbers({ model, date }: { model: Model; date?: string }) {
+/** What's on the page: your daily numbers, or any tab of the sheet. */
+function TablePick({ model, table }: { model: Model; table: string }) {
+  const groups = useMemo(() => tableGroups(model.snapshot.tabs, model.settings.tabs), [model.snapshot.tabs, model.settings]);
+  const name = groups.some((g) => g.list.some((x) => x.tab === table)) ? table : table.replace(/~\d+$/, '');
+  return (
+    <select class="table-pick" aria-label="Table" value={name} onChange={(e) => { const v = e.currentTarget.value; location.hash = v ? `#/data/t/${encodeURIComponent(v)}` : '#/data'; }}>
+      <option value="">Daily numbers</option>
+      {groups.map((g) => <optgroup key={g.name} label={g.name}>{g.list.map((x) => <option key={x.tab} value={x.tab}>{x.label}</option>)}</optgroup>)}
+    </select>
+  );
+}
+
+function DailyNumbers({ model, date, pick }: { model: Model; date?: string; pick: ComponentChildren }) {
   const d = useDaily(model);
   const today = todayIso();
   const asked = date && isIsoDate(date) && date <= today ? date : undefined;
@@ -39,22 +56,12 @@ function DailyNumbers({ model, date }: { model: Model; date?: string }) {
   const [pasted, setPasted] = useState<Pasted>();
   const opened = useRef(Date.now()).current;
 
-  // The days on show in the table: a stretch of the list, newest first.
-  const [from, setFrom] = useState(0);
-  const [most, setMost] = useState(PAGE);
-  const shown = useMemo(() => d.days.slice(from, from + most), [d.days, from, most]);
   const [target, setTarget] = useState<{ day: IsoDate; key?: string; n: number }>();
 
   const go = (to: IsoDate, key?: string) => {
     setDay(to);
     setPanel(undefined);
-    if (view === 'day') return;
-    // The nearest listed day, a few newer ones above it.
-    const at = d.days.findIndex((x) => (isGap(x) ? x.from : x) <= to);
-    const i = at < 0 ? d.days.length - 1 : at;
-    if (i < from || i >= from + most) { setFrom(Math.max(0, i - 5)); setMost(PAGE); }
-    const x = d.days[i];
-    if (x) setTarget((t) => ({ day: isGap(x) ? to : x, key, n: (t?.n ?? 0) + 1 }));
+    if (view === 'days') setTarget((t) => ({ day: to, key, n: (t?.n ?? 0) + 1 }));
   };
   useEffect(() => { if (asked) go(asked); }, [asked]);
 
@@ -66,13 +73,15 @@ function DailyNumbers({ model, date }: { model: Model; date?: string }) {
   const tick = (x: IsoDate) => { setPanel(undefined); setTicked((t) => (t.includes(x) ? t.filter((y) => y !== x) : [...t, x].slice(-2))); };
   const one = view === 'day' ? day : ticked[0];
   const names = ticked.map((x) => formatWithDay(x)).join(' and ');
-  const opens = panel === 'changes' ? <ChangesPanel d={d} days={view === 'day' ? [day] : ticked} close={() => setPanel(undefined)} />
+  const about = view === 'day' ? [day] : ticked;
+  const opens = panel === 'changes' ? <ChangesPanel log={d} about={about.length ? { name: about.map((x) => dayName(x, d.today)).join(' and '), has: (c) => c.cells.some((e) => about.includes(e.day)) } : undefined} close={() => setPanel(undefined)} />
     : panel && one ? <MovePanel key={`${panel}${one}`} d={d} kind={panel} day={one} close={(to) => { setPanel(undefined); if (to) { setTicked([]); if (view === 'day') setDay(to); } }} /> : null;
 
   return (
     <>
       <div class="data-head">
         <h1>Data</h1>
+        {pick}
         <div class="seg"><button aria-pressed={view === 'day' ? 'true' : 'false'} onClick={() => show('day')}>One day</button><button aria-pressed={view === 'days' ? 'true' : 'false'} onClick={() => show('days')}>Many days</button></div>
         <span class="grow" />
         <label class="btn small-btn go-date">Go to date<input type="date" max={today} value={day} onChange={(e) => { const v = e.currentTarget.value; if (isIsoDate(v) && v <= today) go(v); }} /></label>
@@ -99,17 +108,13 @@ function DailyNumbers({ model, date }: { model: Model; date?: string }) {
       {view === 'days' && opens}
       {pasted && <PastePanel d={d} pasted={pasted} close={() => setPasted(undefined)} />}
 
-      {view === 'day' ? <><DataDay d={d} day={day} go={go} open={(x) => setPanel(x === panel ? undefined : x)}>{opens}</DataDay><ChangeBar d={d} since={opened} /></> : (
+      {view === 'day' ? <><DataDay d={d} day={day} go={go} open={(x) => setPanel(x === panel ? undefined : x)}>{opens}</DataDay><ChangeBar log={d} since={opened} /></> : (
         <div class="card data-card">
-          <DataGrid
-            d={d} days={shown} ticked={ticked} onTick={tick} onDay={setDay} onPasted={setPasted} go={target}
-            later={from > 0 ? () => { setFrom(Math.max(0, from - PAGE)); setMost(most + Math.min(from, PAGE)); } : undefined}
-            earlier={from + most < d.days.length ? () => setMost(most + PAGE) : undefined}
-          />
+          <DataGrid d={d} ticked={ticked} onTick={tick} onDay={setDay} onPasted={setPasted} go={target} />
           {/* Always as tall as it can get, so the numbers above never jump while you type. */}
           <div class="data-foot small">
             {d.flag(day) ? <FlagNote d={d} day={day} /> : <span class="muted"><span><i class="key bare" /> Missed</span> <span><i class="key odd" /> Looks mixed up</span></span>}
-            {d.newest && d.newest.at >= opened ? <ChangeBar d={d} since={opened} /> : <span class="muted typing">Type over any cell · Tab or Enter moves on · copy and paste blocks</span>}
+            {d.newest && d.newest.at >= opened ? <ChangeBar log={d} since={opened} /> : <span class="muted typing">Type over any cell · Tab or Enter moves on · copy and paste blocks</span>}
           </div>
         </div>
       )}

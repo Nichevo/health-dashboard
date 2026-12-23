@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'data-tables',
+    date: '2026-12-24',
+    title: 'Data: every table of your sheet',
+    text: 'The Data page now opens all of your sheet: every column of Tracking, your drinks, fasts, check-ins and any other tab. Search, or tap a heading to sort and filter. Type over any cell, add or remove rows, and undo any of it. Paste rows or upload an Excel or CSV file, save what you see as Excel, and add columns of your own.',
+    href: '#/data/t/Tracking',
+    link: 'Open all of Tracking',
+  },
+  {
     id: 'data-page',
     date: '2026-12-24',
     title: 'Data: your daily numbers, easy to put right',
