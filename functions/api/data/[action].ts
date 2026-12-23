@@ -1,0 +1,79 @@
+import { admit, type AccessEnv } from '../../../server/access';
+import { ensureTables, noteTab, overview, readRows, saveRows, type D1, type RowIn } from '../../../server/database';
+
+// Cloudflare Pages Function: the front door to the dashboard's own database.
+// Nothing else can reach the database.
+//
+// - Every request needs a verified Cloudflare Access login (ACCESS_TEAM_DOMAIN
+//   and ACCESS_AUD set) and has to come from the dashboard's own pages.
+// - The database is a D1 binding called HEALTH_DB. Without it these routes
+//   answer 501 and the app carries on with the sheet alone.
+// - The Google Sheet is still the master. For now only the Database page in
+//   Settings uses this, to copy the sheet and compare the two.
+//
+// POST /api/data/overview                              -> { tabs, usage, bytes }
+// POST /api/data/read   { tab, after, limit }          -> { rows: [[row, cells]], more }
+// POST /api/data/save   { tab, rows, gone }            -> { usage }
+// POST /api/data/note   { tab, position, copied, differences } -> { tab }
+
+interface Env extends AccessEnv { HEALTH_DB?: D1 }
+interface Ctx { request: Request; env: Env; params: { action?: string | string[] } }
+
+/** One request's limits. D1 takes at most 2 MB in one value; the app sends far less at a time. */
+const MAX_BODY = 1_500_000;
+const MAX_ROWS = 2_000;
+const MAX_CELLS = 1_000;
+
+const HEADERS = { 'content-type': 'application/json', 'cache-control': 'no-store' };
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: HEADERS });
+
+const isRowNo = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 10_000_000;
+const isCell = (v: unknown) => typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
+const isDay = (v: unknown) => v === null || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v));
+const isRow = (r: unknown): r is RowIn =>
+  Array.isArray(r) && r.length === 3 && isRowNo(r[0]) && isDay(r[1]) && Array.isArray(r[2]) && r[2].length > 0 && r[2].length <= MAX_CELLS && r[2].every(isCell);
+
+export async function onRequestPost({ request, env, params }: Ctx): Promise<Response> {
+  const action = Array.isArray(params.action) ? params.action[0] : params.action;
+  const db = env.HEALTH_DB;
+  if (!db || !env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) return json({ error: 'not_set_up' }, 501);
+  const who = await admit(request, env);
+  if (who instanceof Response) return who;
+
+  const text = await request.text();
+  if (text.length > MAX_BODY) return json({ error: 'too_big' }, 413);
+  let body: Record<string, unknown>;
+  try { body = (JSON.parse(text || '{}') ?? {}) as Record<string, unknown>; } catch { return json({ error: 'bad_request' }, 400); }
+  const tab = typeof body.tab === 'string' && body.tab && body.tab.length <= 200 ? body.tab : null;
+
+  try {
+    await ensureTables(db);
+    if (action === 'overview') return json(await overview(db));
+    if (action === 'read' && tab) {
+      const after = isRowNo(body.after) ? body.after : 0;
+      const limit = isRowNo(body.limit) ? Math.min(body.limit, MAX_ROWS) : MAX_ROWS;
+      return new Response(await readRows(db, tab, after, limit), { headers: HEADERS });
+    }
+    if (action === 'save' && tab) {
+      const rows = body.rows ?? [];
+      const gone = body.gone ?? [];
+      if (!Array.isArray(rows) || !Array.isArray(gone) || !(rows.length + gone.length) || rows.length > MAX_ROWS || gone.length > MAX_ROWS) return json({ error: 'bad_request' }, 400);
+      if (!rows.every(isRow) || !gone.every(isRowNo)) return json({ error: 'bad_request' }, 400);
+      return json({ usage: await saveRows(db, 'sheet copy', tab, rows, gone) });
+    }
+    if (action === 'note' && tab) {
+      const differences = body.differences;
+      if (!Number.isInteger(differences) || (differences as number) < 0) return json({ error: 'bad_request' }, 400);
+      const position = Number.isInteger(body.position) ? (body.position as number) : 0;
+      return json({ tab: await noteTab(db, tab, position, body.copied === true, differences as number) });
+    }
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    // The free plan's daily allowance, shared by every database on the account. It starts again at midnight UTC.
+    if (/daily row (read|write) limit/i.test(why)) return json({ error: 'allowance' }, 429);
+    // Kept in the server log without the data; the app gets no detail.
+    console.error('database', action, why.slice(0, 200));
+    return json({ error: 'database' }, 503);
+  }
+  return json({ error: 'not_found' }, 404);
+}

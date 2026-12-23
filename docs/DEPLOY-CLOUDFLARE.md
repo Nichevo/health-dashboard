@@ -102,3 +102,35 @@ Steps:
 
 Without the secret, the app keeps the hourly sign-in.
 
+## 7. Your own database (being tested)
+
+The dashboard can keep a copy of the sheet in a Cloudflare D1 database of your
+own. The sheet stays the master: nothing here changes it, and the app doesn't
+read from the database yet.
+
+How it stays private:
+- Only the site's server function (`functions/api/data/[action].ts`) can reach
+  the database, and it refuses every request without a verified Cloudflare
+  Access login. `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` (section 5, step 3) are
+  required for it.
+- The data is encrypted in storage with keys that Cloudflare holds.
+
+Steps:
+1. Cloudflare dashboard → **D1 SQL database → Create Database**. Any name, and
+   pick the location nearest you.
+2. Workers & Pages → the Pages project → **Settings → Bindings → Add → D1
+   database**, environment **Production** only. Variable name `HEALTH_DB`.
+3. Redeploy (Deployments → latest production deployment → Retry deployment).
+4. In the app: **Settings → Your own database → Copy and check**. It makes the
+   tables itself, copies every tab (except ones named with a leading `_`), reads
+   everything back and compares each cell.
+
+On the free plan an account can write 100,000 database rows a day, across all
+its databases. A copy stops at 80,000 so other apps keep working, and carries on
+where it stopped when you press the button again after midnight UTC. After the
+first copy only changed rows are sent. The page shows how much was used today.
+
+What a row held before it was changed is kept in the `changes` table. The whole
+database can also be put back to any minute of the last 7 days (D1 Time Travel).
+Without the binding the page shows these steps and the rest of the app is
+unaffected.

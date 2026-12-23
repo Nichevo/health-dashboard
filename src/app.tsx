@@ -14,6 +14,7 @@ const InsightsPage = lazy(() => import('./pages/Insights').then((m) => m.Insight
 const ExercisePage = lazy(() => import('./pages/Exercise').then((m) => m.ExercisePage));
 const SupplementsPage = lazy(() => import('./pages/Supplements').then((m) => m.SupplementsPage));
 const StatusPage = lazy(() => import('./pages/Status').then((m) => m.StatusPage));
+const DatabasePage = lazy(() => import('./pages/Database').then((m) => m.DatabasePage));
 const SetupPage = lazy(() => import('./pages/Setup').then((m) => m.SetupPage));
 const TestsPage = lazy(() => import('./pages/Tests').then((m) => m.TestsPage));
 const DayPage = lazy(() => import('./pages/Day').then((m) => m.DayPage));
@@ -46,6 +47,7 @@ function Router() {
   const needsSetup = !config.healthSheetId;
   let page;
   if (!needsSetup && section === 'setup' && rest[0] === 'status') page = <StatusPage />;
+  else if (!needsSetup && section === 'setup' && rest[0] === 'database') page = <DatabasePage />;
   else if (needsSetup || section === 'setup') page = <SetupPage />;
   else if (section === 'log' || section === 'track') page = <LogPage date={rest[0]} />;
   else if (section === 'exercise') page = <ExercisePage sub={rest[0]} arg={rest[1]} />;

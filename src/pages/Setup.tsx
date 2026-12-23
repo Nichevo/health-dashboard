@@ -14,6 +14,7 @@ import { mergeDrinks, parseWaterExport, type ImportedDrink } from '../data/drink
 import { waitingCount } from '../data/store';
 import { useEdits } from './useEdits';
 import { BackupCard } from './Backup';
+import { DatabaseLink } from './Database';
 
 export function SetupPage() {
   const app = useApp();
@@ -124,6 +125,8 @@ export function SetupPage() {
       {model && <DrinkImport />}
 
       {model && <BackupCard />}
+
+      {model && <DatabaseLink />}
 
       {model && (
         <div class="card stack">

@@ -206,6 +206,15 @@ export async function sheetTitles(id: string): Promise<string[]> {
   return r.sheets.map((s) => s.properties.title);
 }
 
+/** Every tab with its size, in the sheet's order. */
+export async function sheetSizes(id: string): Promise<{ title: string; rows: number; columns: number }[]> {
+  const r = await call<{ sheets: { properties: { title: string; gridProperties?: { rowCount?: number; columnCount?: number } } }[] }>(
+    `${BASE}/${encodeURIComponent(id)}?${q({ fields: 'sheets.properties(title,gridProperties(rowCount,columnCount))' })}`,
+  );
+  // Tabs that hold only a chart have no grid.
+  return r.sheets.map((s) => ({ title: s.properties.title, rows: s.properties.gridProperties?.rowCount ?? 0, columns: s.properties.gridProperties?.columnCount ?? 0 }));
+}
+
 export async function addTab(id: string, title: string): Promise<void> {
   await call(`${BASE}/${encodeURIComponent(id)}:batchUpdate`, {
     method: 'POST',
