@@ -125,12 +125,15 @@ Steps:
    tables itself, copies every tab (except ones named with a leading `_`), reads
    everything back and compares each cell.
 
-On the free plan an account can write 100,000 database rows a day, across all
-its databases. A copy stops at 80,000 so other apps keep working, and carries on
-where it stopped when you press the button again after midnight UTC. After the
-first copy only changed rows are sent. The page shows how much was used today.
+On the free plan an account can read 5,000,000 and write 100,000 database rows a
+day, across all its databases. Copies and checks stop at half the reads and 80%
+of the writes (`server/limits.ts`), so other apps keep working. A copy that
+stopped carries on when you press the button again after midnight UTC. After the
+first copy only changed rows are sent, and a check reads each row once. The page
+shows what was used today and on the busiest day of the last 30, and the Status
+page warns when everyday use or the database's size creeps up.
 
-What a row held before it was changed is kept in the `changes` table. The whole
-database can also be put back to any minute of the last 7 days (D1 Time Travel).
-Without the binding the page shows these steps and the rest of the app is
-unaffected.
+What a row held before a copy changed it isn't kept: the sheet has its own
+version history. The whole database can be put back to any minute of the last 7
+days (D1 Time Travel). Without the binding the page shows these steps and the
+rest of the app is unaffected.
