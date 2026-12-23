@@ -6,7 +6,8 @@
 // Nothing waits for that, and what can't be sent now stays noted for later.
 //
 // Once a day, the first device that opens the app also compares everything
-// cell by cell and brings across whatever is missing. Most of that is normal:
+// cell by cell and brings across whatever is missing. It also holds what the app
+// works out itself against the sheet's own formulas (sumsCheck.ts). Most of that is normal:
 // changes no device had seen yet. A row that this device had seen and sent, and
 // that the database has wrong all the same, is not. Those are counted, and shown
 // on the Status page, because they decide whether the database can be trusted.
@@ -17,6 +18,7 @@ import { AllowanceUsed, FRESH_MS, NotSetUp, allowanceResets, inTurn, readOvervie
 import { daysBetween, rowDate, todayIso, type IsoDate } from './dates';
 import { columnLetter } from './headers';
 import type { TabCopy } from './store';
+import { checkSums } from './sumsCheck';
 import type { Found, MissedCell } from '../../server/database';
 
 export const SYNC_KEY = 'hd.database';
@@ -233,6 +235,11 @@ export async function compare(sheet: string, copies: Map<string, TabCopy> | unde
   }
 }
 
+/** Holds the app's own sums against the sheet's, and tells an open page. */
+export async function compareSums(sheet: string, copies: Map<string, TabCopy>, day?: IsoDate): Promise<void> {
+  if (await checkSums(sheet, copies, day)) comparisons.dispatchEvent(new Event('end'));
+}
+
 const CHECK_KEY = 'hd.databaseCheck';
 const RETRY_MS = 60 * 60_000;
 /** On mobile data the comparison, some megabytes, waits this many days for Wi-Fi. */
@@ -265,6 +272,7 @@ export async function compareIfDue(sheet: string, copies: Map<string, TabCopy>, 
     else if (holds(o, sheet) && !wait) {
       level = sheet;
       await compare(sheet, copies, { copy: true, skip: (t) => !!t?.copiedAt && todayIso(new Date(t.copiedAt)) === day });
+      if (o.sums?.day !== day) await compareSums(sheet, copies, day);
       next = { day };
     }
   } catch (e) {

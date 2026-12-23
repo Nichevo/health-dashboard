@@ -110,6 +110,22 @@ export interface MissedCell {
 /** Rows of a tab that should have been right already but weren't, with a few examples. Null when that couldn't be told. */
 export type Found = { missed: number; cells: MissedCell[] } | null;
 
+/** What the app gets for the columns that the sheet works out itself, held against the sheet's own answers. */
+export interface SumsFound {
+  day: string;
+  /** Cells compared. */
+  cells: number;
+  /** Cells you changed by hand in the sheet, which stay as they are. */
+  own: number;
+  /** Cells where the app gets something else. */
+  other: number;
+  /** A few of those. */
+  examples: { tab: string; cell: string; day: string | null; column: string; sheet: string | number | boolean; app: string | number | boolean }[];
+}
+
+/** The last time that was compared, and the first day since when it was all the same. */
+export interface SumsCheck extends SumsFound { since: string | null }
+
 /** One day's comparison with the sheet, all tabs together. */
 export interface DayCheck { day: string; missed: number | null; cells: (MissedCell & { tab: string })[] }
 
@@ -124,24 +140,28 @@ export interface Overview {
   sheet: string | null;
   /** The last 30 daily comparisons, newest first. */
   checks: DayCheck[];
+  /** How the app's own sums did last time. Null when they were never compared. */
+  sums: SumsCheck | null;
 }
 
 export async function overview(db: D1): Promise<Overview> {
-  const [tabs, used, sheet, checks] = await db.batch([
+  const [tabs, used, facts, checks] = await db.batch([
     db.prepare(`SELECT name, row_count AS rows, copied_at AS copiedAt, checked_at AS checkedAt, differences FROM tabs ORDER BY position, name`),
     db.prepare(`SELECT day, rows_read AS read, rows_written AS written FROM usage ORDER BY day DESC LIMIT 30`),
-    db.prepare(`SELECT value FROM facts WHERE name = 'sheet'`),
+    db.prepare(`SELECT name, value FROM facts WHERE name IN ('sheet', 'sums')`),
     db.prepare(`SELECT day, tabs FROM checks ORDER BY day DESC LIMIT 30`),
   ]);
   const days = used.results as unknown as DayUsage[];
   const today = days.find((d) => d.day === utcDay());
+  const fact = (name: string) => (facts.results as { name: string; value: string }[]).find((f) => f.name === name)?.value;
   return {
     tabs: tabs.results as unknown as TabState[],
     usage: { read: today?.read ?? 0, written: today?.written ?? 0 },
     days,
     bytes: tabs.meta.size_after ?? 0,
-    sheet: (sheet.results[0]?.value as string | undefined) ?? null,
+    sheet: fact('sheet') ?? null,
     checks: (checks.results as { day: string; tabs: string }[]).map((c) => together(c.day, JSON.parse(c.tabs) as Record<string, Found>)),
+    sums: JSON.parse(fact('sums') ?? 'null') as SumsCheck | null,
   };
 }
 
@@ -230,6 +250,16 @@ export async function noteTab(db: D1, tab: string, n: TabNote): Promise<TabState
   const done = await db.batch(work);
   await addUse(db, [...looked, ...done]);
   return done[0].results[0] as unknown as TabState;
+}
+
+/** Notes how the app's own sums compared with the sheet's today. */
+export async function noteSums(db: D1, found: SumsFound): Promise<SumsCheck> {
+  const had = await db.prepare(`SELECT value FROM facts WHERE name = 'sums'`).bind().all<{ value: string }>();
+  const before = JSON.parse(had.results[0]?.value ?? 'null') as SumsCheck | null;
+  const now: SumsCheck = { ...found, since: found.other ? null : before?.since ?? found.day };
+  const done = await db.prepare(`INSERT INTO facts (name, value) VALUES ('sums', ?1) ON CONFLICT (name) DO UPDATE SET value = excluded.value`).bind(JSON.stringify(now)).all();
+  await addUse(db, [had, done]);
+  return now;
 }
 
 /** Notes that a backup is being put back into a tab: until the next copy it isn't what the sheet was, and that is no fault. */

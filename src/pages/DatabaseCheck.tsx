@@ -1,10 +1,12 @@
-import type { Overview } from '../data/database';
+import type { Cell, Overview } from '../data/database';
 import { keptUp, type KeptUp } from '../calc/status';
 import { formatShort, formatWithDay } from '../data/dates';
-import { rowsOf, shown } from './DatabaseBackups';
+import { num, rowsOf, shown } from './DatabaseBackups';
+import type { SumsCheck } from '../../server/database';
 
 // Settings › Your own database: whether it keeps up with the sheet, and what it
-// missed when it didn't.
+// missed when it didn't. Also whether the app can work out what the sheet's
+// formulas do.
 
 /** Days without a miss before the database could take the lead. */
 const PROVEN_DAYS = 14;
@@ -45,6 +47,33 @@ export function CheckCard({ state, waiting }: { state: Overview; waiting: string
           </ul>
         </div>
       ))}
+    </div>
+  );
+}
+
+const cellsOf = (n: number) => `${num(n)} ${n === 1 ? 'cell' : 'cells'}`;
+const brief = (c: Cell) => shown(typeof c === 'number' ? Number(c.toFixed(3)) : c);
+
+/** What the app gets for the columns with formulas, against what the sheet gets. */
+export function SumsCard({ sums: s }: { sums: SumsCheck }) {
+  return (
+    <div class="card stack">
+      <div class="card-title">
+        <h2>What your sheet works out</h2>
+        {s.other ? <span class="status-pill warn">{cellsOf(s.other)} differ{s.other === 1 && 's'}</span> : <span class="status-pill good">Same</span>}
+      </div>
+      <div class="small">
+        <b>{s.other ? `The app gets something else in ${cellsOf(s.other)}.` : `The app gets the same answers${s.since && s.since !== s.day ? `, every day since ${formatShort(s.since)}` : ''}.`}</b>
+        {' '}Compared on {formatShort(s.day)}: {cellsOf(s.cells)}.
+        {!!s.other && ' Your sheet\'s answers are the ones used, so nothing goes wrong. It has to be put right before the database can take over.'}
+      </div>
+      {!!s.other && (
+        <ul class="small" style={{ margin: 0, paddingLeft: '18px' }}>
+          {s.examples.map((x) => <li key={`${x.tab} ${x.cell}`}>{x.tab}, {x.day ? formatWithDay(x.day) : `cell ${x.cell}`}, {x.column}: sheet {brief(x.sheet)}, app {brief(x.app)}</li>)}
+        </ul>
+      )}
+      <div class="small muted">Columns such as Chg, Kg FCST, Fast hours and the food scores come from formulas in your sheet. They have to carry on without it, so the app works them out too, and holds its answers against the sheet's once a day.</div>
+      {s.own > 0 && <div class="small muted">{cellsOf(s.own)} {s.own === 1 ? 'holds' : 'hold'} something you put there by hand instead. {s.own === 1 ? 'That stays as it is.' : 'Those stay as they are.'}</div>}
     </div>
   );
 }

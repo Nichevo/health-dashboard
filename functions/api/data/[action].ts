@@ -1,6 +1,6 @@
 import { admit, type AccessEnv } from '../../../server/access';
 import { DropboxProblem, backupPart, readBackups, forgetDropbox, keepDropbox } from '../../../server/backup';
-import { makeTables, noteRestore, noteTab, overview, readRows, saveRows, usedToday, type D1, type Found, type MissedCell, type RowIn, type TabNote } from '../../../server/database';
+import { makeTables, noteRestore, noteSums, noteTab, overview, readRows, saveRows, usedToday, type D1, type Found, type MissedCell, type RowIn, type SumsFound, type TabNote } from '../../../server/database';
 import { BULK } from '../../../server/limits';
 
 // Cloudflare Pages Function: the front door to the dashboard's own database.
@@ -16,11 +16,12 @@ import { BULK } from '../../../server/limits';
 //   (server/limits.ts), whatever the app asks for.
 // - A backup goes to Dropbox once a day, a part per request (server/backup.ts).
 //
-// POST /api/data/overview                                            -> { tabs, usage, days, bytes, sheet, checks, backups }
+// POST /api/data/overview                                            -> { tabs, usage, days, bytes, sheet, checks, sums, backups }
 // POST /api/data/read   { tab, after, limit }                        -> { rows: [[row, cells]], more }
 // POST /api/data/save   { tab, rows, gone }                          -> { usage }
 // POST /api/data/note   { tab, position, rows, copied, differences,
 //                         sheet, check: { day, found } }             -> { tab }
+// POST /api/data/sums   { day, cells, own, other, examples }         -> { sums }
 // POST /api/data/restore { tab }                                     -> {}
 // POST /api/data/backup { day, start }                               -> { done, rows, backups }
 // POST /api/data/dropbox { appKey, refresh } or { off: true }        -> { backups }
@@ -54,6 +55,9 @@ const isCheck = (v: unknown): v is TabNote['check'] => {
   const { day, found } = (v ?? {}) as { day?: unknown; found?: unknown };
   return v === undefined || (isToday(day) && isFound(found));
 };
+const isSums = (v: Record<string, unknown>): boolean =>
+  isToday(v.day) && [v.cells, v.own, v.other].every(isCount) && Array.isArray(v.examples) && v.examples.length <= 10 && v.examples.every((x: Partial<SumsFound['examples'][number]> | null) =>
+    !!x && isDay(x.day) && [x.tab, x.cell, x.column].every((t) => typeof t === 'string' && t.length <= 200) && isShort(x.sheet) && isShort(x.app));
 const isRow = (r: unknown): r is RowIn =>
   Array.isArray(r) && r.length === 3 && isRowNo(r[0]) && isDay(r[1]) && Array.isArray(r[2]) && r[2].length > 0 && r[2].length <= MAX_CELLS && r[2].every(isCell);
 
@@ -93,6 +97,11 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
       const { position, rows = null, copied, differences, sheet, check } = body;
       if (!(rows === null || isCount(rows)) || !isCount(differences) || !(sheet === undefined || isWord(sheet)) || !isCheck(check)) return json({ error: 'bad_request' }, 400);
       return json({ tab: await noteTab(db, tab, { position: isCount(position) ? position : 0, rows, copied: copied === true, differences, sheet, check }) });
+    }
+    if (action === 'sums') {
+      if (!isSums(body)) return json({ error: 'bad_request' }, 400);
+      const { day, cells, own, other, examples } = body as unknown as SumsFound;
+      return json({ sums: await noteSums(db, { day, cells, own, other, examples }) });
     }
     if (action === 'restore' && tab) {
       await noteRestore(db, tab);
