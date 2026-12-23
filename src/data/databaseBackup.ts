@@ -6,7 +6,7 @@
 // to compare it with the database or to put it back.
 
 import { BACKUP_HEADING, type Backups } from '../../server/backup';
-import { NotSetUp, call, firstCells, matchTab, readOverview, type Row, type Rows, type Step, type TabResult } from './database';
+import { NotSetUp, bringAcross, call, diffRows, firstCells, inTurn, readDatabase, readOverview, type Match, type Row, type Rows, type Step, type TabResult } from './database';
 import { todayIso, type IsoDate } from './dates';
 
 /** Gives the server the Dropbox sign-in this device was given, so it can send the backups. */
@@ -84,7 +84,13 @@ export async function putBack(backup: BackupFile, { write, onStep, signal }: { w
     const tell = (doing: Step['doing'], part?: number) => onStep?.({ tab: name, index: results.length, of: backup.tabs.size, doing, part });
     tell('checking');
     const columns = [...rows.values()].reduce((n, r) => Math.max(n, r.length), 1);
-    const { database, diff, sent } = await matchTab(name, columns, rows, write, tell, signal);
+    const { database, diff, sent } = await inTurn(async (): Promise<Match> => {
+      const have = await readDatabase(name, columns, signal);
+      const first = diffRows(rows, have);
+      if (!write || !(first.changed.length + first.gone.length)) return { database: have, diff: first, sent: 0 };
+      await call('restore', { tab: name }, signal);
+      return bringAcross(name, columns, rows, have, first, { signal, tell });
+    });
     results.push({ name, rows: rows.size, sent, differences: diff.changed.length + diff.gone.length, cells: firstCells(rows, database, diff) });
   }
   return results;

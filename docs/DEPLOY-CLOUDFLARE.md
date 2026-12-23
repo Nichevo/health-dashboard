@@ -105,8 +105,8 @@ Without the secret, the app keeps the hourly sign-in.
 ## 7. Your own database (being tested)
 
 The dashboard can keep a copy of the sheet in a Cloudflare D1 database of your
-own. The sheet stays the master: nothing here changes it, and the app doesn't
-read from the database yet.
+own, and keep it up to date. The sheet stays the master: nothing here changes it,
+and the app doesn't show anything from the database yet.
 
 How it stays private:
 - Only the site's server function (`functions/api/data/[action].ts`) can reach
@@ -123,20 +123,37 @@ Steps:
 3. Redeploy (Deployments → latest production deployment → Retry deployment).
 4. In the app: **Settings → Your own database → Copy and check**. It makes the
    tables itself, copies every tab (except ones named with a leading `_`), reads
-   everything back and compares each cell.
+   everything back and compares each cell. After that it keeps up by itself.
 
 On the free plan an account can read 5,000,000 and write 100,000 database rows a
 day, across all its databases. Copies and checks stop at half the reads and 80%
 of the writes (`server/limits.ts`), so other apps keep working. A copy that
-stopped carries on when you press the button again after midnight UTC. After the
-first copy only changed rows are sent, and a check reads each row once. The page
-shows what was used today and on the busiest day of the last 30, and the Status
-page warns when everyday use or the database's size creeps up.
+stopped carries on after midnight UTC, by itself or when you press the button
+again. After the first copy only changed rows are sent, and a comparison reads
+each row once, about 2% of the free reads. The page shows what was used today and
+on the busiest day of the last 30, and the Status page warns when everyday use or
+the database's size creeps up.
 
 What a row held before a copy changed it isn't kept: the sheet has its own
 version history. The whole database can be put back to any minute of the last 7
 days (D1 Time Travel). Without the binding the page shows these steps and the
 rest of the app is unaffected.
+
+### Keeping up with the sheet
+
+- **After each refresh** the app looks for rows that differ from the copy this
+  device had before, whoever changed them: the app, you typing in the sheet, or a
+  device feed. It reads those rows in full and sends them
+  (`src/data/databaseSync.ts`). What can't be sent waits on that device.
+- **Once a day**, the first device that opens the dashboard compares both sides
+  cell by cell and copies whatever is missing. That is mostly what changed while
+  no device was looking, and tabs the app itself doesn't read. A comparison that
+  is cut short carries on at the next opening, on that device or another. On
+  mobile data it waits up to three days for Wi-Fi.
+- **A miss** is a row that a device had seen and sent, and that the database has
+  wrong all the same. It is put right, and the Status page and the database page
+  say how many rows there were and show some of them. Two weeks without a miss is
+  the test for relying on the database.
 
 ### Daily backup in Dropbox
 
@@ -159,6 +176,7 @@ part of the backup.
   numbers, as in Google Sheets and Excel.
 - Test or restore one: **Settings → Your own database → Choose a backup**. It is
   compared with the database cell by cell, and only what differs is put back,
-  after you say so.
+  after you say so. While the sheet is the master, the next daily comparison
+  brings the sheet's values back.
 - A backup reads each row once, about 2% of the free allowance. The Status page
   speaks up after a week without one, or when the last try failed.

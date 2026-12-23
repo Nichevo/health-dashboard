@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'preact/hooks';
 import { useApp } from '../state';
-import { AllowanceUsed, readOverview, resetTime } from '../data/database';
+import { AllowanceUsed, readOverview, resetTime, stillToCopy } from '../data/database';
 import { RECENT_DAYS } from '../data/store';
 import { todayIso } from '../data/dates';
 import { ROADMAP_COLUMNS } from '../data/roadmap';
 import { loginEnds } from '../google/auth';
 import { backupState } from '../data/dropbox';
-import { backupRow, buildStatus, databaseBackupRow, databaseRows, loginRows, type Level, type StatusRow } from '../calc/status';
+import { backupRow, buildStatus, databaseBackupRow, databaseMatchRow, databaseRows, loginRows, type Level, type StatusRow } from '../calc/status';
 
 const LEVEL_LABEL: Record<Level, string> = { ok: 'Fine', due: 'Due', late: 'Behind', info: 'Note' };
 
@@ -93,18 +93,22 @@ export function StatusPage() {
   );
 }
 
-/** How much of the free plan your own database uses, and its last backup. Hidden while there is no database, or it can't be reached. */
+/** Whether your own database keeps up with the sheet, how much of the free plan it uses, and its last backup. Hidden while there is no database, or it can't be reached. */
 function DatabaseUse() {
+  const { config, signedIn } = useApp();
   const [rows, setRows] = useState<StatusRow[]>([]);
   useEffect(() => {
     let live = true;
     const show = (found: StatusRow[]) => { if (live) setRows(found); };
     readOverview().then(
-      (o) => show([...databaseRows(o, new Date(), resetTime()), databaseBackupRow(o.backups, todayIso())]),
+      async (o) => {
+        const waiting = signedIn && config.healthSheetId ? await stillToCopy(config.healthSheetId, o.tabs).catch(() => []) : [];
+        show([databaseMatchRow(o.checks, todayIso(), waiting.length), databaseBackupRow(o.backups, todayIso()), ...databaseRows(o, new Date(), resetTime())]);
+      },
       (e) => { if (e instanceof AllowanceUsed) show(databaseRows('used up', new Date(), resetTime())); },
     );
     return () => { live = false; };
-  }, []);
+  }, [signedIn, config.healthSheetId]);
   if (!rows.length) return null;
   return (
     <div class="card">

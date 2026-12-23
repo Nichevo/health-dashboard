@@ -21,13 +21,41 @@ export async function accessSetup(aud = AUD) {
 
 export type Sheet = Record<string, unknown[][]>;
 
-/** Everything `fetch` reaches: the site's own server (with its database), Access's keys and Google Sheets. */
+const columnOf = (letters: string) => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+/** How long and wide a tab is: some blank rows below what's in it. */
+const grid = (rows: unknown[][]) => ({ rowCount: Math.max(rows.length, 1) + 5, columnCount: 30 });
+
+/** Google Sheets as far as the app uses it: reads several ranges of `sheet`, and says no in the same words. */
+function google(sheet: Sheet, url: string): Response {
+  const no = (message: string) => Response.json({ error: { code: 400, message } }, { status: 400 });
+  const u = new URL(url);
+  if (!u.pathname.endsWith('/values:batchGet')) return Response.json({ sheets: Object.entries(sheet).map(([title, rows]) => ({ properties: { title, gridProperties: grid(rows) } })) });
+  const valueRanges = [];
+  for (const range of u.searchParams.getAll('ranges')) {
+    const [, quoted, c0 = 'A', r0, c1 = 'ZZ', r1] = range.match(/^'((?:[^']|'')*)'!([A-Z]+)?(\d+):([A-Z]+)?(\d*)$/)!;
+    const rows = sheet[quoted.replace(/''/g, "'")];
+    if (!rows) return no(`Unable to parse range: ${range}`);
+    if (Number(r0) > grid(rows).rowCount) return no(`Range (${range}) exceeds grid limits. Max rows: ${grid(rows).rowCount}, max columns: 30`);
+    const values = rows.slice(Number(r0) - 1, r1 ? Number(r1) : undefined).map((r) => r.slice(columnOf(c0) - 1, columnOf(c1)));
+    // Rows after the last one with something in it are left off.
+    while (values.length && !values[values.length - 1].length) values.pop();
+    valueRanges.push(values.length ? { range, values } : { range });
+  }
+  return Response.json({ valueRanges });
+}
+
+/**
+ * Everything `fetch` reaches: the site's own server (with its database),
+ * Access's keys and Google Sheets. `calls` are the requests to the server,
+ * `asked` the ranges in each request to Google.
+ */
 export async function world(sheet: Sheet = {}, elsewhere?: (url: string, init?: RequestInit) => Promise<Response> | null) {
   const { onRequestPost } = await import('../functions/api/data/[action]');
   const d1 = fakeD1();
   const { jwt, jwk } = await accessSetup();
   const env = { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, HEALTH_DB: d1.db };
   const calls: string[] = [];
+  const asked: string[][] = [];
   const door = (action: string, body: unknown, o: { jwt?: string | null; headers?: Record<string, string>; env?: object } = {}) => {
     const headers: Record<string, string> = { 'x-hd': '1', origin: SITE, ...(o.jwt === null ? {} : { 'cf-access-jwt-assertion': o.jwt ?? jwt }), ...o.headers };
     return onRequestPost({ request: new Request(`${SITE}/api/data/${action}`, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) }), env: (o.env ?? env) as typeof env, params: { action } });
@@ -39,21 +67,15 @@ export async function world(sheet: Sheet = {}, elsewhere?: (url: string, init?: 
       return door(u.slice('/api/data/'.length), String(init?.body));
     }
     if (u.endsWith('/cdn-cgi/access/certs')) return Response.json({ keys: [jwk] });
-    if (u.includes('/values:batchGet')) {
-      const [, name, from, to] = new URL(u).searchParams.get('ranges')!.match(/^'(.*)'!A(\d+):[A-Z]+(\d+)$/)!;
-      // Like Google: rows after the last one with something in it are left off.
-      const rows = (sheet[name.replace(/''/g, "'")] ?? []).slice(Number(from) - 1, Number(to));
-      while (rows.length && !rows[rows.length - 1].length) rows.pop();
-      return Response.json({ valueRanges: [{ range: '', values: rows }] });
-    }
     if (u.includes('sheets.googleapis.com')) {
-      return Response.json({ sheets: Object.entries(sheet).map(([title, rows]) => ({ properties: { title, gridProperties: { rowCount: Math.max(rows.length, 1) + 5, columnCount: 30 } } })) });
+      asked.push(new URL(u).searchParams.getAll('ranges'));
+      return google(sheet, u);
     }
     const other = elsewhere?.(u, init);
     if (other) return other;
     throw new Error(`Unexpected request to ${u}`);
   });
-  return { door, d1, calls, env };
+  return { door, d1, calls, asked, env };
 }
 
 /** This device's storage, signed in to Google. */

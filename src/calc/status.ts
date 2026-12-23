@@ -6,6 +6,7 @@ import { bpPage } from './bp';
 import { firstMonths, fromHistory } from './journeys';
 import { retestsDue } from './testKinds';
 import type { Backups } from '../../server/backup';
+import type { DayCheck } from '../../server/database';
 import { BULK, FREE, type Usage } from '../../server/limits';
 
 // The Status page: what needs updating, what's missing, and what's planned.
@@ -92,6 +93,40 @@ export function databaseRows(o: { days: (Usage & { day: string })[]; bytes: numb
     },
     { key: 'storage', label: 'Database size', href: '#/setup/database', how: `Cloudflare · ${FREE.bytes / 1e6} MB free`, level: size >= 0.8 ? 'late' : size >= 0.5 ? 'due' : 'ok', value: percent(size), sub: `${(o.bytes / 1e6).toFixed(1)} MB` },
   ];
+}
+
+/** How long your own database has kept up with the sheet: the last comparison, and since when nothing was missed. */
+export interface KeptUp {
+  /** Day of the last comparison. */
+  last: IsoDate;
+  /** Rows missed then. Null when that can't be told yet. */
+  missed: number | null;
+  /** Nothing was missed since this day: the last one with something, or the first comparison. */
+  since: IsoDate | null;
+  /** Days from then to the last comparison. */
+  days: number;
+}
+
+/** `checks` are the daily comparisons, newest first. */
+export function keptUp(checks: DayCheck[]): KeptUp | null {
+  if (!checks.length) return null;
+  const told = checks.filter((c) => c.missed != null);
+  const from = told.find((c) => c.missed! > 0) ?? told[told.length - 1];
+  return { last: checks[0].day, missed: checks[0].missed ?? (told.length ? 0 : null), since: from?.day ?? null, days: from ? daysBetween(from.day, told[0].day) : 0 };
+}
+
+/** Whether everything that goes into the sheet also reaches your own database. `waiting` is how many of the sheet's tabs no copy has reached yet. */
+export function databaseMatchRow(checks: DayCheck[], today: IsoDate, waiting = 0): StatusRow {
+  const base = { key: 'databaseMatch', label: 'Sheet and database', href: '#/setup/database', how: 'Changes go to both · compared once a day' };
+  const k = keptUp(checks);
+  const age = k ? Math.max(0, daysBetween(k.last, today)) : 0;
+  const ago = age === 0 ? 'today' : age === 1 ? 'yesterday' : `${age} days ago`;
+  if (age >= 5) return { ...base, level: 'due', value: `Compared ${ago}` };
+  if (k?.missed) return { ...base, level: 'due', value: `${plural(k.missed, 'row')} differed`, sub: `${ago} · put right` };
+  if (waiting) return { ...base, level: 'info', value: 'Still copying', sub: `${plural(waiting, 'tab')} to go · carries on by itself` };
+  if (!k) return { ...base, level: 'info', value: 'Not compared yet' };
+  if (k.missed == null) return { ...base, level: 'info', value: 'Copied', sub: `${ago} · compared from tomorrow` };
+  return { ...base, level: 'ok', value: 'Match', sub: k.days ? `${ago} · nothing missed in ${plural(k.days, 'day')}` : ago };
 }
 
 /** The daily backup of your own database. It isn't urgent, so it only speaks up after a week without one. */
