@@ -4,26 +4,19 @@
 //
 // A copy only sends rows that differ from what the database already has, so
 // running it again is cheap, and one that was cut short carries on from where
-// it stopped.
+// it stopped. A check reads each row of the database once.
 
 import { batchGet, sheetSizes, tab as quoted } from '../google/sheets';
 import { columnLetter } from './headers';
 import { rowDate } from './store';
+import type { Overview, TabState } from '../../server/database';
 
 export type Cell = string | number | boolean;
 export type Row = Cell[];
 /** A tab's rows by row number. Blank rows are left out. */
 export type Rows = Map<number, Row>;
 
-export interface TabState { name: string; rows: number; copiedAt: string | null; checkedAt: string | null; differences: number }
-export interface Usage { read: number; written: number }
-export interface Overview { tabs: TabState[]; usage: Usage; bytes: number }
-
-/** Cloudflare's free plan: rows written a day, shared by every database on the account, and the size of one database. */
-export const FREE_WRITES = 100_000;
-export const FREE_BYTES = 500_000_000;
-/** A copy stops here and carries on another day, so other apps on the account are never blocked by it. */
-export const COPY_WRITES = 80_000;
+export type { Overview, TabState } from '../../server/database';
 
 /** The database isn't connected to the site yet. */
 export class NotSetUp extends Error {
@@ -35,13 +28,15 @@ export class LoginEnded extends Error {
   constructor() { super('Your dashboard login has run out.'); }
 }
 
-/** The day's free allowance is used up (or this app's share of it). */
+/** The day's free allowance is used up, or the share of it that copies and checks may use (server/limits.ts). */
 export class AllowanceUsed extends Error {
   constructor() { super('Today\'s free allowance is used up.'); }
 }
 
 /** When the free allowance starts again: midnight UTC. */
 export const allowanceResets = (now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+/** The same as a local time, e.g. "1:00 pm". */
+export const resetTime = () => allowanceResets().toLocaleTimeString('en-NZ', { hour: 'numeric', minute: '2-digit', hour12: true });
 
 const TIMEOUT_MS = 45_000;
 const RETRY_MS = [1_000, 4_000];
@@ -145,6 +140,11 @@ const MAX_ROWS = 2_000;
 /** Tabs to copy: all of them, except ones named with a leading underscore (sync tests and the like). */
 export const tabsToCopy = (all: SheetTab[]) => all.filter((t) => t.rows > 0 && t.columns > 0 && !t.title.startsWith('_'));
 
+/** The sheet's tabs that no copy has finished yet, in the sheet's order. */
+export async function stillToCopy(sheetId: string, tabs: TabState[]): Promise<string[]> {
+  return tabsToCopy(await sheetSizes(sheetId)).map((t) => t.title).filter((name) => !tabs.some((t) => t.name === name && t.copiedAt));
+}
+
 async function readSheet(sheetId: string, t: SheetTab, signal?: AbortSignal): Promise<Rows> {
   const out: Rows = new Map();
   for (let from = 1; from <= t.rows; from += SHEET_PAGE) {
@@ -158,10 +158,11 @@ async function readSheet(sheetId: string, t: SheetTab, signal?: AbortSignal): Pr
   return out;
 }
 
-async function readDatabase(t: SheetTab, signal?: AbortSignal): Promise<Rows> {
+/** A tab's rows in the database, all of them or only those after a row number. */
+async function readDatabase(t: SheetTab, signal?: AbortSignal, after = 0): Promise<Rows> {
   const out: Rows = new Map();
   const limit = Math.max(50, Math.min(MAX_ROWS, Math.floor(READ_CELLS / t.columns)));
-  for (let after = 0; ;) {
+  for (;;) {
     const { rows, more } = await call<{ rows: [number, Row][]; more: boolean }>('read', { tab: t.title, after, limit }, signal);
     for (const [n, cells] of rows) out.set(n, cells);
     if (!more) return out;
@@ -215,14 +216,9 @@ interface Options { copy: boolean; onStep?: (s: Step) => void; onResult?: (r: Ta
  */
 export async function run(sheetId: string, { copy, onStep, onResult, signal }: Options): Promise<TabResult[]> {
   const before = await readOverview(signal);
-  let { written } = before.usage;
   const inSheet = await sheetSizes(sheetId);
   const tabs = tabsToCopy(inSheet);
   const results: TabResult[] = [];
-  const spend = async (body: unknown) => {
-    if (written >= COPY_WRITES) throw new AllowanceUsed();
-    written = (await call<{ usage: Usage }>('save', body, signal)).usage.written;
-  };
 
   for (const [index, t] of tabs.entries()) {
     const at = { tab: t.title, index, of: tabs.length };
@@ -238,28 +234,31 @@ export async function run(sheetId: string, { copy, onStep, onResult, signal }: O
       const progress = () => onStep?.({ ...at, doing: 'copying', part: sent / total });
       progress();
       for (const rows of batches(sheet, diff.changed)) {
-        await spend({ tab: t.title, rows });
+        await call('save', { tab: t.title, rows }, signal);
         sent += rows.length;
         progress();
       }
       for (let i = 0; i < diff.gone.length; i += SEND_ROWS) {
         const gone = diff.gone.slice(i, i + SEND_ROWS);
-        await spend({ tab: t.title, gone });
+        await call('save', { tab: t.title, gone }, signal);
         sent += gone.length;
         progress();
       }
       onStep?.({ ...at, doing: 'checking' });
-      database = await readDatabase(t, signal);
+      // The rows above the first change were compared a moment ago and haven't been touched since.
+      const first = [...diff.changed, ...diff.gone].reduce((a, b) => Math.min(a, b));
+      const above = [...database].filter(([n]) => n < first);
+      database = new Map([...above, ...(await readDatabase(t, signal, first - 1))]);
       diff = diffRows(sheet, database);
     }
     const differences = diff.changed.length + diff.gone.length;
-    await call('note', { tab: t.title, position: index, copied: copy && !empty, differences }, signal);
+    await call('note', { tab: t.title, position: index, rows: database.size, copied: copy && !empty, differences }, signal);
     const result: TabResult = { name: t.title, rows: sheet.size, sent, differences, cells: firstCells(sheet, database, diff), ...(empty ? { empty } : {}) };
     results.push(result);
     onResult?.(result);
   }
   for (const [i, t] of before.tabs.filter((b) => !inSheet.some((s) => s.title === b.name)).entries()) {
-    await call('note', { tab: t.name, position: tabs.length + i, copied: false, differences: t.rows }, signal);
+    await call('note', { tab: t.name, position: tabs.length + i, rows: t.rows, copied: false, differences: t.rows }, signal);
     const result: TabResult = { name: t.name, rows: 0, sent: 0, differences: t.rows, cells: [], missing: true };
     results.push(result);
     onResult?.(result);

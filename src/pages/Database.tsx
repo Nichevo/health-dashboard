@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useApp } from '../state';
-import { AllowanceUsed, COPY_WRITES, FREE_BYTES, FREE_WRITES, LoginEnded, NotSetUp, allowanceResets, readOverview, run, type Cell, type Overview, type Step, type TabResult, type TabState } from '../data/database';
+import { AllowanceUsed, LoginEnded, NotSetUp, allowanceResets, readOverview, resetTime, run, stillToCopy, type Cell, type Overview, type Step, type TabResult, type TabState } from '../data/database';
+import { dayShare } from '../calc/status';
+import { formatShort } from '../data/dates';
+import { BULK, FREE, type Usage } from '../../server/limits';
 
 // Settings › Your own database: copies the sheet into the dashboard's own
 // database and checks that the two match. The sheet stays the master.
@@ -9,10 +12,9 @@ const num = (n: number) => n.toLocaleString('en-NZ');
 const when = (iso: string) => new Date(iso).toLocaleString('en-NZ', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
 const share = (n: number, of: number) => (n > 0 && n / of < 0.01 ? 'under 1%' : `${Math.round((n / of) * 100)}%`);
 const shown = (c: Cell) => (c === '' ? 'blank' : typeof c === 'string' && c.length > 40 ? `${c.slice(0, 40)}…` : String(c));
-/** The local time the free allowance starts again, e.g. "1:00 pm". */
-const resets = () => allowanceResets().toLocaleTimeString('en-NZ', { hour: 'numeric', minute: '2-digit', hour12: true });
-/** The same with the day, e.g. "1:00 pm on Thursday". */
-const resetsOn = () => `${resets()} on ${allowanceResets().toLocaleDateString('en-NZ', { weekday: 'long' })}`;
+/** When the free allowance starts again, e.g. "1:00 pm on Thursday". */
+const resetsOn = () => `${resetTime()} on ${allowanceResets().toLocaleDateString('en-NZ', { weekday: 'long' })}`;
+const used = (u: Usage) => `${num(u.written)} rows written (${share(u.written, FREE.written)} of the free ${num(FREE.written)}) and ${num(u.read)} read (${share(u.read, FREE.read)} of ${num(FREE.read)})`;
 
 const rowsOf = (n: number) => `${num(n)} ${n === 1 ? 'row' : 'rows'}`;
 
@@ -25,6 +27,8 @@ export function DatabasePage() {
   const [error, setError] = useState<string>();
   const [loginEnded, setLoginEnded] = useState(false);
   const [notice, setNotice] = useState<string>();
+  const [unfinished, setUnfinished] = useState<string>();
+  const [waiting, setWaiting] = useState<string[]>([]);
   const [step, setStep] = useState<Step>();
   const [results, setResults] = useState<TabResult[]>([]);
   const stop = useRef<AbortController>();
@@ -55,12 +59,19 @@ export function DatabasePage() {
     return () => { alive.current = false; stop.current?.abort(); };
   }, []);
 
+  // Tabs that no copy has reached yet. Without this the list below would look complete when it isn't.
+  useEffect(() => {
+    if (!state || !signedIn || !config.healthSheetId) return;
+    stillToCopy(config.healthSheetId, state.tabs).then((names) => { if (alive.current) setWaiting(names); }, () => {});
+  }, [state, signedIn, config.healthSheetId]);
+
   const go = async (copy: boolean) => {
     if (!config.healthSheetId) return;
     const ctl = new AbortController();
     stop.current = ctl;
     setError(undefined);
     setNotice(undefined);
+    setUnfinished(undefined);
     setResults([]);
     setStep({ tab: '', index: 0, of: 1, doing: 'reading' });
     try {
@@ -75,7 +86,7 @@ export function DatabasePage() {
     } catch (e) {
       if (!alive.current) return;
       if (ctl.signal.aborted) setNotice('Stopped. The next copy carries on from here.');
-      else if (e instanceof AllowanceUsed) setNotice(`That's as much as today's free allowance covers. Press Copy and check again after ${resetsOn()}; it carries on from here.`);
+      else if (e instanceof AllowanceUsed) setUnfinished(`It reached today's share of the free allowance. Press ${copy ? 'Copy and check' : 'Check only'} again after ${resetsOn()}.${copy ? ' It carries on from here.' : ''}`);
       else failed(e);
     } finally {
       if (alive.current) { setStep(undefined); await load(); }
@@ -119,18 +130,12 @@ export function DatabasePage() {
             )}
             {!signedIn && <div class="small muted">Sign in to Google first, so the app can read the sheet.</div>}
             {notice && <div class="small" role="status" style={{ fontWeight: 600 }}>{notice}</div>}
+            {unfinished && <div class="alert" role="status"><b>Not finished yet</b><p>{unfinished}</p></div>}
           </div>
 
           {results.some((r) => r.differences || r.empty) && <Differences results={results} />}
-          {state && <Tabs tabs={state.tabs} busy={busy} />}
-          {state && (
-            <div class="card">
-              <h2>Free allowance</h2>
-              <div class="small">Used by this database today: {num(state.usage.written)} of {num(FREE_WRITES)} rows written ({share(state.usage.written, FREE_WRITES)}), and {num(state.usage.read)} of 5,000,000 rows read ({share(state.usage.read, 5_000_000)}).</div>
-              <div class="small">Size: {(state.bytes / 1e6).toFixed(1)} MB of {FREE_BYTES / 1e6} MB.</div>
-              <div class="small muted" style={{ marginTop: '4px' }}>The allowance is shared with your other Cloudflare apps, so a copy stops at {num(COPY_WRITES)} rows. It starts again each day at {resets()}.</div>
-            </div>
-          )}
+          {state && <Tabs tabs={state.tabs} waiting={waiting} busy={busy} />}
+          {state && <Allowance state={state} />}
         </>
       )}
     </div>
@@ -160,11 +165,33 @@ function Differences({ results }: { results: TabResult[] }) {
   );
 }
 
-function Tabs({ tabs, busy }: { tabs: TabState[]; busy: boolean }) {
+function Allowance({ state }: { state: Overview }) {
+  const busiest = [...state.days].sort((a, b) => dayShare(b) - dayShare(a))[0];
+  return (
+    <div class="card stack" style={{ gap: '4px' }}>
+      <h2>Free allowance</h2>
+      <div class="small">Today: {used(state.usage)}.</div>
+      {busiest && state.days.length > 1 && <div class="small">Busiest day lately, {formatShort(busiest.day)}: {used(busiest)}.</div>}
+      <div class="small">Size: {(state.bytes / 1e6).toFixed(1)} MB of {FREE.bytes / 1e6} MB.</div>
+      <div class="small muted">The allowance is shared with your other Cloudflare apps, so copies and checks stop for the day at {num(BULK.written)} rows written or {num(BULK.read)} read. It starts again each day at {resetTime()}. The Status page warns you if everyday use creeps up.</div>
+    </div>
+  );
+}
+
+function Tabs({ tabs, waiting, busy }: { tabs: TabState[]; waiting: string[]; busy: boolean }) {
   if (!tabs.length) return busy ? null : <div class="card muted">Nothing has been copied yet.</div>;
   return (
     <div class="card">
       <div class="card-title"><h2>In the database</h2><span class="small muted">{rowsOf(tabs.reduce((n, t) => n + t.rows, 0))} in {tabs.length} {tabs.length === 1 ? 'tab' : 'tabs'}</span></div>
+      {waiting.length > 0 && (
+        <div class="status-row">
+          <div class="grow">
+            <div><b>{waiting.length === 1 ? '1 tab is' : `${waiting.length} tabs are`} still to come</b></div>
+            <div class="small muted">{waiting.join(', ')}</div>
+          </div>
+          <span class="status-pill warn">Not copied yet</span>
+        </div>
+      )}
       {tabs.map((t) => (
         <div class="status-row" key={t.name}>
           <div class="grow">

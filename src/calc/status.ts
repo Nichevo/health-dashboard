@@ -5,6 +5,7 @@ import { isDone, type RoadmapItem } from '../data/roadmap';
 import { bpPage } from './bp';
 import { firstMonths, fromHistory } from './journeys';
 import { retestsDue } from './testKinds';
+import { BULK, FREE, type Usage } from '../../server/limits';
 
 // The Status page: what needs updating, what's missing, and what's planned.
 // Everything is worked out from the loaded sheet, so it is always current.
@@ -58,6 +59,38 @@ export function backupRow(s: { day?: IsoDate; error?: string } | null, today: Is
   const age = s.day ? daysBetween(s.day, today) : null;
   const level: Level = !s.error && age != null && age <= 1 ? 'ok' : age != null && age < 4 ? 'due' : 'late';
   return { ...base, how: 'Dropbox · daily, when the dashboard is opened', level, value: age == null ? 'None yet' : age === 0 ? 'Today' : age === 1 ? 'Yesterday' : `${age} days ago`, sub: s.error };
+}
+
+const percent = (share: number) => (share > 0 && share < 0.01 ? 'under 1%' : `${Math.round(share * 100)}%`);
+
+/** The larger share of the free plan's two daily limits that a day used. */
+export const dayShare = (u: Usage) => Math.max(u.read / FREE.read, u.written / FREE.written);
+
+/**
+ * How much of Cloudflare's free plan your own database uses. What is usual is
+ * the middle one of the last 7 days: one big copy doesn't set it off, use that
+ * creeps up does. 'used up' is all that's known once the day's limit is reached.
+ */
+export function databaseRows(o: { days: (Usage & { day: string })[]; bytes: number } | 'used up', now: Date, resets: string): StatusRow[] {
+  const allowance = { key: 'allowance', label: 'Free allowance', href: '#/setup/database', how: 'Cloudflare · database rows read and written a day' };
+  if (o === 'used up') return [{ ...allowance, how: 'Cloudflare · your databases there are paused for today. The app works from your sheet as usual', level: 'late', value: 'Used up', sub: `until ${resets}` }];
+  const week = Array.from({ length: 7 }, (_, back) => {
+    const day = new Date(now.getTime() - back * 86_400_000).toISOString().slice(0, 10);
+    return o.days.find((d) => d.day === day) ?? { read: 0, written: 0 };
+  });
+  const shares = week.map(dayShare).sort((a, b) => a - b);
+  const usual = shares[3];
+  const level: Level = usual >= 0.5 ? 'late' : usual >= 0.3 ? 'due' : 'ok';
+  const paused = week[0].read >= BULK.read || week[0].written >= BULK.written;
+  const size = o.bytes / FREE.bytes;
+  return [
+    {
+      ...allowance, level: paused && level === 'ok' ? 'info' : level,
+      value: level === 'late' ? 'Too high' : level === 'due' ? 'Going up' : paused ? `Copies wait until ${resets}` : 'Fine',
+      sub: `usually ${percent(usual)} a day, busiest ${percent(shares[6])} this week`,
+    },
+    { key: 'storage', label: 'Database size', href: '#/setup/database', how: `Cloudflare · ${FREE.bytes / 1e6} MB free`, level: size >= 0.8 ? 'late' : size >= 0.5 ? 'due' : 'ok', value: percent(size), sub: `${(o.bytes / 1e6).toFixed(1)} MB` },
+  ];
 }
 
 type Days = DayRow[];

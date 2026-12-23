@@ -1,5 +1,6 @@
 import { admit, type AccessEnv } from '../../../server/access';
-import { ensureTables, noteTab, overview, readRows, saveRows, type D1, type RowIn } from '../../../server/database';
+import { makeTables, noteTab, overview, readRows, saveRows, usedToday, type D1, type RowIn } from '../../../server/database';
+import { BULK } from '../../../server/limits';
 
 // Cloudflare Pages Function: the front door to the dashboard's own database.
 // Nothing else can reach the database.
@@ -10,11 +11,13 @@ import { ensureTables, noteTab, overview, readRows, saveRows, type D1, type RowI
 //   answer 501 and the app carries on with the sheet alone.
 // - The Google Sheet is still the master. For now only the Database page in
 //   Settings uses this, to copy the sheet and compare the two.
+// - Reading and saving stop for the day at a share of the free allowance
+//   (server/limits.ts), whatever the app asks for.
 //
-// POST /api/data/overview                              -> { tabs, usage, bytes }
-// POST /api/data/read   { tab, after, limit }          -> { rows: [[row, cells]], more }
-// POST /api/data/save   { tab, rows, gone }            -> { usage }
-// POST /api/data/note   { tab, position, copied, differences } -> { tab }
+// POST /api/data/overview                                            -> { tabs, usage, days, bytes }
+// POST /api/data/read   { tab, after, limit }                        -> { rows: [[row, cells]], more }
+// POST /api/data/save   { tab, rows, gone }                          -> { usage }
+// POST /api/data/note   { tab, position, rows, copied, differences } -> { tab }
 
 interface Env extends AccessEnv { HEALTH_DB?: D1 }
 interface Ctx { request: Request; env: Env; params: { action?: string | string[] } }
@@ -28,6 +31,7 @@ const HEADERS = { 'content-type': 'application/json', 'cache-control': 'no-store
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: HEADERS });
 
 const isRowNo = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 10_000_000;
+const isCount = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
 const isCell = (v: unknown) => typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
 const isDay = (v: unknown) => v === null || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v));
 const isRow = (r: unknown): r is RowIn =>
@@ -46,10 +50,10 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
   try { body = (JSON.parse(text || '{}') ?? {}) as Record<string, unknown>; } catch { return json({ error: 'bad_request' }, 400); }
   const tab = typeof body.tab === 'string' && body.tab && body.tab.length <= 200 ? body.tab : null;
 
-  try {
-    await ensureTables(db);
+  const answer = async (): Promise<Response> => {
     if (action === 'overview') return json(await overview(db));
     if (action === 'read' && tab) {
+      if ((await usedToday(db)).read >= BULK.read) return json({ error: 'allowance' }, 429);
       const after = isRowNo(body.after) ? body.after : 0;
       const limit = isRowNo(body.limit) ? Math.min(body.limit, MAX_ROWS) : MAX_ROWS;
       return new Response(await readRows(db, tab, after, limit), { headers: HEADERS });
@@ -59,13 +63,25 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
       const gone = body.gone ?? [];
       if (!Array.isArray(rows) || !Array.isArray(gone) || !(rows.length + gone.length) || rows.length > MAX_ROWS || gone.length > MAX_ROWS) return json({ error: 'bad_request' }, 400);
       if (!rows.every(isRow) || !gone.every(isRowNo)) return json({ error: 'bad_request' }, 400);
-      return json({ usage: await saveRows(db, 'sheet copy', tab, rows, gone) });
+      if ((await usedToday(db)).written >= BULK.written) return json({ error: 'allowance' }, 429);
+      return json({ usage: await saveRows(db, tab, rows, gone) });
     }
     if (action === 'note' && tab) {
-      const differences = body.differences;
-      if (!Number.isInteger(differences) || (differences as number) < 0) return json({ error: 'bad_request' }, 400);
-      const position = Number.isInteger(body.position) ? (body.position as number) : 0;
-      return json({ tab: await noteTab(db, tab, position, body.copied === true, differences as number) });
+      const rows = body.rows ?? null;
+      if (!(rows === null || isCount(rows)) || !isCount(body.differences)) return json({ error: 'bad_request' }, 400);
+      return json({ tab: await noteTab(db, tab, isCount(body.position) ? body.position : 0, rows, body.copied === true, body.differences) });
+    }
+    return json({ error: 'not_found' }, 404);
+  };
+
+  try {
+    try {
+      return await answer();
+    } catch (e) {
+      // A new database: make its tables, then carry on. Trying first costs nothing on every other request.
+      if (!/no such table/i.test(String(e))) throw e;
+      await makeTables(db);
+      return await answer();
     }
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
@@ -75,5 +91,4 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
     console.error('database', action, why.slice(0, 200));
     return json({ error: 'database' }, 503);
   }
-  return json({ error: 'not_found' }, 404);
 }

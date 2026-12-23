@@ -90,16 +90,37 @@ describe('the front door', () => {
     expect((await door('drop', { tab: 'Log' })).status).toBe(404);
   });
 
-  it('keeps what a row held before it was changed or removed, and skips rows that are the same', async () => {
+  it('writes only the rows that changed', async () => {
     const { door, d1 } = await world();
-    await door('save', { tab: 'Log', rows: [[1, null, ['Date', 'Kg']], [2, '2026-01-05', [46027, 80.1]], [3, null, ["it's", true, '', 'é “x”']]] });
-    expect(d1.sql('SELECT * FROM changes')).toEqual([]);
-    await door('save', { tab: 'Log', rows: [[1, null, ['Date', 'Kg']], [2, '2026-01-05', [46027, 79.9]]], gone: [3, 99] });
-    expect(d1.sql('SELECT source, tab, row_no, was, became FROM changes ORDER BY id')).toEqual([
-      { source: 'sheet copy', tab: 'Log', row_no: 2, was: '[46027,80.1]', became: '[46027,79.9]' },
-      { source: 'sheet copy', tab: 'Log', row_no: 3, was: '["it\'s",true,"","é “x”"]', became: null },
-    ]);
+    const save = async (body: object) => ((await (await door('save', { tab: 'Log', ...body })).json()) as { usage: { written: number } }).usage.written;
+    // Three rows and the count itself.
+    expect(await save({ rows: [[1, null, ['Date', 'Kg']], [2, '2026-01-05', [46027, 80.1]], [3, null, ["it's", true, '', 'é “x”']]] })).toBe(4);
+    expect(d1.sql('SELECT cells FROM sheet_rows WHERE row_no = 3')).toEqual([{ cells: '["it\'s",true,"","é “x”"]' }]);
+    // One the same, one changed, one removed, one that was never there.
+    expect(await save({ rows: [[1, null, ['Date', 'Kg']], [2, '2026-01-05', [46027, 79.9]]], gone: [3, 99] })).toBe(4 + 3);
     expect(d1.sql('SELECT row_no, day, cells FROM sheet_rows')).toEqual([{ row_no: 1, day: null, cells: '["Date","Kg"]' }, { row_no: 2, day: '2026-01-05', cells: '[46027,79.9]' }]);
+  });
+
+  it('stops reading and saving at its share of the day, whatever the app asks', async () => {
+    const { door, d1 } = await world();
+    await door('save', { tab: 'Log', rows: [[1, null, ['a']]] });
+    const { BULK } = await import('../server/limits');
+    const status = async () => [(await door('read', { tab: 'Log' })).status, (await door('save', { tab: 'Log', rows: [[1, null, ['b']]] })).status, (await door('overview', {})).status];
+    d1.sql(`UPDATE usage SET rows_read = 0, rows_written = ${BULK.written}`);
+    expect(await status()).toEqual([200, 429, 200]);
+    d1.sql(`UPDATE usage SET rows_read = ${BULK.read}, rows_written = 0`);
+    expect(await status()).toEqual([429, 200, 200]);
+    // Yesterday's use doesn't count.
+    d1.sql(`UPDATE usage SET day = '2026-01-01', rows_written = ${BULK.written}`);
+    expect(await status()).toEqual([200, 200, 200]);
+  });
+
+  it('still answers an app that has not updated yet', async () => {
+    // The first version read only `usage`, and left counting a tab's rows to the server.
+    const { door } = await world();
+    await door('save', { tab: 'Log', rows: [[1, null, ['a']], [2, null, ['b']]] });
+    expect(await (await door('note', { tab: 'Log', position: 0, copied: true, differences: 0 })).json()).toMatchObject({ tab: { name: 'Log', rows: 2, differences: 0 } });
+    expect(await (await door('overview', {})).json()).toMatchObject({ usage: { read: 3, written: 5 } });
   });
 
   it('finds saved rows by their number instead of going through the whole tab', async () => {
@@ -109,7 +130,7 @@ describe('the front door', () => {
     await door('save', { tab: 'Log', rows: [[1, null, ['b']]], gone: [2] });
     await door('read', { tab: 'Log', after: 1, limit: 10 });
     const lookups = [...d1.plans].filter((p) => /\b(r|sheet_rows)\b/.test(p));
-    expect(lookups.length).toBeGreaterThan(2);
+    expect(lookups.length).toBeGreaterThan(1);
     for (const p of lookups) expect(p).toMatch(/^SEARCH (r|sheet_rows) USING PRIMARY KEY \(tab=\? AND row_no[=>]\?\)$/);
   });
 
@@ -147,11 +168,32 @@ describe('copying the sheet', () => {
     // One write for each row, plus a little counting.
     expect(o.usage.written).toBeGreaterThan(1207);
     expect(o.usage.written).toBeLessThan(1260);
+    expect(o.days).toEqual([{ day: new Date().toISOString().slice(0, 10), ...o.usage }]);
+  });
+
+  it('reads each row once in a check, and after a small copy only from the first change down', async () => {
+    const s = sheet();
+    const { d1 } = await world(s);
+    const { run, readOverview } = await import('../src/data/database');
+    await run('sheet-1', { copy: true });
+    const reads = async (copy: boolean) => {
+      d1.sql('DELETE FROM usage');
+      const done = await run('sheet-1', { copy });
+      expect(done.every((r) => !r.differences)).toBe(true);
+      return (await readOverview()).usage.read;
+    };
+    const rows = 5 + 1201 + 1;
+    const check = await reads(false);
+    expect(check).toBeGreaterThanOrEqual(rows);
+    expect(check).toBeLessThan(rows + 40);
+    s['Oura Daily'][1190][1] = 5; // the 11th row from the end
+    expect(await reads(true)).toBeLessThan(check + 20);
+    expect(d1.sql(`SELECT cells FROM sheet_rows WHERE tab = 'Oura Daily' AND row_no = 1191`)[0].cells).toContain(',5]');
   });
 
   it('sends only what changed the next time, and a check alone changes nothing', async () => {
     const s = sheet();
-    const { d1, calls } = await world(s);
+    const { calls } = await world(s);
     const { run } = await import('../src/data/database');
     await run('sheet-1', { copy: true });
     s.Tracking[3][1] = 81.5;
@@ -165,7 +207,6 @@ describe('copying the sheet', () => {
     expect(checked[1].cells).toEqual([{ cell: 'A1202', sheet: '2026-01-08', database: '' }, { cell: 'B1202', sheet: 77, database: '' }]);
     const again = await run('sheet-1', { copy: true });
     expect(again.map((r) => [r.sent, r.differences])).toEqual([[2, 0], [1, 0], [0, 0], [0, 0]]);
-    expect(d1.sql('SELECT row_no, became FROM changes ORDER BY row_no').map((c) => c.row_no)).toEqual([4, 5]);
   });
 
   it('leaves the copy alone when a tab comes back empty', async () => {
@@ -195,15 +236,19 @@ describe('copying the sheet', () => {
   it('stops at its share of the daily allowance and carries on from there', async () => {
     const s = sheet();
     const { d1 } = await world(s);
-    const { run, readOverview, AllowanceUsed, COPY_WRITES } = await import('../src/data/database');
+    const { run, readOverview, stillToCopy, AllowanceUsed } = await import('../src/data/database');
+    const { BULK } = await import('../server/limits');
     await readOverview(); // makes the tables
     const today = new Date().toISOString().slice(0, 10);
-    d1.sql(`INSERT INTO usage VALUES ('${today}', 0, ${COPY_WRITES - 100})`);
+    d1.sql(`INSERT INTO usage VALUES ('${today}', 0, ${BULK.written - 100})`);
     await expect(run('sheet-1', { copy: true })).rejects.toBeInstanceOf(AllowanceUsed);
     expect(d1.sql('SELECT tab, COUNT(*) AS n FROM sheet_rows GROUP BY tab')).toEqual([{ tab: 'Oura Daily', n: 500 }, { tab: 'Tracking', n: 5 }]);
+    // The tabs it didn't finish are named, also the one it was half way through.
+    expect(await stillToCopy('sheet-1', (await readOverview()).tabs)).toEqual(['Oura Daily', "It's mine", 'Empty']);
     d1.sql('DELETE FROM usage'); // the next day
     const done = await run('sheet-1', { copy: true });
     expect(done.map((r) => [r.sent, r.differences])).toEqual([[0, 0], [701, 0], [1, 0], [0, 0]]);
+    expect(await stillToCopy('sheet-1', (await readOverview()).tabs)).toEqual([]);
   });
 });
 
@@ -240,11 +285,38 @@ describe('when the server says no', () => {
     await world();
     const { readOverview } = await import('../src/data/database');
     let n = 0;
-    answers(() => (++n < 3 ? new Response('busy', { status: 503 }) : Response.json({ tabs: [], usage: { read: 0, written: 0 }, bytes: 0 })));
+    answers(() => (++n < 3 ? new Response('busy', { status: 503 }) : Response.json({ tabs: [], usage: { read: 0, written: 0 }, days: [], bytes: 0 })));
     const got = readOverview();
     await vi.advanceTimersByTimeAsync(10_000);
     expect((await got).tabs).toEqual([]);
     expect(n).toBe(3);
+  });
+});
+
+describe('the warning on the Status page', () => {
+  const now = new Date('2026-12-23T20:00:00Z');
+  const day = (back: number, read: number, written: number) => ({ day: new Date(now.getTime() - back * 86_400_000).toISOString().slice(0, 10), read, written });
+  const row = async (days: ReturnType<typeof day>[], bytes = 25e6) => (await import('../src/calc/status')).databaseRows({ days, bytes }, now, '1:00 pm');
+
+  it('is not set off by one or two big copies', async () => {
+    const [allowance, size] = await row([day(1, 300_000, 80_100), day(2, 200_000, 15_000), day(3, 90_000, 900)]);
+    expect(allowance).toMatchObject({ level: 'ok', value: 'Fine', sub: 'usually 0% a day, busiest 80% this week' });
+    expect(size).toMatchObject({ level: 'ok', value: '5%', sub: '25.0 MB' });
+  });
+
+  it('speaks up when everyday use grows, by reads or by writes', async () => {
+    const week = (read: number, written: number) => Array.from({ length: 7 }, (_, i) => day(i, read, written));
+    expect((await row(week(350_000, 1_000)))[0]).toMatchObject({ level: 'ok', sub: 'usually 7% a day, busiest 7% this week' });
+    expect((await row(week(1_600_000, 1_000)))[0]).toMatchObject({ level: 'due', value: 'Going up' });
+    expect((await row(week(1_000, 55_000)))[0]).toMatchObject({ level: 'late', value: 'Too high' });
+    expect((await row([], 300e6))[1]).toMatchObject({ level: 'due', value: '60%' });
+    expect((await row([], 450e6))[1].level).toBe('late');
+  });
+
+  it('says when copies wait for the next day, and when the whole account does', async () => {
+    expect((await row([day(0, 0, 80_050)]))[0]).toMatchObject({ level: 'info', value: 'Copies wait until 1:00 pm' });
+    const { databaseRows } = await import('../src/calc/status');
+    expect(databaseRows('used up', now, '1:00 pm')).toMatchObject([{ level: 'late', value: 'Used up', sub: 'until 1:00 pm' }]);
   });
 });
 

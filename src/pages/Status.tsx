@@ -1,10 +1,12 @@
+import { useEffect, useState } from 'preact/hooks';
 import { useApp } from '../state';
+import { AllowanceUsed, readOverview, resetTime } from '../data/database';
 import { RECENT_DAYS } from '../data/store';
 import { todayIso } from '../data/dates';
 import { ROADMAP_COLUMNS } from '../data/roadmap';
 import { loginEnds } from '../google/auth';
 import { backupState } from '../data/dropbox';
-import { backupRow, buildStatus, loginRows, type Level, type StatusRow } from '../calc/status';
+import { backupRow, buildStatus, databaseRows, loginRows, type Level, type StatusRow } from '../calc/status';
 
 const LEVEL_LABEL: Record<Level, string> = { ok: 'Fine', due: 'Due', late: 'Behind', info: 'Note' };
 
@@ -56,6 +58,8 @@ export function StatusPage() {
         <div class="small muted" style={{ marginTop: '8px' }}>When the dashboard login runs out, the app goes through Cloudflare's login and comes straight back. If Cloudflare asks who you are, that one time needs a tap.</div>
       </div>
 
+      <DatabaseUse />
+
       <SheetReads model={model} loading={loading} refreshAll={refreshAll} />
 
       <div class="card">
@@ -85,6 +89,24 @@ export function StatusPage() {
           </details>
         )}
       </div>
+    </div>
+  );
+}
+
+/** How much of the free plan your own database uses. Hidden while there is no database, or it can't be reached. */
+function DatabaseUse() {
+  const [rows, setRows] = useState<StatusRow[]>([]);
+  useEffect(() => {
+    let live = true;
+    const show = (o: Parameters<typeof databaseRows>[0]) => { if (live) setRows(databaseRows(o, new Date(), resetTime())); };
+    readOverview().then(show, (e) => { if (e instanceof AllowanceUsed) show('used up'); });
+    return () => { live = false; };
+  }, []);
+  if (!rows.length) return null;
+  return (
+    <div class="card">
+      <div class="card-title"><h2>Your own database</h2><span class="small muted">being tested</span></div>
+      {rows.map((r) => <Row key={r.key} r={r} />)}
     </div>
   );
 }

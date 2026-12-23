@@ -11,6 +11,8 @@
 // plan's 100,000 rows written a day. That is why the big table has no second
 // index: each index would count every row again.
 
+import type { Usage } from './limits';
+
 /** The parts of Cloudflare's D1 binding used here. */
 export interface D1Meta { rows_read?: number; rows_written?: number; size_after?: number }
 export interface D1Result<T = Record<string, unknown>> { results: T[]; meta: D1Meta }
@@ -41,16 +43,6 @@ const SCHEMA = [
     cells TEXT NOT NULL,
     PRIMARY KEY (tab, row_no)
   ) WITHOUT ROWID`,
-  // What a row held before it was changed or removed. New rows aren't noted.
-  `CREATE TABLE IF NOT EXISTS changes (
-    id INTEGER PRIMARY KEY,
-    at TEXT NOT NULL,
-    source TEXT NOT NULL,
-    tab TEXT NOT NULL,
-    row_no INTEGER NOT NULL,
-    was TEXT NOT NULL,
-    became TEXT
-  )`,
   // How much of the daily allowance this database has used, per UTC day.
   `CREATE TABLE IF NOT EXISTS usage (
     day TEXT PRIMARY KEY,
@@ -59,17 +51,8 @@ const SCHEMA = [
   ) WITHOUT ROWID`,
 ];
 
-let ready = false;
-
-/** Makes the tables the first time this copy of the server is used. */
-export async function ensureTables(db: D1): Promise<void> {
-  if (ready) return;
-  await db.batch(SCHEMA.map((s) => db.prepare(s)));
-  ready = true;
-}
-
-/** Today's use of the free allowance, by this database only. */
-export interface Usage { read: number; written: number }
+/** Makes the tables. Only needed once, for a new database: see the front door. */
+export const makeTables = (db: D1) => db.batch(SCHEMA.map((s) => db.prepare(s)));
 
 /** Adds what some statements used to today's count, and returns the day's total. */
 async function count(db: D1, done: D1Result<unknown>[]): Promise<Usage> {
@@ -88,6 +71,12 @@ const countRead = (db: D1, done: D1Result<unknown>) => count(db, [done]).catch((
 
 const utcDay = () => new Date().toISOString().slice(0, 10);
 
+/** What this database has used so far today. Costs one row read. */
+export async function usedToday(db: D1): Promise<Usage> {
+  const { results } = await db.prepare(`SELECT rows_read AS read, rows_written AS written FROM usage WHERE day = ?1`).bind(utcDay()).all<Usage>();
+  return results[0] ?? { read: 0, written: 0 };
+}
+
 export interface TabState {
   name: string;
   rows: number;
@@ -97,14 +86,29 @@ export interface TabState {
   differences: number;
 }
 
-export async function overview(db: D1): Promise<{ tabs: TabState[]; usage: Usage; bytes: number }> {
+/** What one UTC day used. */
+export interface DayUsage extends Usage { day: string }
+
+export interface Overview {
+  tabs: TabState[];
+  /** Used so far today. */
+  usage: Usage;
+  /** The last 30 days with any use, newest first. */
+  days: DayUsage[];
+  bytes: number;
+}
+
+export async function overview(db: D1): Promise<Overview> {
   const [tabs, used] = await db.batch([
     db.prepare(`SELECT name, row_count AS rows, copied_at AS copiedAt, checked_at AS checkedAt, differences FROM tabs ORDER BY position, name`),
-    db.prepare(`SELECT rows_read AS read, rows_written AS written FROM usage WHERE day = ?1`).bind(utcDay()),
+    db.prepare(`SELECT day, rows_read AS read, rows_written AS written FROM usage ORDER BY day DESC LIMIT 30`),
   ]);
+  const days = used.results as unknown as DayUsage[];
+  const today = days.find((d) => d.day === utcDay());
   return {
     tabs: tabs.results as unknown as TabState[],
-    usage: (used.results[0] as unknown as Usage | undefined) ?? { read: 0, written: 0 },
+    usage: { read: today?.read ?? 0, written: today?.written ?? 0 },
+    days,
     bytes: tabs.meta.size_after ?? 0,
   };
 }
@@ -126,57 +130,43 @@ export type RowIn = [row: number, day: string | null, cells: (string | number | 
 
 /**
  * Saves rows and removes the ones in `gone`, all or nothing. A row that is
- * already the same isn't written again. What a changed or removed row held
- * before is kept in the changes table.
+ * already the same isn't written again.
  *
- * CROSS JOIN makes SQLite look up each sent row by its key. Left to choose, it
- * goes through the whole tab once per sent row, which is slow and uses up the
- * day's free reads.
+ * What a row held before isn't kept: these are copies of the sheet, which has
+ * its own history. Formulas there change a few hundred rows a day, so keeping
+ * every old version here would fill the free plan's storage in a few years.
  */
-export async function saveRows(db: D1, source: string, tab: string, rows: RowIn[], gone: number[]): Promise<Usage> {
-  const at = new Date().toISOString();
+export async function saveRows(db: D1, tab: string, rows: RowIn[], gone: number[]): Promise<Usage> {
   const work: D1Statement[] = [];
   if (rows.length) {
-    const json = JSON.stringify(rows);
-    work.push(
-      db.prepare(
-        `INSERT INTO changes (at, source, tab, row_no, was, became)
-         SELECT ?1, ?2, r.tab, r.row_no, r.cells, n.value -> '$[2]'
-         FROM json_each(?4) AS n CROSS JOIN sheet_rows AS r ON r.tab = ?3 AND r.row_no = n.value ->> '$[0]'
-         WHERE r.cells <> n.value -> '$[2]'`,
-      ).bind(at, source, tab, json),
-      db.prepare(
-        `INSERT INTO sheet_rows (tab, row_no, day, cells)
-         SELECT ?1, n.value ->> '$[0]', n.value ->> '$[1]', n.value -> '$[2]' FROM json_each(?2) AS n WHERE true
-         ON CONFLICT (tab, row_no) DO UPDATE SET day = excluded.day, cells = excluded.cells
-         WHERE cells <> excluded.cells OR day IS NOT excluded.day`,
-      ).bind(tab, json),
-    );
+    work.push(db.prepare(
+      `INSERT INTO sheet_rows (tab, row_no, day, cells)
+       SELECT ?1, n.value ->> '$[0]', n.value ->> '$[1]', n.value -> '$[2]' FROM json_each(?2) AS n WHERE true
+       ON CONFLICT (tab, row_no) DO UPDATE SET day = excluded.day, cells = excluded.cells
+       WHERE cells <> excluded.cells OR day IS NOT excluded.day`,
+    ).bind(tab, JSON.stringify(rows)));
   }
   if (gone.length) {
-    const json = JSON.stringify(gone);
-    work.push(
-      db.prepare(
-        `INSERT INTO changes (at, source, tab, row_no, was, became)
-         SELECT ?1, ?2, r.tab, r.row_no, r.cells, NULL
-         FROM json_each(?4) AS n CROSS JOIN sheet_rows AS r ON r.tab = ?3 AND r.row_no = n.value`,
-      ).bind(at, source, tab, json),
-      db.prepare(`DELETE FROM sheet_rows WHERE tab = ?1 AND row_no IN (SELECT value FROM json_each(?2))`).bind(tab, json),
-    );
+    work.push(db.prepare(`DELETE FROM sheet_rows WHERE tab = ?1 AND row_no IN (SELECT value FROM json_each(?2))`).bind(tab, JSON.stringify(gone)));
   }
   return count(db, await db.batch(work));
 }
 
-/** Notes that a tab was copied or checked just now, and how many of its rows still differ. */
-export async function noteTab(db: D1, tab: string, position: number, copied: boolean, differences: number): Promise<TabState> {
+/**
+ * Notes that a tab was copied or checked just now: how many rows it has and how
+ * many of them still differ. The app has just read them all, so they aren't
+ * counted here again, which would double the reads of every check. Only an app
+ * that hasn't updated yet leaves the number out.
+ */
+export async function noteTab(db: D1, tab: string, position: number, rows: number | null, copied: boolean, differences: number): Promise<TabState> {
   const at = new Date().toISOString();
   const got = await db.prepare(
     `INSERT INTO tabs (name, position, row_count, copied_at, checked_at, differences)
-     VALUES (?1, ?2, (SELECT COUNT(*) FROM sheet_rows WHERE tab = ?1), ?3, ?4, ?5)
+     VALUES (?1, ?2, COALESCE(?3, (SELECT COUNT(*) FROM sheet_rows WHERE tab = ?1)), ?4, ?5, ?6)
      ON CONFLICT (name) DO UPDATE SET position = excluded.position, row_count = excluded.row_count,
        copied_at = COALESCE(excluded.copied_at, copied_at), checked_at = excluded.checked_at, differences = excluded.differences
      RETURNING name, row_count AS rows, copied_at AS copiedAt, checked_at AS checkedAt, differences`,
-  ).bind(tab, position, copied ? at : null, at, differences).all<TabState>();
+  ).bind(tab, position, rows, copied ? at : null, at, differences).all<TabState>();
   await count(db, [got]);
   return got.results[0];
 }
