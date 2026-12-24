@@ -24,7 +24,7 @@ import kotlin.math.roundToInt
  * needed: the fast while it's still running, supplements when nothing has been
  * ticked for that time, and water when you're behind your usual pace.
  *
- * Settings live in the sheet's Settings tab so the dashboard can show them too:
+ * Settings live in the Settings tab so the dashboard can show them too:
  *   remind_fast    on | off
  *   remind_supps   on 08:30, 18:00
  *   remind_water   on 11:00, 15:00, 19:00
@@ -72,9 +72,10 @@ object Reminders {
 
     fun hm(min: Int): String = "%02d:%02d".format(min / 60, min % 60)
 
-    /** "on 08:30, 18:00", "off", "6:30 pm", "21:30:00" ... Keeps the written order when `sort` is false. */
+    /** "on 08:30, 18:00", "off", "6:30 pm", "21:30:00", or a time by itself, which is a part of the day ("0.75"). Keeps the written order when `sort` is false. */
     fun parseTimes(v: String?, default: String, sort: Boolean = true): Times {
         val s = (v?.trim()?.takeIf { it.isNotEmpty() } ?: default).lowercase()
+        s.toDoubleOrNull()?.takeIf { it > 0 && it < 1 }?.let { return Times(true, listOfNotNull(Time.minutesOf(it))) }
         val off = Regex("""^(off|no|false)\b""").containsMatchIn(s)
         val times = Regex("""(\d{1,2})[:.](\d{2})(?::\d{2})?\s*(am|pm)?""").findAll(s).mapNotNull { m ->
             var h = m.groupValues[1].toInt()
@@ -209,7 +210,8 @@ object Reminders {
         context, code, Intent(context, ReminderReceiver::class.java).setAction(action), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    private fun open(context: Context, path: String, code: Int) = PendingIntent.getActivity(
+    /** Opens a page of the dashboard. */
+    fun open(context: Context, path: String, code: Int) = PendingIntent.getActivity(
         context, code, Intent(context, TwaActivity::class.java).putExtra(TwaActivity.PATH, path).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
@@ -317,7 +319,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 val done = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
-                        // Read the sheet first, so a fast ended or supplements ticked
+                        // Read your data first, so a fast ended or supplements ticked
                         // in the dashboard count. Offline, the saved state is used.
                         if (Store(context).connected) runCatching { withTimeout(8_000) { Repo(context).sync() } }
                         Reminders.fire(context, kind, slot)

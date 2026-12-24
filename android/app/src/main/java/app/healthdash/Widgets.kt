@@ -49,6 +49,11 @@ class PairWidget : AppWidgetProvider() {
 
 /** Fast, water, the supplements due now and the next check-in, 4 x 3. */
 class TodayWidget : AppWidgetProvider() {
+    /** The first one on the home screen: the supplements due haven't been read until now. */
+    override fun onEnabled(context: Context) {
+        Store(context).mark = ""
+    }
+
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         Widgets.update(context)
         Sync.soon(context)

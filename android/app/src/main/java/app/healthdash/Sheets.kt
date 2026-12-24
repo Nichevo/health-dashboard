@@ -3,20 +3,15 @@ package app.healthdash
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.time.LocalDate
 
 /** Sheets API v4 over plain HTTPS, with the phone's own Google token. */
-class Sheets(private val context: Context, private val sheetId: String) {
-    class HttpError(val code: Int, message: String) : IOException(message)
-
+class Sheets(private val context: Context, private val sheetId: String) : Cells {
     private val base = "https://sheets.googleapis.com/v4/spreadsheets/$sheetId"
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
-
-    /** Quotes a tab name for A1 notation: 'My Water'. */
-    fun tab(name: String) = "'" + name.replace("'", "''") + "'"
 
     private suspend fun call(method: String, url: String, body: JSONObject? = null, retry: Boolean = true): JSONObject {
         val token = Google.token(context)
@@ -48,49 +43,40 @@ class Sheets(private val context: Context, private val sheetId: String) {
         }
     }
 
-    /** Several ranges at once, as raw values (numbers stay numbers, dates come as serials). */
-    suspend fun batchGet(ranges: List<String>, render: String = "UNFORMATTED_VALUE"): List<List<List<Any?>>> {
+    private suspend fun get(ranges: List<String>, render: String): List<List<List<Any?>>> {
         val q = ranges.joinToString("&") { "ranges=" + enc(it) } + "&valueRenderOption=$render&dateTimeRenderOption=SERIAL_NUMBER"
         val o = call("GET", "$base/values:batchGet?$q")
         val vr = o.optJSONArray("valueRanges") ?: JSONArray()
         return (0 until vr.length()).map { i -> rows(vr.getJSONObject(i).optJSONArray("values")) }
     }
 
-    suspend fun titles(): List<String> {
+    /** Always from the first row on: Google can't tell which rows are from after a day. */
+    override suspend fun batchGet(ranges: List<String>, since: LocalDate?) = get(ranges, "UNFORMATTED_VALUE")
+
+    override suspend fun formulas(range: String) = get(listOf(range), "FORMULA").firstOrNull()?.firstOrNull().orEmpty()
+
+    override suspend fun titles(): List<String> {
         val o = call("GET", "$base?fields=sheets.properties.title")
         val s = o.optJSONArray("sheets") ?: JSONArray()
         return (0 until s.length()).map { s.getJSONObject(it).getJSONObject("properties").getString("title") }
     }
 
-    /** Appends rows; returns the updated range, e.g. "'Fasts'!A120:I120". */
-    suspend fun append(range: String, values: List<List<Any?>>): String {
+    override suspend fun append(range: String, values: List<List<Any?>>): String {
         val body = JSONObject().put("values", toJson(values))
         val o = call("POST", "$base/values/${enc(range)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS", body)
         return o.optJSONObject("updates")?.optString("updatedRange") ?: ""
     }
 
-    suspend fun update(updates: List<Pair<String, List<List<Any?>>>>) {
+    override suspend fun update(updates: List<Pair<String, List<List<Any?>>>>) {
         if (updates.isEmpty()) return
         val data = JSONArray()
         for ((range, values) in updates) data.put(JSONObject().put("range", range).put("values", toJson(values)))
         call("POST", "$base/values:batchUpdate", JSONObject().put("valueInputOption", "USER_ENTERED").put("data", data))
     }
 
-    suspend fun addTab(name: String) {
+    override suspend fun addTab(name: String) {
         val req = JSONObject().put("requests", JSONArray().put(JSONObject().put("addSheet", JSONObject().put("properties", JSONObject().put("title", name)))))
         call("POST", "$base:batchUpdate", req)
-    }
-
-    private fun toJson(values: List<List<Any?>>) = JSONArray().apply {
-        for (r in values) put(JSONArray().apply { for (v in r) put(v ?: "") })
-    }
-
-    private fun rows(a: JSONArray?): List<List<Any?>> {
-        if (a == null) return emptyList()
-        return (0 until a.length()).map { i ->
-            val r = a.optJSONArray(i) ?: JSONArray()
-            (0 until r.length()).map { j -> r.opt(j)?.takeUnless { it == JSONObject.NULL } }
-        }
     }
 
     companion object {
