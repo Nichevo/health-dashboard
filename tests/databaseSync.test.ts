@@ -213,6 +213,23 @@ describe('the daily comparison', () => {
     expect(ended).toHaveBeenCalledTimes(2);
   });
 
+  it('does not call it missed when only the last digits of a sum are others', async () => {
+    const { sheet, sync, refresh, row, checks, nextDay, follows, d1 } = await start();
+    follows();
+    nextDay();
+    sheet.Tracking[202][1] = 0.3;
+    sheet.Tracking[201][1] = 0.3;
+    const seen = await refresh();
+    await sync.sendChanges(ID);
+    // healthsync adds up some things itself.
+    d1.sql(`UPDATE sheet_rows SET cells = '[${serial(0)},${0.1 + 0.2},50]' WHERE tab = 'Tracking' AND row_no = 203`);
+    d1.sql(`UPDATE sheet_rows SET cells = '[${serial(1)},0.3001,50]' WHERE tab = 'Tracking' AND row_no = 202`);
+    await sync.compareIfDue(ID, seen);
+    expect((await checks())[0]).toMatchObject({ missed: 1, cells: [{ cell: 'B202', sheet: 0.3, database: 0.3001 }] });
+    // Copied all the same: the two hold exactly the same after it.
+    expect(row('Tracking', 203)?.[1]).toBe(0.3);
+  });
+
   it('still counts what was missed when putting it right is cut short', async () => {
     const { sync, refresh, row, checks, nextDay, follows, d1 } = await start();
     follows();

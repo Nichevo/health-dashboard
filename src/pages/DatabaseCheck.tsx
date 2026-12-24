@@ -2,13 +2,15 @@ import type { Overview } from '../data/database';
 import { keptUp, type KeptUp } from '../calc/status';
 import { PROVEN_DAYS } from '../calc/takeOver';
 import { formatShort, formatWithDay } from '../data/dates';
-import { brief, cellsOf, num, place, rowsOf, shown, tabsOf } from './databaseParts';
+import { brief, cellsOf, num, place, rowsOf, shown, tabsOf, when } from './databaseParts';
 import { deviceId } from '../data/device';
 import type { DeviceCheck, SumsCheck } from '../../server/database';
+import type { FeedNote } from '../../server/feed';
 
 // Settings › Your own database: whether it keeps up with the sheet, and what it
 // missed when it didn't. Also whether the app can work out what the sheet's
-// formulas do, and whether each device gets the same from both.
+// formulas do, whether each device gets the same from both, and how healthsync
+// is doing.
 
 /** How it stands, in one line. */
 function standing(k: KeptUp | null, waiting: string[] | undefined) {
@@ -109,6 +111,31 @@ export function DevicesCard({ devices }: { devices: DeviceCheck[] }) {
         </ul>
       )}
       {(off.length > 0 || wrong > 0) && <div class="small">{HARMLESS}</div>}
+    </div>
+  );
+}
+
+/** How the last run of healthsync went, and whether what it had sent before was still the same here. */
+export function FeedCard({ feed: { at, how, notes, before, since, waiting }, own }: { feed: FeedNote; own: boolean }) {
+  const other = before?.other ?? 0;
+  return (
+    <div class="card stack">
+      <div class="card-title">
+        <h2>Oura and FatSecret</h2>
+        {how === 'failed' ? <span class="status-pill warn">Failed</span> : other ? <span class="status-pill warn">{rowsOf(other)} differed</span> : how === 'warning' ? <span class="status-pill warn">With a note</span> : <span class="status-pill good">Fine</span>}
+      </div>
+      <div class="small">
+        <b>healthsync last ran {when(at)}{how === 'failed' ? ', and couldn\'t finish.' : '.'}</b>
+        {before && ` ${other ? `Of the ${rowsOf(before.rows)} it had sent before, ${rowsOf(other)} had something else on ${formatShort(before.day)}.` : `The ${rowsOf(before.rows)} it had sent before were all the same here${since && since !== before.day ? `, every time since ${formatShort(since)}` : ''}.`}`}
+      </div>
+      {(notes.length > 0 || other > 0) && (
+        <ul class="small" style={{ margin: 0, paddingLeft: '18px' }}>
+          {notes.map((n) => <li key={n}>{n}</li>)}
+          {before?.examples.map((x) => <li key={`${x.tab} ${x.cell}`}>{place(x)}: healthsync {brief(x.sent)}, database {brief(x.database)}</li>)}
+        </ul>
+      )}
+      {waiting > 0 && <div class="small">{num(waiting)} {waiting === 1 ? 'day' : 'days'} of food {waiting === 1 ? 'is' : 'are'} still to come from FatSecret. Each run brings in some of them.</div>}
+      <div class="small muted">healthsync is the program on your computer that fetches these every morning. {own ? 'It puts them straight in here, and your sheet gets them from here.' : 'It puts them in your sheet and in here. Before each run it looks whether what it sent the last time is still the same.'}</div>
     </div>
   );
 }
