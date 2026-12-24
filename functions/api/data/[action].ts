@@ -25,8 +25,8 @@ import { overview } from '../../../server/overview';
 // POST /api/data/overview                                            -> { tabs, usage, days, bytes, sheet, checks, sums, devices, backups }
 // POST /api/data/leads                                               -> { leads: 'sheet' or 'database', sheet }
 // POST /api/data/read   { tab, after, limit, from, everyday }        -> { rows: [[row, cells]], more }
-// POST /api/data/lead   { to: 'sheet' or 'database' }                -> {}
-// POST /api/data/insheet { by } or { by, mark, done, left }          -> { mark } or {} (server/leads.ts)
+// POST /api/data/lead   { to: 'sheet' or 'database' }                -> { done }
+// POST /api/data/insheet { by, sheet } or { by, mark, done, left }   -> { mark }, { other } or {} (server/leads.ts)
 // POST /api/data/apart  { compared, apart, daily }                   -> { apart } (server/leads.ts)
 // POST /api/data/changes { mark, tabs }                              -> { leads, inSheet, mark, more, over, tabs, rows, was } (server/changes.ts)
 // POST /api/data/save   { tab, rows, gone, leads }                   -> { usage }
@@ -34,8 +34,8 @@ import { overview } from '../../../server/overview';
 // POST /api/data/note   { tab, position, rows, copied, differences,
 //                         sheet, check: { day, found } }             -> { tab }
 // POST /api/data/sums   { day, cells, own, other, examples }         -> { sums }
-// POST /api/data/device { id, name, built, day, rows, asked, other,
-//                         examples, entered }                        -> { device }
+// POST /api/data/device { id, name, built, follows, day, rows, asked,
+//                         other, examples, entered }                 -> { device }
 // POST /api/data/restore { tab }                                     -> {}
 // POST /api/data/backup { day, start }                               -> { done, rows, backups }
 // POST /api/data/dropbox { appKey, refresh } or { off: true }        -> { backups }
@@ -126,13 +126,13 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
     }
     if (action === 'lead') {
       if (body.to !== 'sheet' && body.to !== 'database') return json({ error: 'bad_request' }, 400);
-      await setLeads(db, body.to);
-      return json({});
+      return json({ done: await setLeads(db, body.to) });
     }
     if (action === 'insheet') {
-      const { by, mark, done, left = [] } = body;
-      if (!isWord(by) || !(mark === undefined || isText(mark)) || !areTexts(left)) return json({ error: 'bad_request' }, 400);
-      if (mark === undefined) return json((await takeTurn(db, by)) ?? {});
+      const { by, sheet, mark, done, left = [] } = body;
+      if (!isWord(by) || !areTexts(left)) return json({ error: 'bad_request' }, 400);
+      if (mark === undefined && isWord(sheet)) return json(await takeTurn(db, by, sheet));
+      if (!isText(mark)) return json({ error: 'bad_request' }, 400);
       await noteInSheet(db, by, mark, done === true, left);
       return json({});
     }
@@ -180,8 +180,8 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
     }
     if (action === 'device') {
       if (!isDevice(body)) return json({ error: 'bad_request' }, 400);
-      const { id, name, built, day, rows, asked, other, examples, entered } = body as unknown as DeviceFound;
-      return json({ device: await noteDevice(db, { id, name, built, day, rows, asked, other, examples, entered }) });
+      const { id, name, built, follows, day, rows, asked, other, examples, entered } = body as unknown as DeviceFound;
+      return json({ device: await noteDevice(db, { id, name, built, follows: follows === true, day, rows, asked, other, examples, entered }) });
     }
     if (action === 'restore' && tab) {
       await noteRestore(db, tab);

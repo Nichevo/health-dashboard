@@ -23,8 +23,9 @@ export interface Side {
   model: () => Promise<Model>;
   /** Every tab as it is there. */
   tabs: () => Tabs;
-  /** Every tab as it is in the sheet, also when that doesn't lead. */
+  /** Every tab as it is in the sheet, or in the database, whichever leads. */
   inSheet: () => Tabs;
+  inDatabase: () => Tabs;
   /** Passes on to the sheet what was saved in the database. */
   keep: () => Promise<string>;
   /** Requests to the dashboard's server so far. */
@@ -72,18 +73,17 @@ export async function startSide(leads: Side['leads'], tabs: Tabs, idb: Map<strin
     return store.buildModel(await store.fetchSnapshot(ID));
   };
   const inSheet = () => Object.fromEntries(Object.entries(tabs).map(([name, rows]) => [name, plain(rows)]));
+  const inDatabase = () => {
+    const out: Tabs = Object.fromEntries((d1.sql('SELECT name FROM tabs ORDER BY position') as { name: string }[]).map((t) => [t.name, []]));
+    for (const r of d1.sql('SELECT tab, row_no, cells FROM sheet_rows') as { tab: string; row_no: number; cells: string }[]) out[r.tab][r.row_no - 1] = JSON.parse(r.cells);
+    return Object.fromEntries(Object.entries(out).map(([name, rows]) => [name, plain(rows)]));
+  };
   return {
-    leads, store, model, calls, google, door, sql: d1.sql, fail: d1.fail, inSheet,
+    leads, store, model, calls, google, door, sql: d1.sql, fail: d1.fail, inSheet, inDatabase, tabs: leads === 'sheet' ? inSheet : inDatabase,
     keep: async () => { await model(); return (await import('../src/data/keepSheet')).keepSheet(ID); },
     cells: await import('../src/data/cells'),
     source: await import('../src/data/source'),
     tableRows: await import('../src/data/tableRows'),
-    tabs: () => {
-      if (leads === 'sheet') return inSheet();
-      const out: Tabs = Object.fromEntries((d1.sql('SELECT name FROM tabs ORDER BY position') as { name: string }[]).map((t) => [t.name, []]));
-      for (const r of d1.sql('SELECT tab, row_no, cells FROM sheet_rows') as { tab: string; row_no: number; cells: string }[]) out[r.tab][r.row_no - 1] = JSON.parse(r.cells);
-      return Object.fromEntries(Object.entries(out).map(([name, rows]) => [name, plain(rows)]));
-    },
   };
 }
 

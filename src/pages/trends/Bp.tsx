@@ -21,7 +21,7 @@ function Pair({ a, limits }: { a: BpAverage; limits: { sys: number; dia: number 
 
 export function BpTopic() {
   const { model } = useApp();
-  if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  if (!model) return <div class="card muted">Your data hasn't loaded yet.</div>;
   const s = model.settings;
   const today = todayIso();
   const limits = { sys: s.bpLimitSys, dia: s.bpLimitDia };

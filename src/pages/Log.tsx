@@ -48,7 +48,7 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
   };
   const [saving, setSaving] = useState(false);
 
-  if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  if (!model) return <div class="card muted">Your data hasn't loaded yet.</div>;
 
   const setF = (k: string) => (v: string) => fieldEdits.edit({ [k]: v });
   const setE = (k: string) => (v: string) => exEdits.edit({ [k]: v });
@@ -76,7 +76,7 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
       const { plan, queued } = await saveLog(entry);
       for (const e of [fieldEdits, exEdits, suppEdits]) e.saved();
       const skipped = plan.skipped.length ? ` Skipped: ${plan.skipped.map((s) => `${s.label} (${s.reason})`).join(', ')}.` : '';
-      toast(queued ? `Saved on this device; will sync when online.${skipped}` : plan.cells.length ? `Saved ${plan.cells.length} ${plan.cells.length === 1 ? 'value' : 'values'} to your sheet.${skipped}` : `Nothing new to save.${skipped}`);
+      toast(queued ? `Saved on this device; will sync when online.${skipped}` : plan.cells.length ? `Saved ${plan.cells.length} ${plan.cells.length === 1 ? 'value' : 'values'}.${skipped}` : `Nothing new to save.${skipped}`);
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e));
     } finally {
@@ -161,7 +161,7 @@ export function LogForm({ date, compact }: { date: IsoDate; compact?: boolean })
         </label>
       </div>
 
-      <button class="btn primary block" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save to sheet'}</button>
+      <button class="btn primary block" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
       <div class="small muted" style={{ textAlign: 'center' }}>Only changed values are written; empty a box to clear its cell. Cells with formulas are never touched.</div>
     </div>
   );

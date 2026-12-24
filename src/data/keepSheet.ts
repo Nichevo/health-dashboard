@@ -18,7 +18,7 @@ import * as google from '../google/sheets';
 import { SheetsError, tab as quoted, type Look, type OwnCell } from '../google/sheets';
 import type { AppFacts, KnownColumns } from './appTab';
 import { call, inPacks, type Cell, type Row } from './database';
-import { MOST_PARTS, stretches } from './databaseSync';
+import { MOST_PARTS, comparisons, stretches } from './databaseSync';
 import { sameValue } from './entered';
 import { columnLetter } from './headers';
 import { databaseLeads, heard } from './leads';
@@ -193,8 +193,8 @@ export async function putIn(sheet: string, changes: CellChanges): Promise<string
 
 // ---------- one device at a time ----------
 
-/** 'ok' when the sheet has everything. Otherwise why that can't be done from here now: Google wants you to sign in or can't be reached, or another device is at it. */
-export type Kept = Awaited<ReturnType<typeof quietSignIn>> | 'busy';
+/** 'ok' when the sheet has everything. Otherwise why that can't be done from here now: Google wants you to sign in or can't be reached, another device is at it, or this one was set up with another sheet. */
+export type Kept = Awaited<ReturnType<typeof quietSignIn>> | 'busy' | 'other';
 
 /** This window. Two of them on one device take turns as well. */
 const ME = crypto.randomUUID();
@@ -203,7 +203,8 @@ let running: Promise<Kept> | undefined;
 async function pass(sheet: string): Promise<Kept> {
   const google = await quietSignIn();
   if (google !== 'ok') return google;
-  let { mark } = await call<{ mark?: string }>('insheet', { by: ME });
+  let { mark, other } = await call<{ mark?: string; other?: true }>('insheet', { by: ME, sheet });
+  if (other) return 'other';
   while (mark !== undefined) {
     const now: Changes = await call('changes', { mark });
     heard(now.leads);
@@ -220,4 +221,7 @@ async function pass(sheet: string): Promise<Kept> {
 export const keepSheet = (sheet: string): Promise<Kept> => (running ??= pass(sheet).finally(() => { running = undefined; }));
 
 /** The same after a refresh, when there's something to pass on. What fails is tried again with the next one. */
-export const keepSheetIfBehind = async (sheet: string): Promise<void> => { if (databaseLeads() && sheetIsBehind()) await keepSheet(sheet).catch(() => {}); };
+export async function keepSheetIfBehind(sheet: string): Promise<void> {
+  if (!databaseLeads() || !sheetIsBehind()) return;
+  if ((await keepSheet(sheet).catch(() => undefined)) === 'ok') comparisons.dispatchEvent(new Event('end'));
+}

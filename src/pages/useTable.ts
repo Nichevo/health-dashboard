@@ -6,7 +6,7 @@ import { formatWithDay, isoToSerial, todayIso, type IsoDate } from '../data/date
 import { findColumn, parseColumnRef } from '../data/headers';
 import { readFrom, wholeTab } from '../data/snapshot';
 import type { Model } from '../data/store';
-import { keptFacts, keptTab, readFacts, readTab, rowsToLookAt, worksOut, type TabFacts, type TabRead } from '../data/tableRows';
+import { keptFacts, keptTab, lately, readFacts, readTab, rowsToLookAt, worksOut, type TabFacts, type TabRead } from '../data/tableRows';
 import { arrange, asOf, findTables, headingRow, isFiltering, read, rowName, seenTable, show, sumUp, trackingTable, usualSort, valueIn, valuesIn, writtenWhole, type Filter, type Format, type Kind, type Sort, type TableColumn, type View } from '../data/tables';
 import { TRACKING_TAB } from '../data/tracking';
 import { PATTERNS, type NewColumn } from '../google/sheets';
@@ -70,11 +70,8 @@ function useRows(model: Model, name: string) {
       const had = await keptFacts(sheet, name, headings);
       if (had && !left) setFacts(had.facts);
       if (had && !had.old) return;
-      // For Tracking the days around today count the most: later ones are often filled in ahead.
-      const lately = tracking ? model.days.filter((d) => d.date <= todayIso()).slice(-31) : [];
-      const also = [0, 6, lately.length - 2, lately.length - 1].flatMap((i) => (lately[i] ? [lately[i].row] : []));
       const wide = rows.reduce((n, r) => Math.max(n, r?.length ?? 0), 0);
-      const got = await readFacts(sheet, name, headings, rowsToLookAt(head, rows, also), wide);
+      const got = await readFacts(sheet, name, headings, rowsToLookAt(head, rows, tracking ? lately(rows) : []), wide);
       if (!left) setFacts(got);
     })().catch(() => { /* No connection: what the sheet works out isn't marked, and saving still leaves it alone. */ });
     return () => { left = true; };

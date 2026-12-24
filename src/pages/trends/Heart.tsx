@@ -23,7 +23,7 @@ export function HeartTopic() {
   const { model } = useApp();
   const range = useChartRange('3M');
   const [cal, setCal] = useCalendarView('heart-nights');
-  if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  if (!model) return <div class="card muted">Your data hasn't loaded yet.</div>;
   const days = model.oura.days;
   if (!days.length) return <NoOura />;
   const s = model.settings;

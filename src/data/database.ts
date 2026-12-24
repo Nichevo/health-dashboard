@@ -206,6 +206,9 @@ const MAX_ROWS = 2_000;
 /** Tabs to copy: all of them, except ones named with a leading underscore (sync tests and the like). */
 export const tabsToCopy = (all: SheetTab[]) => all.filter((t) => t.rows > 0 && t.columns > 0 && !t.title.startsWith('_'));
 
+/** The tabs in the database that are yours, so without the one the app keeps for itself (appTab.ts). */
+export const yourTabs = <T extends { name: string }>(tabs: T[]) => tabs.filter((t) => !t.name.startsWith('_'));
+
 /** The sheet's tabs that no copy has finished yet, in the sheet's order. */
 export async function stillToCopy(sheetId: string, tabs: TabState[]): Promise<string[]> {
   return tabsToCopy(await sheetSizes(sheetId)).map((t) => t.title).filter((name) => !tabs.some((t) => t.name === name && t.copiedAt));
@@ -283,16 +286,26 @@ export interface TabResult {
   missing?: boolean;
 }
 
-export interface Step { tab: string; index: number; of: number; doing: 'reading' | 'copying' | 'checking'; part?: number }
+export interface Step { tab: string; index: number; of: number; doing: 'reading' | 'copying' | 'checking' | 'looking'; part?: number }
 
 type Tell = (doing: Step['doing'], part?: number) => void;
 
-/** Sends the rows of a tab that differ, and removes the ones that are gone. `tell` gets the share done. */
-export async function sendRows(name: string, want: Rows, { changed, gone }: Diff, { signal, until, tell }: { signal?: AbortSignal; until?: number; tell?: Tell } = {}): Promise<void> {
+interface Sending {
+  signal?: AbortSignal;
+  /** Not sent after this time (ms). */
+  until?: number;
+  /** Gets the share done. */
+  tell?: Tell;
+  /** Which of the two leads, for rows that may be saved either way. Without it they come from the sheet, and are refused once the database leads. */
+  leads?: Leads;
+}
+
+/** Sends the rows of a tab that differ, and removes the ones that are gone. */
+export async function sendRows(name: string, want: Rows, { changed, gone }: Diff, { signal, until, tell, leads }: Sending = {}): Promise<void> {
   const total = changed.length + gone.length;
   let sent = 0;
   const save = async (part: { rows: unknown[] } | { gone: number[] }, n: number) => {
-    await call('save', { tab: name, ...part }, signal, until);
+    await call('save', { tab: name, ...part, leads }, signal, until);
     tell?.('copying', (sent += n) / total);
   };
   for (const rows of batches(want, changed)) await save({ rows }, rows.length);
@@ -302,12 +315,12 @@ export async function sendRows(name: string, want: Rows, { changed, gone }: Diff
 export interface Match { database: Rows; diff: Diff; sent: number }
 
 /** Sends what differs between the rows a tab should have and those it has, and reads that back to compare again. */
-export async function bringAcross(name: string, columns: number, want: Rows, have: Rows, diff: Diff, o: { signal?: AbortSignal; until?: number; tell: Tell }): Promise<Match> {
+export async function bringAcross(name: string, columns: number, want: Rows, have: Rows, diff: Diff, o: Sending): Promise<Match> {
   const rows = [...diff.changed, ...diff.gone];
   if (!rows.length) return { database: have, diff, sent: 0 };
-  o.tell('copying', 0);
+  o.tell?.('copying', 0);
   await sendRows(name, want, diff, o);
-  o.tell('checking');
+  o.tell?.('checking');
   // The rows above the first change were compared a moment ago and haven't been touched since.
   const first = rows.reduce((a, b) => Math.min(a, b));
   const database = new Map([...[...have].filter(([n]) => n < first), ...(await readDatabase(name, { columns, signal: o.signal, after: first - 1 }))]);
@@ -323,6 +336,8 @@ interface Options {
   skip?: (last: TabState | undefined) => boolean;
   /** What the database should have had right already. Only asked when copying. */
   judge?: (c: Compared) => Found;
+  /** What a tab has in the sheet. */
+  onRead?: (name: string, sheet: Rows) => void;
   /** A tab's rows, as they were in the sheet at this time (ms), are in the database. */
   onCopied?: (name: string, at: number) => Promise<void>;
   onStep?: (s: Step) => void;
@@ -335,7 +350,7 @@ interface Options {
  * the sheet and then reads it back to compare; without, it only compares.
  * Throws AllowanceUsed when the rest has to wait for another day.
  */
-export async function run(sheetId: string, { copy, skip, judge, onCopied, onStep, onResult, signal }: Options): Promise<TabResult[]> {
+export async function run(sheetId: string, { copy, skip, judge, onRead, onCopied, onStep, onResult, signal }: Options): Promise<TabResult[]> {
   const before = await readOverview(signal);
   const inSheet = await sheetSizes(sheetId);
   const tabs = tabsToCopy(inSheet);
@@ -357,6 +372,7 @@ export async function run(sheetId: string, { copy, skip, judge, onCopied, onStep
     for (const t of group) {
       const name = t.title;
       const sheet = sheets.get(name)!;
+      onRead?.(name, sheet);
       let now: Match = { database: had.get(name)!, diff: diffRows(sheet, had.get(name)!), sent: 0 };
       // A tab that suddenly reads as empty is more likely a mistake than a wish to clear the copy.
       const empty = !sheet.size && now.database.size > 0;
@@ -386,7 +402,7 @@ export async function run(sheetId: string, { copy, skip, judge, onCopied, onStep
       left = left.filter((t) => !results.some((r) => r.name === t.title));
     }
   }
-  for (const [i, t] of before.tabs.filter((b) => !inSheet.some((s) => s.title === b.name)).entries()) {
+  for (const [i, t] of yourTabs(before.tabs).filter((b) => !inSheet.some((s) => s.title === b.name)).entries()) {
     await note(t.name, { position: tabs.length + i, rows: t.rows, copied: false, differences: t.rows });
     add({ name: t.name, rows: 0, sent: 0, differences: t.rows, cells: [], missing: true });
   }

@@ -388,7 +388,7 @@ function NewTest() {
         retestAfterDays: 0,
         ...(pair ? { andSource: f.andSource, andRule: rule2, andValue: f.andValue, category: 'Combinations', daysEachSide: 15 } : {}),
       });
-      toast(pair ? 'Combination saved. It shows under Findings.' : 'Test saved to your sheet.');
+      toast(pair ? 'Combination saved. It shows under Findings.' : 'Test saved.');
       location.hash = pair ? '#/tests' : '#/tests?focused';
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e));

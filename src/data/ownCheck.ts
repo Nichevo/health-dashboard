@@ -43,7 +43,7 @@ export async function checkOwnRead(sheet: string, copies: Map<string, TabCopy>, 
     });
   }
   const found: DeviceFound = {
-    id: deviceId(), name: deviceName(), built: __BUILD_TIME__, day,
+    id: deviceId(), name: deviceName(), built: __BUILD_TIME__, follows: true, day,
     rows: [...own.values()].reduce((sum, c) => sum + c.rows.filter((r) => r.length).length, 0),
     asked, other, examples: examples.slice(0, MOST_CELLS), entered: enteredSoFar(),
   };

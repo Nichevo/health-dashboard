@@ -94,7 +94,7 @@ export function DayPage({ date: raw }: { date?: string }) {
           <MonthPicker key={date} value={date} today={today} has={has} onPick={(d) => { setPicking(false); location.hash = `#/day/${d}`; }} />
         </div>
       )}
-      {!model && <div class="card muted">Your sheet hasn't loaded yet.</div>}
+      {!model && <div class="card muted">Your data hasn't loaded yet.</div>}
       {v && (
         <>
           {(v.event || (v.checkin?.tags.length ?? 0) > 0) && (

@@ -105,8 +105,9 @@ Without the secret, the app keeps the hourly sign-in.
 ## 7. Your own database (being tested)
 
 The dashboard can keep a copy of the sheet in a Cloudflare D1 database of your
-own, and keep it up to date. The sheet stays the master: nothing here changes it,
-and the app doesn't show anything from the database yet.
+own, and keep it up to date. The sheet stays the master until you hand over to the
+database yourself (see below). Until then nothing here changes the sheet, and the
+app only reads from the database to check that it would show the same.
 
 How it stays private:
 - Only the site's server function (`functions/api/data/[action].ts`) can reach
@@ -135,8 +136,9 @@ on the busiest day of the last 30, and the Status page warns when everyday use o
 the database's size creeps up.
 
 What a row held before a copy changed it isn't kept: the sheet has its own
-version history. The whole database can be put back to any minute of the last 7
-days (D1 Time Travel). Without the binding the page shows these steps and the
+version history. Once the database leads, each save notes what its cells held
+before, for the last 5,000 saves. The whole database can be put back to any minute
+of the last 7 days (D1 Time Travel). Without the binding the page shows these steps and the
 rest of the app is unaffected.
 
 ### Keeping up with the sheet
@@ -154,6 +156,35 @@ rest of the app is unaffected.
   wrong all the same. It is put right, and the Status page and the database page
   say how many rows there were and show some of them. Two weeks without a miss is
   the test for relying on the database.
+
+### When the database takes over
+
+**Settings → Your own database → When the database can take over** lists what has
+to be true first: two weeks without a miss, the app's own sums the same as the
+sheet's, every device up to date and reading the same, a backup in Dropbox from the
+last week, everything else that writes to the sheet able to write to the database,
+and your own word that fixing a past day is as easy on the Data page. **Try it out**
+does all that the switch needs without making it. The switch itself is a button
+that only shows once every line says yes.
+
+From then on (`server/leads.ts`, `src/data/source.ts`):
+- **The app saves straight into the database** and opens without Google. A save
+  goes in as a whole or not at all, and one that is sent twice is done once
+  (`server/edit.ts`). Every device asks which of the two leads, so they all change
+  over together, also one that was off at the time. An app that hasn't been updated
+  can't put the sheet's values back over it.
+- **What the sheet worked out** is worked out by the app (`src/calc/sheetSums.ts`).
+  Cells you had changed by hand where a formula was stay as they are. The page lists
+  the columns that only the sheet works out: those keep what's in them.
+- **The sheet follows.** A few seconds after a save, the same device passes it on,
+  or another one that is signed in to Google (`src/data/keepSheet.ts`). It never
+  writes over a formula, or over something else that you put there yourself.
+- **Once a day the two are compared** (`src/data/apart.ts`). What you typed in cells
+  that are blank in the database is taken over. For any other difference the page
+  asks which of the two is right.
+- **Going back** is a button on the same page. The sheet leads again, with
+  everything that was entered since. It is refused while the sheet hasn't got
+  everything yet.
 
 ### Daily backup in Dropbox
 
@@ -177,6 +208,7 @@ part of the backup.
 - Test or restore one: **Settings → Your own database → Choose a backup**. It is
   compared with the database cell by cell, and only what differs is put back,
   after you say so. While the sheet is the master, the next daily comparison
-  brings the sheet's values back.
+  brings the sheet's values back. Once the database leads, the sheet keeps what it
+  has until you choose which of the two is right.
 - A backup reads each row once, about 2% of the free allowance. The Status page
   speaks up after a week without one, or when the last try failed.

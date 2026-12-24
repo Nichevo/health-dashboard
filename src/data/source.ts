@@ -8,7 +8,7 @@ import * as auth from '../google/auth';
 import * as google from '../google/sheets';
 import type { Leads } from '../../server/leads';
 import { LoginEnded, NotSetUp, call } from './database';
-import { databaseLeads, heard } from './leads';
+import { databaseLeads, goBy, heard } from './leads';
 import * as own from './ownSheet';
 
 // ---------- which one ----------
@@ -38,7 +38,7 @@ export function checkLead(again = ASK_AGAIN_MS): Promise<void> {
 export async function sheetOfOwn(): Promise<string | undefined> {
   const now = await call<Lead>('leads').catch(() => undefined);
   if (now?.leads !== 'database') return undefined;
-  try { heard(now.leads); } catch { /* it had nothing yet to do again */ }
+  goBy(now.leads);
   return now.sheet ?? undefined;
 }
 

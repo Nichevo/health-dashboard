@@ -55,8 +55,9 @@ export interface Snapshot {
   /** The app's Exercise levels and Exercise log tabs. */
   levelRows?: unknown[][];
   exLogRows?: unknown[][];
-  /** Only from your own database: what the app keeps there for itself (data/appTab.ts). */
+  /** Only from your own database: what the app keeps there for itself (data/appTab.ts), and the Food scores tab, which it works out itself then. */
   appRows?: unknown[][];
+  scoreRows?: unknown[][];
   tabs: string[];
   /** When the tab list was last read from Google (it is reused for 10 minutes). */
   tabsReadAt?: number;
@@ -90,7 +91,9 @@ export function allRanges(names: Settings['tabs'], tabs: string[]): { name: stri
 
 /** The extra tabs a refresh reads, by the tab names in Settings, with narrow ranges where it helps. */
 export function extraRanges(names: Settings['tabs'], tabs: string[]): { name: string; range: string }[] {
-  const extra = [APP_TAB, FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments, names.exerciseLevels, names.exerciseLog];
+  // Your sheet never has the app's own tab, so with that it's the database.
+  const ours = tabs.includes(APP_TAB) ? [APP_TAB, names.foodScores] : [];
+  const extra = [...ours, FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments, names.exerciseLevels, names.exerciseLog];
   // Narrow ranges for the food tabs keep the download small. The others are read with room for columns you add.
   const width: Record<string, string> = { [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.plan]: 'A1:Z120' };
   return [...new Set(extra.filter((t) => tabs.includes(t)))].map((t) => ({ name: t, range: `${tab(t)}!${width[t] ?? 'A1:AZ'}` }));
@@ -104,7 +107,7 @@ const PLACES: [keyof Snapshot, (names: Settings['tabs']) => string][] = [
   ['lifeEventRows', (n) => n.lifeEvents], ['glucoseRows', (n) => n.glucose], ['fastRows', (n) => n.fasts], ['sleepRows', (n) => n.sleepTimes],
   ['suppListRows', (n) => n.suppList], ['suppLogRows', (n) => n.suppLog], ['bottleRows', (n) => n.suppBottles], ['reviewRows', (n) => n.reviews], ['labRows', (n) => n.labs],
   ['checkinRows', (n) => n.checkins], ['experimentRows', (n) => n.experiments], ['levelRows', (n) => n.exerciseLevels], ['exLogRows', (n) => n.exerciseLog],
-  ['appRows', () => APP_TAB],
+  ['appRows', () => APP_TAB], ['scoreRows', (n) => n.foodScores],
 ];
 
 /** The snapshot's row lists by tab name. */

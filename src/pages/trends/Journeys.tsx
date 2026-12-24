@@ -45,7 +45,7 @@ const SLEEP_ROWS: { label: string; get: (s: NightSummary) => string }[] = [
 
 function SleepJourneys() {
   const { model } = useApp();
-  if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  if (!model) return <div class="card muted">Your data hasn't loaded yet.</div>;
   const s = model.settings;
   const start = s.ketoRestart ?? s.journeyStart;
   if (!start) return <div class="card muted">Set your latest restart date in Settings to compare journeys.</div>;
@@ -107,7 +107,7 @@ function SleepJourneys() {
 function WeightJourneys() {
   const { model } = useApp();
   const [view, setView] = useState<'restart' | 'journey'>('restart');
-  if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  if (!model) return <div class="card muted">Your data hasn't loaded yet.</div>;
   const s = model.settings;
   const today = todayIso();
   const start = view === 'restart' ? s.ketoRestart : s.journeyStart;
@@ -184,7 +184,7 @@ function WeightJourneys() {
       ) : (
         <Card title="Add your earlier journeys">
           <p class="small" style={{ margin: 0 }}>
-            Earlier journeys come from a tab called <b>History</b> in your sheet, one row per day, with these columns: {HISTORY_COLUMNS.join(', ')}.
+            Earlier journeys come from a tab called <b>History</b>, one row per day, with these columns: {HISTORY_COLUMNS.join(', ')}.
             Only Journey, Date and Weight are needed; the sleep and heart columns are optional. Name each journey in the Journey column (for example 2020), and it appears here.
           </p>
         </Card>

@@ -11,6 +11,8 @@ import { backUpDatabaseIfDue } from './data/databaseBackup';
 import { compareIfDue, sendChanges } from './data/databaseSync';
 import { tabCopies } from './data/snapshot';
 import { checkOwnReadIfDue } from './data/ownCheck';
+import { keepSheetIfBehind } from './data/keepSheet';
+import { lookApartIfDue } from './data/apart';
 import { addChange, allChanges, sendCells, waitingChanges, type Change } from './data/cells';
 import { backUpIfDue, disconnectDropbox, finishDropbox } from './data/dropbox';
 import {
@@ -143,7 +145,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export const BUSY = 'Google asked the app to slow down for a moment. Showing the copy on this device; it will update again by itself in about a minute.';
 const AUTO_ON_SHOW_MS = 2 * 60_000;
 const AUTO_EVERY_MS = 5 * 60_000;
-/** Your own database gets what changed this long after a reload, so a row of taps goes in one go. */
+/** Your own database gets what changed this long after a reload, so a row of taps goes in one go. So does the sheet, once the database leads. */
 const SEND_AFTER_MS = 3_000;
 /** Changed cells go to the sheet this long after the last one, but the first never waits longer than the second figure. */
 const CELLS_AFTER_MS = 2_500;
@@ -325,7 +327,8 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
         next = again.current;
       }
       clearTimeout(sendSoon.current);
-      sendSoon.current = setTimeout(() => void sendChanges(sheetId), SEND_AFTER_MS);
+      // The one that follows gets it: the database, or the sheet once the database leads.
+      sendSoon.current = setTimeout(() => void (databaseLeads() ? keepSheetIfBehind(sheetId) : sendChanges(sheetId)), SEND_AFTER_MS);
     };
     const p: Promise<void> = run().finally(() => { if (inFlight.current === p) inFlight.current = null; });
     inFlight.current = p;
@@ -579,7 +582,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     addField: async (name, c, settings) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
       await tapSignIn();
-      if (!(await addColumn(config.healthSheetId, name, c))) throw new Error('Your sheet has got another column there in the meantime. Refresh, then add it again.');
+      if (!(await addColumn(config.healthSheetId, name, c))) throw new Error('There is another column there by now. Refresh, then add it again.');
       try { if (settings) await storeSaveSettings(config.healthSheetId, model, settings); } finally {
         clearTouched();
         // From the sheet, the headings of long tabs only come along with everything.
@@ -786,7 +789,12 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       if (!navigator.onLine) return;
       if (isSignedIn() && !databaseLeads()) void backUpIfDue(id);
       await backUpDatabaseIfDue();
-      if (!isSignedIn() || databaseLeads()) return;
+      if (databaseLeads()) {
+        // What you typed in the sheet out of habit shows up here too.
+        if (await lookApartIfDue(id)) void load(id);
+        return;
+      }
+      if (!isSignedIn()) return;
       const copies = tabCopies(model.snapshot);
       await compareIfDue(id, copies);
       await checkOwnReadIfDue(id, copies);

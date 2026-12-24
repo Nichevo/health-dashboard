@@ -158,7 +158,7 @@ function weekly(days: DayRow[]): WeekRow[] {
 function WeightTopic() {
   const { model } = useApp();
   const [range, setRange] = useState('3M');
-  if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  if (!model) return <div class="card muted">Your data hasn't loaded yet.</div>;
   const s = model.settings;
   const today = todayIso();
   const all = weighIns(model.days);

@@ -9,6 +9,7 @@ import { BACKUP_HEADING, type Backups } from '../../server/backup';
 import { NotSetUp, bringAcross, call, diffRows, firstCells, inTurn, readDatabase, readOverview, type Match, type Row, type Rows, type Step, type TabResult } from './database';
 import { onceADay } from './daily';
 import { todayIso, type IsoDate } from './dates';
+import { databaseLeads } from './leads';
 
 /** Gives the server the Dropbox sign-in this device was given, so it can send the backups. */
 export const shareDropbox = async (appKey: string, refresh: string): Promise<Backups> => (await call<{ backups: Backups }>('dropbox', { appKey, refresh })).backups;
@@ -81,7 +82,7 @@ export async function putBack(backup: BackupFile, { write, onStep, signal }: { w
       const first = diffRows(rows, have);
       if (!write || !(first.changed.length + first.gone.length)) return { database: have, diff: first, sent: 0 };
       await call('restore', { tab: name }, signal);
-      return bringAcross(name, columns, rows, have, first, { signal, tell });
+      return bringAcross(name, columns, rows, have, first, { signal, tell, leads: databaseLeads() ? 'database' : 'sheet' });
     });
     results.push({ name, rows: rows.size, sent, differences: diff.changed.length + diff.gone.length, cells: firstCells(rows, database, diff) });
   }

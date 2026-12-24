@@ -207,7 +207,7 @@ export function sheetSums(tabs: Tabs, settings: SumSettings, words?: NoteWords):
   if (!tracking?.size) return [];
   const { foodScores, glucose, plan } = settings.tabs;
   const d = byDay(tracking, settings);
-  const food = readFoodScores(foodScores, tabs.get(foodScores) ?? new Map());
+  const food = readFoodScores(foodScores, tabs.get(foodScores) ?? new Map(), d.rows.map(d.dayOf));
   return [
     ...calendarSums(d),
     ...weightSums(d, settings.journeyStart),

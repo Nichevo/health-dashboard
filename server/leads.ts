@@ -6,7 +6,7 @@
 // (src/data/keepSheet.ts), and look once a day for what you put there yourself
 // (src/data/apart.ts). How far that is and whose turn it is, is kept here.
 
-import { logLine, type D1, type D1Statement, type MissedCell } from './database';
+import { isTaken, logLine, type D1, type D1Statement, type MissedCell } from './database';
 
 export type Leads = 'sheet' | 'database';
 type Fact = Record<string, unknown>;
@@ -30,15 +30,36 @@ export class OtherLeads extends Error {
   constructor(readonly leads: Leads) { super(`The ${leads} leads.`); }
 }
 
-/** Lets the other one lead from now on. The two have to hold the same by then. */
-export async function setLeads(db: D1, to: Leads): Promise<void> {
-  await db.batch([
-    db.prepare(`INSERT INTO facts (name, value) VALUES ('leads', ?1) ON CONFLICT (name) DO UPDATE SET value = excluded.value`).bind(to),
-    // The next line of the log too, so that a save that's under way looks again (server/edit.ts).
-    logLine(db, '', []),
-    db.prepare(`INSERT INTO facts (name, value) SELECT 'in sheet', json_object('mark', no || ' ' || at, 'at', at, 'until', 0) FROM log WHERE true ORDER BY no DESC LIMIT 1
-      ON CONFLICT (name) DO UPDATE SET value = excluded.value`),
-  ]);
+/** How often the switch is tried again when saves keep coming in between. */
+const TRIES = 5;
+
+/**
+ * Lets the other one lead from now on. The two have to hold the same by then.
+ * False when something was saved here that the sheet hasn't got yet: it can't
+ * take over then, because that would be lost.
+ */
+export async function setLeads(db: D1, to: Leads): Promise<boolean> {
+  for (let tries = 1; ; tries++) {
+    const { leads, no, passed } = (await db.prepare(
+      `SELECT (SELECT value FROM facts WHERE name = 'leads') AS leads, (SELECT MAX(no) FROM log) AS no,
+        (SELECT CAST(value ->> '$.mark' AS INTEGER) FROM facts WHERE name = 'in sheet') AS passed`,
+    ).bind().all<{ leads: Leads | null; no: number | null; passed: number | null }>()).results[0];
+    // Asked twice, because the first answer got lost.
+    if ((leads ?? 'sheet') === to) return true;
+    if (to === 'sheet' && (no ?? 0) > (passed ?? 0)) return false;
+    try {
+      await db.batch([
+        db.prepare(`INSERT INTO facts (name, value) VALUES ('leads', ?1) ON CONFLICT (name) DO UPDATE SET value = excluded.value`).bind(to),
+        // The next line of the log too, so that a save that's under way looks again (server/edit.ts), and this does when that was first.
+        logLine(db, '', [], (no ?? 0) + 1),
+        db.prepare(`INSERT INTO facts (name, value) SELECT 'in sheet', json_object('mark', no || ' ' || at, 'at', at, 'until', 0, 'left', json('[]')) FROM log WHERE no = ?1
+          ON CONFLICT (name) DO UPDATE SET value = excluded.value`).bind((no ?? 0) + 1),
+      ]);
+      return true;
+    } catch (e) {
+      if (tries >= TRIES || !isTaken(e)) throw e;
+    }
+  }
 }
 
 // ---------- keeping the sheet up to date ----------
@@ -55,13 +76,18 @@ export interface InSheet {
 /** A turn that isn't given back ends by itself: that device was closed half way. */
 const TURN_MS = 3 * 60_000;
 
-/** Takes the turn, or keeps it. Null while another device is at it. */
-export async function takeTurn(db: D1, by: string): Promise<{ mark: string } | null> {
-  const { results } = await db.prepare(
-    `UPDATE facts SET value = json_set(value, '$.until', ?1, '$.by', ?2)
-     WHERE name = 'in sheet' AND (value ->> '$.until' < ?3 OR value ->> '$.by' = ?2) RETURNING value ->> '$.mark' AS mark`,
-  ).bind(Date.now() + TURN_MS, by, Date.now()).all<{ mark: string }>();
-  return results[0] ?? null;
+/** Takes the turn, or keeps it. Nothing while another device is at it. `other` when this is a copy of another sheet than the one given. */
+export async function takeTurn(db: D1, by: string, sheet: string): Promise<{ mark?: string; other?: true }> {
+  const isOther = `SELECT 1 FROM facts WHERE name = 'sheet' AND value <> ?1`;
+  const [other, turn] = await db.batch([
+    db.prepare(isOther).bind(sheet),
+    db.prepare(
+      `UPDATE facts SET value = json_set(value, '$.until', ?2, '$.by', ?3)
+       WHERE name = 'in sheet' AND (value ->> '$.until' < ?4 OR value ->> '$.by' = ?3) AND NOT EXISTS (${isOther}) RETURNING value ->> '$.mark' AS mark`,
+    ).bind(sheet, Date.now() + TURN_MS, by, Date.now()),
+  ]);
+  if (other.results.length) return { other: true };
+  return (turn.results[0] as { mark: string } | undefined) ?? {};
 }
 
 /** Notes how far the sheet is by now, and adds the tabs in `left`. With `done` it has everything, and the turn is over. */

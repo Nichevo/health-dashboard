@@ -62,7 +62,7 @@ export function BarList({ rows, unit, dp = 0 }: { rows: { name: string; value: n
 }
 
 export const NoTab = ({ name, what }: { name: string; what: string }) => (
-  <div class="card muted">No "{name}" tab found in your sheet, so {what} can't be shown. If it has a different name, add a <code>tab.*</code> row for it to the Settings tab.</div>
+  <div class="card muted">No "{name}" tab found, so {what} can't be shown. If it has a different name, add a <code>tab.*</code> row for it to the Settings tab.</div>
 );
 
 export const pct = (x: number | null | undefined, dp = 0) => (x == null ? '–' : `${(x * 100).toFixed(dp)}%`);

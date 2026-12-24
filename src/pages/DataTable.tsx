@@ -158,8 +158,8 @@ export function DataTable({ model, id, pick }: { model: Model; id: string; pick:
       </div>
       <StatusBar />
       {t.beside.length > 1 && <div class="seg">{t.beside.map((x) => <button key={x.id} aria-pressed={x.id === t.table?.id ? 'true' : 'false'} onClick={() => { location.hash = `#/data/t/${encodeURIComponent(x.id)}`; }}>{x.title}</button>)}</div>}
-      {t.failed && <div class="banner between"><span>“{t.name}” couldn't be read from your sheet. {t.failed}</span><button class="btn small-btn" onClick={() => void t.again()}>Try again</button></div>}
-      {(t.loading || t.reading) && <div class="banner" role="status">Reading “{t.name}” from your sheet…</div>}
+      {t.failed && <div class="banner between"><span>“{t.name}” couldn't be read. {t.failed}</span><button class="btn small-btn" onClick={() => void t.again()}>Try again</button></div>}
+      {(t.loading || t.reading) && <div class="banner" role="status">Reading “{t.name}”…</div>}
 
       {t.table && (
         <>
@@ -207,7 +207,7 @@ export function DataTable({ model, id, pick }: { model: Model; id: string; pick:
               empty={narrowed ? 'Nothing matches.' : 'No rows yet.'}
             />
             <div class="data-foot small">
-              <Sums t={t} block={block} line={line} cols={cols} note={t.fixed ? "Your sheet works all of this out itself, so there's nothing to type." : feed && `Comes in from ${feed} by itself. What you change can be replaced the next time it does.`} />
+              <Sums t={t} block={block} line={line} cols={cols} note={t.fixed ? "All of this is worked out from other tables, so there's nothing to type." : feed && `Comes in from ${feed} by itself. What you change can be replaced the next time it does.`} />
               {t.newest && t.newest.at >= opened ? <ChangeBar log={t} since={opened} /> : !t.fixed && <span class="muted typing">Type over any cell · tap a heading to sort or filter</span>}
             </div>
           </div>

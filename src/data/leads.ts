@@ -18,10 +18,15 @@ export class LeadChanged extends Error {
   }
 }
 
+/** From now on this device works with that one. */
+export function goBy(now: Leads): void {
+  leads = now;
+  try { localStorage.setItem(KEY, now); } catch { /* asked again next time */ }
+}
+
 /** Goes by what the database says. Throws when that's news to this device. */
 export function heard(now: Leads | undefined): void {
   if (!now || now === leads) return;
-  leads = now;
-  try { localStorage.setItem(KEY, now); } catch { /* asked again next time */ }
+  goBy(now);
   throw new LeadChanged();
 }

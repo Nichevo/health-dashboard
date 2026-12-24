@@ -274,7 +274,7 @@ function DrinkImport() {
     setBusy(true);
     try {
       const r = await importDrinks(file.drinks);
-      toast(r.added.length ? `Added ${r.added.length.toLocaleString()} drinks to your sheet.` : 'Nothing new: every drink was already there.');
+      toast(r.added.length ? `Added ${r.added.length.toLocaleString()} drinks.` : 'Nothing new: every drink was already there.');
       setFile(null);
     } catch (err) {
       toast(err instanceof Error ? err.message : String(err));
@@ -290,7 +290,7 @@ function DrinkImport() {
       <input type="file" accept=".csv,text/csv" onChange={pick} />
       {preview && (
         <div class="stack" style={{ gap: '6px' }}>
-          <div><b>{preview.added.length.toLocaleString()}</b> new drinks{preview.added.length ? ` (${span(preview.added)})` : ''}, <b>{preview.already.toLocaleString()}</b> already in the sheet.</div>
+          <div><b>{preview.added.length.toLocaleString()}</b> new drinks{preview.added.length ? ` (${span(preview.added)})` : ''}, <b>{preview.already.toLocaleString()}</b> already there.</div>
           <button class="btn primary" onClick={add} disabled={busy || !preview.added.length}>{busy ? 'Adding…' : `Add ${preview.added.length.toLocaleString()} drinks`}</button>
         </div>
       )}

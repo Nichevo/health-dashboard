@@ -9,16 +9,16 @@ export function StatusBar() {
     <div class="stack" style={{ gap: '8px' }}>
       {!signedIn && (
         <div class="banner between">
-          <span>{model ? 'Showing the copy saved on this device.' : 'Sign in to load your sheet.'}</span>
+          <span>{model ? 'Showing the copy saved on this device.' : 'Sign in to load your data.'}</span>
           <button class="btn primary" onClick={signIn}>Sign in</button>
         </div>
       )}
-      {error === BUSY ? <div class="banner">{BUSY}</div> : error && <div class="alert" role="alert"><b>Couldn't reach your sheet</b><p>{error}</p></div>}
+      {error === BUSY ? <div class="banner">{BUSY}</div> : error && <div class="alert" role="alert"><b>Couldn't load your data</b><p>{error}</p></div>}
       {pending > 0 && <div class="banner">{pending} {pending === 1 ? 'entry is' : 'entries are'} saved on this device and will sync when you're back online.</div>}
       {signedIn && (
         <div class="between small muted">
-          <span>{loading ? 'Updating from your sheet…' : age != null ? `Updated ${age < 1 ? 'just now' : `${age} min ago`}` : ''}</span>
-          <button class="btn" style={{ minHeight: '36px', padding: '0 10px' }} onClick={refresh} disabled={loading} aria-label="Refresh from sheet">
+          <span>{loading ? 'Updating…' : age != null ? `Updated ${age < 1 ? 'just now' : `${age} min ago`}` : ''}</span>
+          <button class="btn" style={{ minHeight: '36px', padding: '0 10px' }} onClick={refresh} disabled={loading} aria-label="Refresh">
             <IconRefresh />
           </button>
         </div>

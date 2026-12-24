@@ -28,7 +28,7 @@ function sensorSummary(days: GlucoseDay[]) {
 
 export function GlucoseTopic() {
   const { model } = useApp();
-  if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  if (!model) return <div class="card muted">Your data hasn't loaded yet.</div>;
   const g = model.glucose;
   if (!g.length) {
     return (

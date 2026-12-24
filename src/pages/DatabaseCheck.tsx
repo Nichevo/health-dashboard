@@ -1,20 +1,14 @@
-import type { Cell, Overview } from '../data/database';
+import type { Overview } from '../data/database';
 import { keptUp, type KeptUp } from '../calc/status';
+import { PROVEN_DAYS } from '../calc/takeOver';
 import { formatShort, formatWithDay } from '../data/dates';
-import { num, rowsOf, shown } from './DatabaseBackups';
+import { brief, cellsOf, num, place, rowsOf, shown, tabsOf } from './databaseParts';
 import { deviceId } from '../data/device';
 import type { DeviceCheck, SumsCheck } from '../../server/database';
 
 // Settings › Your own database: whether it keeps up with the sheet, and what it
 // missed when it didn't. Also whether the app can work out what the sheet's
 // formulas do, and whether each device gets the same from both.
-
-/** Days without a miss before the database could take the lead. */
-const PROVEN_DAYS = 14;
-
-/** Where a cell is, in words. */
-const place = (x: { tab: string; cell: string; day?: string | null; column: string }) =>
-  `${x.tab}, ${x.day ? formatWithDay(x.day) : `row ${x.cell.replace(/\D/g, '')}`}, ${x.column || `column ${x.cell.replace(/\d/g, '')}`}`;
 
 /** How it stands, in one line. */
 function standing(k: KeptUp | null, waiting: string[] | undefined) {
@@ -23,7 +17,7 @@ function standing(k: KeptUp | null, waiting: string[] | undefined) {
     return <b>Nothing missed since {formatShort(k.since!)}. That's {k.days >= PROVEN_DAYS ? `${k.days} days.` : `${k.days} of the ${PROVEN_DAYS} days it needs to prove itself.`}</b>;
   }
   if (!waiting) return null;
-  if (waiting.length) return `The first copy isn't finished: ${waiting.length === 1 ? '1 tab is' : `${waiting.length} tabs are`} still to come. It carries on by itself, or press Copy and check.`;
+  if (waiting.length) return `The first copy isn't finished: ${tabsOf(waiting.length)} still to come. It carries on by itself, or press Copy and check.`;
   if (!k) return 'Not compared yet. That happens by itself, the next time you open the dashboard.';
   return `Everything was copied on ${formatShort(k.last)}. From the next day on, this also shows whether anything was missed.`;
 }
@@ -57,8 +51,6 @@ export function CheckCard({ state, waiting }: { state: Overview; waiting: string
 }
 
 const HARMLESS = 'What your sheet has is what the app uses, so nothing goes wrong. It has to be put right before the database can take over.';
-const cellsOf = (n: number) => `${num(n)} ${n === 1 ? 'cell' : 'cells'}`;
-const brief = (c: Cell) => shown(typeof c === 'number' ? Number(c.toFixed(3)) : c);
 
 /** What the app gets for the columns with formulas, against what the sheet gets. */
 export function SumsCard({ sums: s }: { sums: SumsCheck }) {

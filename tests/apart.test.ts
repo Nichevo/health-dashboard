@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Overview } from '../server/overview';
+import type { Row } from '../src/data/database';
 import { addDays, isoToSerial, todayIso } from '../src/data/dates';
 import type { Side, Tabs } from './twice';
 import { ID, startSide } from './twice';
@@ -81,7 +82,7 @@ describe('what you typed in the sheet out of habit', () => {
 
 describe('what is something else in the sheet', () => {
   it('waits for you, with everything else in that tab', async () => {
-    const s = await start();
+    const s = await start({ _app: [['column', 'Pantry', 2, 'DATE']] });
     s.google.tabs.Pantry[1][1] = 8;
     s.google.tabs.Pantry[2][2] = '';
     s.google.tabs.Pantry[4] = ['Peas', 2];
@@ -89,12 +90,12 @@ describe('what is something else in the sheet', () => {
     const { taken, apart } = await s.lookApart(ID);
     expect([taken.map((t) => t.name), apart]).toEqual([['Tracking'], [{
       name: 'Pantry', rows: 3, more: 2, less: 1, other: 1, missing: false, cells: [
-        { cell: 'B2', day: null, column: 'Left', sheet: 8, database: 3 }, { cell: 'C3', day: null, column: 'Bought', sheet: '', database: serial(3) },
+        { cell: 'B2', day: null, column: 'Left', sheet: 8, database: 3 }, { cell: 'C3', day: null, column: 'Bought', sheet: '', database: 'Mon 9 Mar' },
         { cell: 'A5', day: null, column: 'Food', sheet: 'Peas', database: '' }, { cell: 'B5', day: null, column: 'Left', sheet: 2, database: '' },
       ],
     }]]);
     expect(s.tabs().Pantry).toEqual(madeUp().Pantry);
-    expect((await overview(s)).tabs.map((t) => t.differences)).toEqual([0, 0, 3]);
+    expect((await overview(s)).tabs.map((t) => t.differences)).toEqual([0, 0, 3, 0]);
   });
 
   it('goes in the database when you say so', async () => {
@@ -120,11 +121,17 @@ describe('what is something else in the sheet', () => {
   });
 
   it('can be a tab that is gone from the sheet, which can be put back', async () => {
-    const s = await start();
+    // Also when it has nothing in its first cell.
+    const Trips = [['', 'Summer'], ['Where', 'When'], ['Coast', serial(1)]];
+    const s = await start({ Trips });
     delete s.google.tabs.Pantry;
-    expect((await s.lookApart(ID)).apart).toEqual([expect.objectContaining({ name: 'Pantry', missing: true, rows: 4, more: 0, less: 12, other: 0 })]);
-    expect((await s.settleApart(ID, 'Pantry', 'database')).apart).toEqual([]);
-    expect(s.inSheet().Pantry).toEqual(madeUp().Pantry);
+    delete s.google.tabs.Trips;
+    expect((await s.lookApart(ID)).apart).toEqual([
+      expect.objectContaining({ name: 'Pantry', missing: true, rows: 4, more: 0, less: 12, other: 0 }), expect.objectContaining({ name: 'Trips', missing: true, rows: 3, less: 5 }),
+    ]);
+    expect((await s.settleApart(ID, 'Pantry', 'database')).apart.map((t) => t.name)).toEqual(['Trips']);
+    expect((await s.settleApart(ID, 'Trips', 'database')).apart).toEqual([]);
+    expect([s.inSheet().Pantry, s.inSheet().Trips]).toEqual([madeUp().Pantry, Trips]);
   });
 
   it('isn\'t taken over when the sheet had refused a change there', async () => {
@@ -141,6 +148,17 @@ describe('what is something else in the sheet', () => {
     await s.lookApart(ID);
     s.google.tabs.Pantry[3] = ['Corn', 1];
     expect((await s.lookApart(ID)).taken.map((t) => t.name)).toEqual(['Pantry']);
+  });
+
+  it('isn\'t taken over after a backup was put back, because what it hasn\'t got was taken out on purpose', async () => {
+    const s = await start();
+    const { putBack } = await import('../src/data/databaseBackup');
+    const rows = new Map(madeUp().Pantry.slice(0, 3).map((r, i) => [i + 1, r as Row]));
+    await putBack({ made: day(2), rows: 3, tabs: new Map([['Pantry', rows]]) }, { write: true });
+    const { taken, apart } = await s.lookApart(ID);
+    expect([s.tabs().Pantry.length, taken, apart.map((t) => [t.name, t.more, t.less, t.other])]).toEqual([3, [], [['Pantry', 3, 0, 0]]]);
+    await s.settleApart(ID, 'Pantry', 'database');
+    expect([s.inSheet().Pantry, s.tabs().Pantry]).toEqual([madeUp().Pantry.slice(0, 3), madeUp().Pantry.slice(0, 3)]);
   });
 
   it('is asked about everywhere when the log doesn\'t go back far enough', async () => {
@@ -163,15 +181,27 @@ describe('what isn\'t compared', () => {
       Settings: [['key', 'value'], ['journey_start', serial(5)]],
     });
     await s.model();
-    // The whole column, and the rows from the third one on. In the row before that you typed it yourself.
-    s.google.tabs.Feed.slice(1).forEach((r) => { r[1] = 40; r[2] = 50; });
+    // The whole column, and the rows from the third one on. In the row before that you typed it yourself, and in the last one now as well.
+    s.google.tabs.Feed.slice(1).forEach((r, i) => { r[1] = 40; r[2] = i === 1 ? { v: 50, f: '=A3-A2' } : 50; });
     s.google.tabs.Pantry[1][1] = { v: 7, f: '=3+4' };
     s.google.tabs.Pantry[2][1] = { v: 9 };
     // The app has filled in the weekly change by now, and the sheet here has none.
     expect(s.tabs().Tracking.some((r, i) => i && r[2] !== '' && r[2] != null)).toBe(true);
     s.google.tabs.Tracking.slice(1).forEach((r) => { r[2] = 12; });
     const { apart } = await s.lookApart(ID);
-    expect(apart.map((t) => [t.name, t.cells.map((c) => c.cell)])).toEqual([['Feed', ['C2']]]);
+    expect(apart.map((t) => [t.name, t.cells.map((c) => c.cell)])).toEqual([['Feed', ['C2', 'C4']]]);
+  });
+
+  it('but the days in Tracking always count, because a row is nothing without its day', async () => {
+    const s = await start({ _app: [['column', 'Tracking', 0, 'DATE', 3]] });
+    const { Tracking } = s.google.tabs;
+    Tracking[2][0] = { v: serial(1), f: '=A2+1' };
+    Tracking[3][0] = { v: serial(0), f: '=A3+1' };
+    // You dragged the days down in the sheet, and entered something for tomorrow.
+    Tracking.push([{ v: serial(-1), f: '=A4+1' }, 69], [{ v: serial(-2), f: '=A5+1' }]);
+    expect((await s.lookApart(ID)).taken).toEqual([expect.objectContaining({ name: 'Tracking', rows: 2, more: 3 })]);
+    expect(s.tabs().Tracking.slice(4)).toEqual([[serial(-1), 69], [serial(-2)]]);
+    expect((await s.model()).byDate.get(day(-1))?.f.weight).toBe(69);
   });
 
   it('is what is saved while the two are being read', async () => {

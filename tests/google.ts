@@ -10,6 +10,7 @@ export interface Worked { v: unknown; f?: string }
 const isWorked = (x: unknown): x is Worked => !!x && typeof x === 'object';
 
 const num = (letters: string) => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+const quoted = (name: string) => `'${name.replace(/'/g, "''")}'`;
 const letters = (i: number): string => (i < 26 ? '' : letters(Math.floor(i / 26) - 1)) + String.fromCharCode(65 + (i % 26));
 
 /** The format a cell without one gets when this is typed in it. */
@@ -46,6 +47,8 @@ export interface Google {
   changed: Record<string, unknown>[];
   /** How cells show their numbers, such as "My Water!A5": "DATE". */
   formats: Record<string, string | undefined>;
+  /** When it was last changed. */
+  modified: string;
   /** What you do while the next request is on its way. */
   meanwhile?: () => Promise<unknown>;
 }
@@ -63,7 +66,7 @@ interface TabRequest {
 
 /** Puts it behind `fetch`. `tabs` stays yours to look at and change. */
 export function fakeGoogle(tabs: Record<string, unknown[][]>): Google {
-  const g: Google = { tabs, asked: [], sent: [], down: false, loseAnswer: false, wide: {}, tall: {}, changed: [], formats: {} };
+  const g: Google = { tabs, asked: [], sent: [], down: false, loseAnswer: false, wide: {}, tall: {}, changed: [], formats: {}, modified: 'm1' };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const no = (message: string) => json({ error: { message } }, 400);
   const place = (range: string) => {
@@ -98,7 +101,7 @@ export function fakeGoogle(tabs: Record<string, unknown[][]>): Google {
     g.meanwhile = undefined;
     await now?.();
     const u = new URL(url);
-    if (url.includes('/drive/v3/files/')) return json({ modifiedTime: 'm1' });
+    if (url.includes('/drive/v3/files/')) return json({ modifiedTime: g.modified });
     const answer = (body: unknown) => { if (g.loseAnswer) { g.loseAnswer = false; throw new TypeError('Failed to fetch'); } return json(body); };
     const cut = (range: string) => { const { rows, r0, r1, c0, c1 } = place(range); return Array.from(rows.slice(r0 - 1, r1), (r) => Array.from(r ?? []).slice(c0, c1)); };
     const plain = (rows: unknown[][], formulas = false) => rows.map((r) => r.map((x) => (isWorked(x) ? (formulas ? x.f ?? x.v : x.v) : x ?? '')));
@@ -134,7 +137,7 @@ export function fakeGoogle(tabs: Record<string, unknown[][]>): Google {
         if (r.updateCells) {
           const { sheetId, rowIndex, columnIndex } = r.updateCells.start;
           if (columnIndex >= columnsOf(named(sheetId))) return no('Attempting to write past the edge');
-          write(`'${named(sheetId)}'!${letters(columnIndex)}${rowIndex + 1}`, r.updateCells.rows.map((x) => x.values.map((v) => v.userEnteredValue.stringValue)));
+          write(`${quoted(named(sheetId))}!${letters(columnIndex)}${rowIndex + 1}`, r.updateCells.rows.map((x) => x.values.map((v) => v.userEnteredValue.stringValue)));
         }
         g.changed.push(r as Record<string, unknown>);
       }
@@ -153,10 +156,10 @@ export function fakeGoogle(tabs: Record<string, unknown[][]>): Google {
         for (let i = 1; last && i <= values.length; i++) for (let k = 0; k < columnsOf(name); k++) g.formats[cellAt(name, last + i, k)] = g.formats[cellAt(name, last, k)];
       }
       const letter = range.match(/!([A-Z]+)/)![1];
-      write(`'${name}'!${letter}${last + 1}`, values);
+      write(`${quoted(name)}!${letter}${last + 1}`, values);
       g.sent.push([{ range: `${range} +`, values }]);
       const right = letters(num(letter) - 2 + Math.max(...values.map((v) => v.length)));
-      return answer({ updates: updated(`'${name}'!${letter}${last + 1}:${right}${last + values.length}`, values, u.searchParams.get('includeValuesInResponse')) });
+      return answer({ updates: updated(`${quoted(name)}!${letter}${last + 1}:${right}${last + values.length}`, values, u.searchParams.get('includeValuesInResponse')) });
     }
     const ranges = u.searchParams.getAll('ranges');
     if (!ranges.length) return json({ sheets: Object.keys(tabs).map((title, i) => ({ properties: { sheetId: i + 1, title, gridProperties: { rowCount: room(title), columnCount: columnsOf(title) } } })) });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { backUpNow, backupState, connectDropbox, disconnectDropbox, redirectUri } from '../data/dropbox';
+import { databaseLeads } from '../data/leads';
 
 // Settings: the daily backup to Dropbox, for this device.
 
@@ -41,6 +42,38 @@ export function BackupCard() {
     toast(s?.error ? `Backup didn't work: ${s.error}` : 'Backup saved to Dropbox.');
   };
 
+  const steps = (
+    <>
+      <ol class="small" style={{ margin: 0, paddingLeft: '20px' }}>
+        <li>Open the <a href="https://www.dropbox.com/developers/apps/create" target="_blank" rel="noreferrer">Dropbox App Console</a>. Choose Scoped access, then <b>App folder</b>, and give it any name.</li>
+        <li>Under Permissions tick <b>files.content.write</b> and submit.</li>
+        <li>Under Settings add this redirect URI: <code>{redirectUri()}</code>, and check that public clients (PKCE) are allowed.</li>
+        <li>Copy the <b>App key</b> (not the secret) into the box here.</li>
+      </ol>
+      <label class="field">Dropbox app key<input type="text" value={key} autocomplete="off" autocapitalize="off" onInput={(e) => setKey((e.target as HTMLInputElement).value)} /></label>
+      <button class="btn primary" onClick={connect} disabled={busy || !key.trim() || !signedIn}>{busy ? 'Opening Dropbox…' : 'Connect Dropbox'}</button>
+    </>
+  );
+
+  // Once your own database leads, that is what's backed up, by the server. It only takes one device to connect it.
+  if (databaseLeads()) {
+    return (
+      <div class="card stack" id="backup">
+        <h2>Daily backup to Dropbox</h2>
+        <div class="small muted">Your whole database goes to the app's own folder in Dropbox the first time you open the dashboard each day, on any device. <a href="#/setup/database">Your own database</a> shows when the last one was made.</div>
+        {!state && (
+          <details>
+            <summary class="small">Connect Dropbox</summary>
+            <div class="stack" style={{ marginTop: '8px' }}>
+              <div class="small muted">Only if it isn't connected yet. It needs a Dropbox app that only you use, which takes a few minutes to make once:</div>
+              {steps}
+            </div>
+          </details>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div class="card stack" id="backup">
       <h2>Daily backup to Dropbox</h2>
@@ -59,14 +92,7 @@ export function BackupCard() {
       ) : (
         <>
           <div class="small muted">Saves a copy of your whole sheet to your own Dropbox the first time you open the dashboard each day. It needs a Dropbox app that only you use, which takes a few minutes to make once:</div>
-          <ol class="small" style={{ margin: 0, paddingLeft: '20px' }}>
-            <li>Open the <a href="https://www.dropbox.com/developers/apps/create" target="_blank" rel="noreferrer">Dropbox App Console</a>. Choose Scoped access, then <b>App folder</b>, and give it any name.</li>
-            <li>Under Permissions tick <b>files.content.write</b> and submit.</li>
-            <li>Under Settings add this redirect URI: <code>{redirectUri()}</code>, and check that public clients (PKCE) are allowed.</li>
-            <li>Copy the <b>App key</b> (not the secret) into the box here.</li>
-          </ol>
-          <label class="field">Dropbox app key<input type="text" value={key} autocomplete="off" autocapitalize="off" onInput={(e) => setKey((e.target as HTMLInputElement).value)} /></label>
-          <button class="btn primary" onClick={connect} disabled={busy || !key.trim() || !signedIn}>{busy ? 'Opening Dropbox…' : 'Connect Dropbox'}</button>
+          {steps}
           <div class="small muted">This also turns on the daily backup of <a href="#/setup/database">your own database</a>, if you have one.</div>
         </>
       )}

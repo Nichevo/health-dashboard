@@ -20,7 +20,7 @@ export function SleepTopic() {
   const { model } = useApp();
   const range = useChartRange('6M');
   const [cal, setCal] = useCalendarView('sleep-score');
-  if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  if (!model) return <div class="card muted">Your data hasn't loaded yet.</div>;
   const days = model.oura.days;
   if (!days.length) return <NoOura />;
   const s = model.settings;

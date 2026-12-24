@@ -70,8 +70,8 @@ describe('holding the sums against the sheet', () => {
   it('finds them all the same, and keeps that with the database', async () => {
     const { check, kept, g } = await start();
     const found = await check();
-    // Three columns of Tracking for 10 days, and four next to the notes.
-    expect(found).toEqual({ day: today, cells: 3 * DAYS + 4 * DAYS, own: 0, other: 0, examples: [], since: today });
+    // Three columns of Tracking for 10 days, the days beside the notes, and four more next to those.
+    expect(found).toEqual({ day: today, cells: 3 * DAYS + (DAYS - 1) + 4 * DAYS, own: 0, other: 0, examples: [], since: today });
     expect(await kept()).toEqual(found);
     // The tabs in one request, and one for the words that are tidied.
     expect(g.asked).toEqual([["'Tracking'!A1:ZZ", "'Food scores'!A1:ZZ"], ["'Food scores'!N2:N2"]]);

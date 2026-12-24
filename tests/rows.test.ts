@@ -89,7 +89,7 @@ describe('changing a cell', () => {
     const change = edit('Drinks', 3, { 'Volume (ml)': 250 });
     drinks[2][2] = 'Milk';
     await c.addChange(change);
-    expect((await c.sendCells(ID))[0]).toMatchObject({ state: 'refused', note: 'This row has changed or moved in your sheet since, so nothing was changed.' });
+    expect((await c.sendCells(ID))[0]).toMatchObject({ state: 'refused', note: 'This row has changed or moved since, so nothing was changed.' });
     drinks[2][2] = 'Water';
     drinks.splice(1, 0, [D - 1, at(7), 'Water', 300, 'App'], [D - 1, at(8), 'Water', 300, 'App'], [...drinks[2]]);
     await c.addChange(change);
@@ -134,9 +134,9 @@ describe('changing a cell', () => {
     await c.addChange(edit('Pairs', 3, { Amount: null, Double: null }, 'cleared'));
     const done = await c.sendCells(ID);
     expect(done.map((x) => [x.state, x.note])).toEqual([
-      ['refused', 'Double is worked out by your sheet, so nothing was changed.'],
-      ['refused', 'Double is worked out by your sheet, so nothing was changed.'],
-      ['saved', 'Double is worked out by your sheet and stayed as it was.'],
+      ['refused', 'Double is worked out from other cells, so nothing was changed.'],
+      ['refused', 'Double is worked out from other cells, so nothing was changed.'],
+      ['saved', 'Double is worked out from other cells and stayed as it was.'],
     ]);
     expect(g.sent).toEqual([[{ range: "'Pairs'!B3:B3", values: [['']] }]]);
   });
@@ -157,7 +157,7 @@ describe('changing a cell', () => {
     expect((await c.sendCells(ID))[0].note).toMatch(/^The columns of this table have changed since/);
     delete g.tabs.Drinks;
     await c.addChange(b);
-    expect(last(await c.sendCells(ID)).note).toMatch(/^Google wouldn't take it/);
+    expect(last(await c.sendCells(ID)).note).toMatch(/^It wasn't taken/);
   });
 
   it('finds a row again after so many were deleted that its number is past the end', async () => {
@@ -206,7 +206,7 @@ describe('taking rows out', () => {
     const change = remove('Drinks', [2, 4]);
     drinks[3][3] = 500;
     await c.addChange(change);
-    expect((await c.sendCells(ID))[0]).toMatchObject({ state: 'refused', note: 'One of these rows has changed or moved in your sheet since, so nothing was changed.' });
+    expect((await c.sendCells(ID))[0]).toMatchObject({ state: 'refused', note: 'One of these rows has changed or moved since, so nothing was changed.' });
     expect(g.sent).toEqual([]);
   });
 });

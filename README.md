@@ -6,8 +6,8 @@ the browser with your Google sign-in. The host serves the app's code and a few s
 server functions.
 
 A database of your own (Cloudflare D1) is being tested as a replacement for the sheet.
-It is optional, holds a copy that keeps up with the sheet by itself, and the sheet
-stays the master.
+It is optional and holds a copy that keeps up with the sheet by itself. The sheet stays
+the master until you hand over to the database, and you can go back.
 
 ## Privacy rules for this repo
 
@@ -52,7 +52,9 @@ pre-commit hook. Tests use made-up data only.
   the app opens instantly; log entries made offline are queued and synced later.
 - **Two places (optional)**: with a database of your own connected, rows that change
   in the sheet are sent there after each refresh, and once a day the two are compared
-  cell by cell.
+  cell by cell. Once the database has proven itself it can take the lead: the app then
+  saves there and works without Google, and keeps the sheet up to date from it
+  ([how that goes](docs/DEPLOY-CLOUDFLARE.md#when-the-database-takes-over)).
 - **Layouts**: phone (bottom tabs), Fold open / tablet portrait (side rail, Log
   beside Today), tablet landscape and desktop (topic list, full tables).
 

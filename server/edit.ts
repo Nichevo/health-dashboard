@@ -11,7 +11,7 @@
 //   isn't written twice: it gets the answer of the first time.
 
 import { rowDate } from '../src/data/dates';
-import { addUse, logLine, rowStatements, trimLog, type D1, type D1Result, type D1Statement, type RowIn, type Was } from './database';
+import { addUse, isTaken, logLine, rowStatements, trimLog, type D1, type D1Result, type D1Statement, type RowIn, type Was } from './database';
 import { OtherLeads, askLeads, leadsFrom } from './leads';
 
 type Cell = string | number | boolean;
@@ -142,8 +142,7 @@ export async function edit(db: D1, id: string, edits: Edit[]): Promise<Edited> {
     try {
       return await tryOnce(db, id, edits);
     } catch (e) {
-      // Another save was in between, or this one was sent twice at the same time.
-      if (tries >= TRIES || !/UNIQUE constraint failed/i.test(e instanceof Error ? e.message : '')) throw e;
+      if (tries >= TRIES || !isTaken(e)) throw e;
     }
   }
 }

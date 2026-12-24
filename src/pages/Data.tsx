@@ -27,7 +27,7 @@ export function DataPage({ sub, arg }: { sub?: string; arg?: string }) {
   const pick = model && <TablePick model={model} table={table} />;
   return (
     <div class="page data-page">
-      {!model ? <><h1>Data</h1><StatusBar /><div class="card muted">Your sheet hasn't loaded yet.</div></>
+      {!model ? <><h1>Data</h1><StatusBar /><div class="card muted">Your data hasn't loaded yet.</div></>
         : table ? <DataTable key={table} model={model} id={table} pick={pick} /> : <DailyNumbers model={model} date={sub} pick={pick} />}
     </div>
   );
@@ -88,7 +88,7 @@ function DailyNumbers({ model, date, pick }: { model: Model; date?: string; pick
         <button class="btn small-btn undo" disabled={!d.lastDone} title={d.lastDone?.what} onClick={() => d.lastDone && d.undo(d.lastDone)}>↶ Undo</button>
       </div>
       <StatusBar />
-      {d.missing.length > 0 && <div class="banner">Not found in your sheet: {d.missing.join(', ')}. Point the app at the right column with a row like “column.water” in the Settings tab.</div>}
+      {d.missing.length > 0 && <div class="banner">Not found: {d.missing.join(', ')}. Point the app at the right column with a row like “column.water” in the Settings tab.</div>}
       <ToLookAt d={d} go={go} />
 
       {view === 'days' && (

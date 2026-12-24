@@ -197,7 +197,7 @@ describe('one device at a time', () => {
     const s = await start();
     await s.model();
     await set(s, ["'Pantry'!B2", 5]);
-    expect(await (await s.door('insheet', { by: 'another-device' })).json()).toEqual({ mark: expect.any(String) });
+    expect(await (await s.door('insheet', { by: 'another-device', sheet: ID })).json()).toEqual({ mark: expect.any(String) });
     expect([await s.keep(), s.inSheet().Pantry[1][1]]).toEqual(['busy', 3]);
     vi.setSystemTime(Date.now() + 4 * 60_000);
     expect([await s.keep(), s.inSheet().Pantry[1][1]]).toEqual(['ok', 5]);
@@ -227,6 +227,15 @@ describe('one device at a time', () => {
     await set(s, ["'Pantry'!B2", 5]);
     (await import('../src/google/auth')).dropToken();
     expect([await s.keep(), s.google.asked.length, s.inSheet().Pantry[1][1]]).toEqual(['needed', 0, 3]);
+  });
+
+  it('never writes in another sheet than the one the database came from', async () => {
+    const s = await start();
+    s.sql(`INSERT INTO facts (name, value) VALUES ('sheet', 'some-other-sheet')`);
+    await s.model();
+    await set(s, ["'Pantry'!B2", 5]);
+    expect([await s.keep(), s.google.asked.length, s.inSheet().Pantry[1][1]]).toEqual(['other', 0, 3]);
+    await expect((await import('../src/data/apart')).lookApart(ID)).rejects.toThrow('This device was set up with another sheet.');
   });
 
   it('goes in parts after a busy time, and all of it arrives', async () => {

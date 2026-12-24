@@ -10,7 +10,7 @@ const PER_WEEK: Record<string, number> = { daily: 7, 'every 3': 7 / 3, monthly: 
 
 export function SupplementsTopic() {
   const { model } = useApp();
-  if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  if (!model) return <div class="card muted">Your data hasn't loaded yet.</div>;
   const s = model.settings;
   const columns = model.cols.supplements.map((c) => c.name);
   if (!columns.length) return <div class="card muted">No supplement columns found. The app looks for columns under the "{s.supplementGroup}" label in row 1 of the Tracking tab.</div>;

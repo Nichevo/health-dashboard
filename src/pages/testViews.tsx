@@ -71,7 +71,7 @@ export function cardInfo(t: TestDef, model: Model, today: IsoDate): { pill: stri
   }
   if (t.kind === 'history') {
     const a = historyAnswer(t, model);
-    return { pill: a.tone === 'info' ? 'No answer yet' : 'From history', pillClass: a.tone === 'info' ? '' : 'good', sub: t.notes || 'From the years in your sheet' };
+    return { pill: a.tone === 'info' ? 'No answer yet' : 'From history', pillClass: a.tone === 'info' ? '' : 'good', sub: t.notes || 'From your earlier years' };
   }
   return { pill: t.status || 'Planned', pillClass: '', sub: t.notes };
 }
@@ -165,7 +165,7 @@ export function historyAnswer(t: TestDef, model: Model): Answer {
   if (t.outcome === 'supplement_markers') {
     const col = t.testSource.replace(/^supp:/, '') || 'Antihistamine';
     const r = supplementMarkers(model.days, model.oura.byDate, col);
-    if (!r.since) return none(`${col} has never been marked in your sheet.`);
+    if (!r.since) return none(`${col} has never been marked.`);
     const found = r.rows.filter((x) => x.read === 'clear' || x.read === 'leaning');
     const dp = (x: MarkerRow) => (Math.abs(x.taken ?? 0) >= 20 ? 0 : 1);
     if (!found.length) {
@@ -178,7 +178,7 @@ export function historyAnswer(t: TestDef, model: Model): Answer {
       tag: 'From your history',
       title: `${col} days show different ${found.map((x) => x.label.toLowerCase()).join(', ')}`,
       line: found.map((x) => `${x.label} <b>${fmt(x.taken, dp(x))}</b> vs <b>${fmt(x.not, dp(x))}</b>`).join('; ') + ` (${r.taken} vs ${r.not} days).`,
-      sub: 'Plain averages from your sheet: a marker to watch, not proof of cause.',
+      sub: 'Plain averages: a marker to watch, not proof of cause.',
       short: `${READ_LABEL[top.read]} · ${lcFirstV(top.label)} ${fmt(top.taken, dp(top))} vs ${fmt(top.not, dp(top))}`,
     };
   }

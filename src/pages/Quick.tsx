@@ -115,7 +115,7 @@ function QuickStrength({ model }: { model: Model }) {
       const exercises = Object.fromEntries(rows.filter((r) => (vals[r.key] ?? 0) !== (r.actual ?? 0)).map((r) => [r.key, String(vals[r.key])]));
       const targets = Object.fromEntries(rows.filter((r) => r.key in exercises && r.target != null).map((r) => [r.key, r.target as number]));
       const r = await saveLog({ date: today, fields: {}, exercises, supps: {}, targets });
-      toast(r.queued ? 'Saved on this device; it goes to your sheet when you are back online' : 'Strength saved');
+      toast(r.queued ? "Saved on this device; it's sent when you're back online" : 'Strength saved');
       location.hash = '#/today';
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e));
@@ -226,7 +226,7 @@ export function QuickPage({ sub, arg }: { sub?: string; arg?: string }) {
   return (
     <div class="page">
       <h1>Quick add</h1>
-      {!model ? <div class="card muted">Loading your sheet…</div>
+      {!model ? <div class="card muted">Loading your data…</div>
         : sub === 'fast-start' ? <QuickFast model={model} end={false} />
         : sub === 'fast-end' ? <QuickFast model={model} end />
         : sub === 'strength' ? <QuickStrength model={model} />

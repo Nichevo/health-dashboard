@@ -114,7 +114,7 @@ function Session({ model }: { model: Model }) {
       });
       setValEdits({});
       setKgEdits((k) => Object.fromEntries(Object.entries(k).filter(([key]) => !changed.some((c) => c.key === key))));
-      toast(queued ? 'Saved on this device; it goes to your sheet when you are back online' : 'Session saved');
+      toast(queued ? "Saved on this device; it's sent when you're back online" : 'Session saved');
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e));
     } finally {

@@ -40,8 +40,9 @@ export function workOut(all: ReadonlyMap<string, unknown[][]>): WorkedOut {
     mine.set(tab, of.set(column, new Set(list)));
     for (const n of list) {
       const now = work(n);
-      const row = tabs.get(tab)!.get(n)!;
+      const row = tabs.get(tab)!.get(n) ?? [];
       if (agree(row[column] ?? '', now)) continue;
+      tabs.get(tab)!.set(n, row);
       while (row.length <= column) row.push('');
       // The ones after this may go by it.
       row[column] = now;
@@ -57,6 +58,7 @@ export function workOut(all: ReadonlyMap<string, unknown[][]>): WorkedOut {
     for (const [tab, changed] of cells) {
       const rows = [...all.get(tab)!];
       for (const [n, of] of changed) {
+        while (rows.length < n) rows.push([]);
         rows[n - 1] = tabs.get(tab)!.get(n)!;
         const first = Math.min(...of.keys());
         found.edits.push({ do: 'set', tab, row: n, first, cells: Array.from({ length: Math.max(...of.keys()) - first + 1 }, (_, i) => of.get(first + i) ?? null) });

@@ -13,14 +13,17 @@
 import type { MissedCell } from '../../server/database';
 import type { Apart, ApartNote, TabApart } from '../../server/leads';
 import * as google from '../google/sheets';
-import { call, inGroups, readDatabase, readOverview, readSheet, tabsToCopy, type Cell, type Rows, type Step } from './database';
+import { call, inGroups, readDatabase, readOverview, readSheet, tabsToCopy, yourTabs, type Cell, type Rows, type Step } from './database';
 import { MOST_CELLS, comparisons, heading } from './databaseSync';
 import { onceADay, waitsForWifi } from './daily';
+import type { KnownColumns } from './appTab';
 import { rowDate, todayIso, type IsoDate } from './dates';
 import { sameValue } from './entered';
 import { columnLetter } from './headers';
 import { columnsOf, keepSheet, look, putIn, span, type CellChange, type Kept } from './keepSheet';
 import { ownFacts, save } from './ownSheet';
+import { kindOf, show } from './tables';
+import { TRACKING_TAB } from './tracking';
 
 /** A cell that isn't the same on both sides. A blank is ''. */
 interface Both { sheet: Cell; database: Cell }
@@ -51,29 +54,35 @@ interface TabFound {
   note: () => TabApart;
 }
 
-function noteOf(name: string, cells: Cells, sheet: Rows, database: Rows, only: TabFound['only']): TabApart {
+/** Cells of a column looked at to tell what kind it is. */
+const SAMPLE = 60;
+
+function noteOf(name: string, cells: Cells, sheet: Rows, database: Rows, only: TabFound['only'], known: KnownColumns | undefined): TabApart {
   const all = [...cells].flatMap(([row, mine]) => [...mine].map(([column, both]) => ({ row, column, ...both })));
   const count = (is: (c: Both) => boolean) => all.filter(is).length;
   const [more, less] = [count((c) => c.database === ''), count((c) => c.sheet === '')];
+  const rows = database.size ? database : sheet;
   const example = ({ row, column, ...both }: (typeof all)[number]): MissedCell => {
-    const short = (v: Cell): Cell => (typeof v === 'string' ? v.slice(0, 100) : v);
-    const day = rowDate(database.get(row) ?? sheet.get(row)!);
-    return { cell: `${columnLetter(column)}${row}`, day, column: heading(database.size ? database : sheet, column).slice(0, 100), sheet: short(both.sheet), database: short(both.database) };
+    const label = heading(rows, column).slice(0, 100);
+    const kind = kindOf([...rows.values()].slice(1).map((r) => r[column] ?? '').filter((v) => v !== '').slice(-SAMPLE), label, known?.get(column)?.format);
+    // A day is a day, and a time is a time. To the sheet they're all numbers.
+    const readable = (v: Cell): Cell => (typeof v === 'string' ? v.slice(0, 100) : typeof v === 'number' && kind !== 'number' && kind !== 'text' ? show({ kind, places: 3 }, v) : v);
+    return { cell: `${columnLetter(column)}${row}`, day: rowDate(database.get(row) ?? sheet.get(row)!), column: label, sheet: readable(both.sheet), database: readable(both.database) };
   };
   // The last ones: new rows are at the bottom.
   return { name, rows: cells.size, more, less, other: all.length - more - less, missing: only === 'database', cells: all.sort((a, b) => a.row - b.row || a.column - b.column).slice(-MOST_CELLS).map(example) };
 }
 
-/** From this many rows on, a tab has been turned upside down. Which cells have a formula isn't looked at then, and nothing is taken over by itself. */
+/** From this many rows on, a tab has been turned upside down. Then it isn't looked at which cells have a formula, but only which columns had them before, and nothing is taken over by itself. */
 const MANY = 1_000;
 
-interface Telling { onStep?: (s: Step) => void; signal?: AbortSignal }
+export interface Telling { onStep?: (s: Step) => void; signal?: AbortSignal }
 
 /** Reads tabs on both sides, and compares them. Without `only` that's every tab. */
 async function compareTabs(sheet: string, only: string[] | undefined, { onStep, signal }: Telling): Promise<{ compared: string[]; found: Map<string, TabFound> }> {
-  const asked = (name: string) => !name.startsWith('_') && (!only || only.includes(name));
+  const asked = (name: string) => !only || only.includes(name);
   const inSheet = tabsToCopy(await google.sheetSizes(sheet)).filter((t) => asked(t.title));
-  const inDatabase = (await readOverview(signal)).tabs.map((t) => t.name).filter(asked);
+  const inDatabase = yourTabs((await readOverview(signal)).tabs).map((t) => t.name).filter(asked);
   const lost = inDatabase.filter((name) => !inSheet.some((t) => t.title === name));
   const compared = [...inSheet.map((t) => t.title), ...lost];
   const { facts, has } = await ownFacts();
@@ -85,20 +94,22 @@ async function compareTabs(sheet: string, only: string[] | undefined, { onStep, 
   };
   const add = async (name: string, theirs: Rows, ours: Rows, one?: TabFound['only']) => {
     const cells = cellsApart(theirs, ours);
+    /** Takes out what isn't entered but worked out. The days in Tracking count all the same: they say what a row is about. */
     const drop = (worked: (row: number, column: number) => boolean) => {
       for (const [row, mine] of cells) {
-        for (const column of mine.keys()) if (worked(row, column)) mine.delete(column);
+        for (const column of mine.keys()) if (!(name === TRACKING_TAB && column === 0) && worked(row, column)) mine.delete(column);
         if (!mine.size) cells.delete(row);
       }
     };
     const known = facts.columns.get(name);
-    drop((row, column) => { const { filled, from = Infinity } = known?.get(column) ?? {}; return !!filled || row >= from || has(name, row, column); });
-    if (cells.size && cells.size <= MANY && one !== 'database') {
+    drop((row, column) => !!known?.get(column)?.filled || has(name, row, column));
+    if (cells.size > MANY) drop((row, column) => row >= (known?.get(column)?.from ?? Infinity));
+    else if (cells.size && one !== 'database') {
       const [first, last] = span(columnsOf(cells));
       const there = await look(sheet, name, [...cells.keys()], first, last);
       drop((row, column) => !!there.get(row)?.[column - first]?.auto);
     }
-    if (cells.size) found.set(name, { cells, only: one, note: () => noteOf(name, cells, theirs, ours, one) });
+    if (cells.size) found.set(name, { cells, only: one, note: () => noteOf(name, cells, theirs, ours, one, known) });
   };
 
   for (const group of inGroups(inSheet)) {
@@ -118,6 +129,7 @@ const WHY: Record<Exclude<Kept, 'ok'>, string> = {
   needed: 'Sign in to Google first, so the app can get at your sheet.',
   unreachable: 'Can\'t reach Google. Check your connection and try again.',
   busy: 'Another device is bringing your sheet up to date. Try again in a few minutes.',
+  other: 'This device was set up with another sheet. Sign out in Settings and log in again, and it gets the right one.',
 };
 
 /** Gives the sheet everything that was saved in the database. Without that, there's no telling where a difference comes from. */
@@ -155,7 +167,8 @@ const takeOver = (name: string, { cells, only }: TabFound) => save([
   }),
 ]);
 
-async function noted(n: ApartNote): Promise<Apart> {
+/** Notes how it went, and tells an open page. */
+export async function noted(n: ApartNote): Promise<Apart> {
   const { apart } = await call<{ apart: Apart | null }>('apart', n);
   comparisons.dispatchEvent(new Event('end'));
   return apart ?? { day: '', taken: [], apart: [] };
@@ -175,6 +188,8 @@ export async function lookApart(sheet: string, day: IsoDate = todayIso(), o: Tel
     if (note.less || note.other || note.rows > MOST_TAKEN || left.includes(name) || left.includes('*')) apart.push(note);
     else { await takeOver(name, tab); taken.push(note); }
   }
+  // The sheet has those already. This only notes that.
+  if (taken.length) await bringUpToDate(sheet);
   return noted({ compared, apart, daily: { day, taken } });
 }
 
@@ -183,6 +198,7 @@ export async function settleApart(sheet: string, name: string, use: 'sheet' | 'd
   const tab = (await findApart(sheet, [name], o)).found.get(name);
   if (tab && use === 'sheet') await takeOver(name, tab);
   if (tab && use === 'database') {
+    if (tab.only === 'database') await google.addTab(sheet, name);
     await putIn(sheet, new Map([[name, new Map([...tab.cells].map(([row, mine]) => [row, new Map([...mine].map(([column, both]): [number, CellChange] => [column, { was: both.sheet, now: both.database }]))]))]]));
   }
   const after = tab && (await findApart(sheet, [name], o)).found.get(name);

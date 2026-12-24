@@ -212,7 +212,7 @@ let busy: AbortController | undefined;
 /** Says 'end' after each comparison, so an open page can show how it went. */
 export const comparisons = new EventTarget();
 
-interface CompareOptions { copy: boolean; skip?: (last: TabState | undefined) => boolean; onStep?: (s: Step) => void; onResult?: (r: TabResult) => void; signal?: AbortSignal }
+interface CompareOptions { copy: boolean; skip?: (last: TabState | undefined) => boolean; onRead?: (name: string, sheet: Rows) => void; onStep?: (s: Step) => void; onResult?: (r: TabResult) => void; signal?: AbortSignal }
 
 /**
  * Goes through every tab (see `run`) and notes what the database had missed.

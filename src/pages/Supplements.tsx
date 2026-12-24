@@ -419,7 +419,7 @@ function AmountSheet({ model, row, onClose }: { model: Model; row: TodayRow; onC
 
 export function SupplementsPage({ sub, rest = [] }: { sub?: string; rest?: string[] }) {
   const { model } = useApp();
-  if (!model) return <div class="page"><h1>Supplements</h1><div class="card muted">Your sheet hasn't loaded yet.</div></div>;
+  if (!model) return <div class="page"><h1>Supplements</h1><div class="card muted">Your data hasn't loaded yet.</div></div>;
   if (sub === 'bottles') {
     if (rest[0] === 'new') return <NewBottlePage key={rest[1] ?? ''} model={model} forName={rest[1] ? decodeURIComponent(rest[1]) : undefined} />;
     if (rest[0] === 'edit') {
@@ -479,7 +479,7 @@ function SuppList({ model }: { model: Model }) {
         {(['taking', 'needed', 'paused'] as SuppStatus[]).map((s) => <button key={s} aria-pressed={tab === s ? 'true' : 'false'} onClick={() => setTab(s)}>{STATUS_LABEL[s]} {count(s)}</button>)}
       </div>
       <div class="small muted">{notes[tab]}</div>
-      {!model.supps.list.length && <div class="banner small">These start from what you took in the last 30 days. Your first change here creates the Supplement list tab in your sheet.</div>}
+      {!model.supps.list.length && <div class="banner small">These start from what you took in the last 30 days. Your first change here creates the Supplement list tab.</div>}
       <div class="card" style={{ padding: '4px 14px' }}>
         {!shown.length && <div class="muted" style={{ padding: '12px 0' }}>None.</div>}
         {shown.map((it) => {
@@ -498,7 +498,7 @@ function SuppList({ model }: { model: Model }) {
           );
         })}
       </div>
-      <div class="small muted">To add a supplement, add a row to the {model.settings.tabs.plan} tab in your sheet (Frequency, Supplement, Dose, Timing, and My Dose per Pill if you know it). It shows up here as Taking the next time the app loads. Adding a column for it in Tracking is optional: ticks are kept in the Supplement log either way.</div>
+      <div class="small muted">To add a supplement, add a row to <a href={`#/data/t/${encodeURIComponent(model.settings.tabs.plan)}`}>{model.settings.tabs.plan}</a> (Frequency, Supplement, Dose, Timing, and My Dose per Pill if you know it). It shows up here as Taking the next time the app loads. Adding a column for it in Tracking is optional: ticks are kept in the Supplement log either way.</div>
     </div>
   );
 }

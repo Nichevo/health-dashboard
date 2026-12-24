@@ -54,7 +54,7 @@ function AddResult() {
     }
   };
   return (
-    <Card title="Add a result" note="One row per result in the Labs tab. You can also type them straight into the sheet.">
+    <Card title="Add a result" note="One row per result in the Labs tab. You can also type or paste them on the Data page.">
       <div class="grid2">
         <label class="field">Date<input type="date" value={f.date} onInput={set('date')} /></label>
         <label class="field">Test<input type="text" value={f.test} onInput={set('test')} placeholder="e.g. HbA1c" /></label>
@@ -70,7 +70,7 @@ function AddResult() {
 
 export function LabsTopic() {
   const { model } = useApp();
-  if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  if (!model) return <div class="card muted">Your data hasn't loaded yet.</div>;
   const labs = model.labs;
   const tests = latestByTest(labs);
   const lastDate = labs.length ? labs[labs.length - 1].date : null;

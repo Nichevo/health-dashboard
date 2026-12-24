@@ -307,7 +307,10 @@ describe('changing places', () => {
   it('goes back to the sheet when that\'s what you chose', async () => {
     const s = await start();
     const m = await s.model();
-    await lead(s, 'sheet');
+    // Not while there's something that the sheet hasn't got.
+    expect(await (await lead(s, 'sheet')).json()).toEqual({ done: false });
+    expect(await s.keep()).toBe('ok');
+    expect(await (await lead(s, 'sheet')).json()).toEqual({ done: true });
     await expect(s.store.saveEntry('x', m, entry(0, { weight: '74' }))).rejects.toThrow('Your sheet is the one that counts again.');
     expect(localStorage.getItem('hd.leads')).toBe('sheet');
     s.google.tabs.Tracking[10][1] = 71;

@@ -61,7 +61,7 @@ export function ExplorePage() {
     setSt(next);
     try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* fine */ }
   };
-  if (!model) return <div class="page"><div class="card muted">Your sheet hasn't loaded yet.</div></div>;
+  if (!model) return <div class="page"><div class="card muted">Your data hasn't loaded yet.</div></div>;
   const today = todayIso();
   const days = RANGES.find((r) => r.id === st.range)?.days ?? 182;
   const from = days ? addDays(today, -days) : model.days[0]?.date ?? today;

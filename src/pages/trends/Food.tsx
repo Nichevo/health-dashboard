@@ -32,7 +32,7 @@ export function FoodTopic() {
   const baseFrom = s?.baselineStart && s.baselineEnd ? s.baselineStart : undefined;
   const earliest = [period.from, addDays(today, -27), baseFrom].filter(Boolean).sort()[0]!;
   const { entries, loading } = useEntries(earliest);
-  if (!model || !s) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  if (!model || !s) return <div class="card muted">Your data hasn't loaded yet.</div>;
   const food = model.food;
   if (!food.days.length) return <NoTab name={s.tabs.foodDaily} what="FatSecret food" />;
 
@@ -109,7 +109,7 @@ export function FoodTopic() {
         </Card>
       </div>
 
-      <Card title="Nutrients the sheet doesn't track" note="Per fully logged day. Sodium is food only. Potassium is a floor, because many FatSecret foods have no value.">
+      <Card title="Nutrients Tracking has no column for" note="Per fully logged day. Sodium is food only. Potassium is a floor, because many FatSecret foods have no value.">
         <div class="table-wrap">
           <table class="data">
             <thead><tr><th>Per day</th><th class="num">Last 28 days</th>{hasBase && <th class="num">Base</th>}<th class="num">Aim</th></tr></thead>

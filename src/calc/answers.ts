@@ -190,7 +190,7 @@ export function answerFor(t: TestDef, all: TestDef[], byDate: Map<IsoDate, DayRo
   if (t.kind === 'compare') return compareAnswer(t, byDate, today);
   if (t.kind === 'event') return eventAnswer(t, byDate, today, all.filter((x) => x.name === t.name));
   if (t.kind === 'alert') return alertAnswer(t, byDate, today, label(t.testSource));
-  if (t.kind === 'history') return { tone: 'info', tag: 'From your history', title: t.name, line: t.notes || 'Worked out from the years in your sheet.', short: 'Answer ready' };
+  if (t.kind === 'history') return { tone: 'info', tag: 'From your history', title: t.name, line: t.notes || 'Worked out from your earlier years.', short: 'Answer ready' };
   return { tone: 'info', tag: t.status || 'Planned', title: t.status || 'Planned', line: t.notes || 'Nothing to read yet.', short: t.status || 'Planned' };
 }
 

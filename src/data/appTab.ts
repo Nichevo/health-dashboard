@@ -14,8 +14,9 @@ import type { NoteWords } from '../calc/foodScores';
 
 export const APP_TAB = '_app';
 
+export type KnownColumn = Pick<ColumnFacts, 'format' | 'filled' | 'from'>;
 /** By a column's place. */
-export type KnownColumns = Map<number, Pick<ColumnFacts, 'format' | 'filled' | 'from'>>;
+export type KnownColumns = Map<number, KnownColumn>;
 
 export interface AppFacts {
   /** By tab. */

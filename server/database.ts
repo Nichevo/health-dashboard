@@ -139,6 +139,8 @@ export interface DeviceFound {
   name: string;
   /** When its version of the app was made. */
   built: string;
+  /** That version goes along when the database takes the lead. Older ones don't say. */
+  follows?: boolean;
   day: string;
   /** Rows it reads for the app, and how many of those it had to ask for: after the first time only what changed. */
   rows: number;
@@ -199,6 +201,8 @@ export type Was = Record<string, [column: number, value: string | number | boole
 /** The next line of the log, or exactly line `no`: that fails when another save has taken it. */
 export const logLine = (db: D1, tab: string, rows: number[], no: number | null = null, was: Was | null = null): D1Statement =>
   db.prepare(`INSERT INTO log (no, at, tab, rows, was) VALUES (?1, ?2, ?3, ?4, ?5)`).bind(no, new Date().toISOString(), tab, JSON.stringify(rows), was && JSON.stringify(was));
+/** Another save took that line first, or a save was sent twice at the same moment. */
+export const isTaken = (e: unknown) => /UNIQUE constraint failed/i.test(e instanceof Error ? e.message : '');
 export const trimLog = (db: D1): D1Statement => db.prepare(`DELETE FROM log WHERE no <= (SELECT MAX(no) FROM log) - ?1`).bind(KEEP_LINES);
 
 /**
@@ -283,7 +287,14 @@ export async function noteDevice(db: D1, found: DeviceFound): Promise<DeviceChec
   return now;
 }
 
-/** Notes that a backup is being put back into a tab: until the next copy it isn't what the sheet was, and that is no fault. */
+/**
+ * Notes that a backup is being put back into a tab: until the next copy it isn't
+ * what the sheet was, and that is no fault. While the database leads, what the
+ * sheet has more of isn't new then, so it isn't taken over by itself (src/data/apart.ts).
+ */
 export async function noteRestore(db: D1, tab: string): Promise<void> {
-  await addUse(db, [await db.prepare(`UPDATE tabs SET copied_at = NULL WHERE name = ?1`).bind(tab).all()]);
+  await addUse(db, await db.batch([
+    db.prepare(`UPDATE tabs SET copied_at = NULL WHERE name = ?1`).bind(tab),
+    db.prepare(`UPDATE facts SET value = json_insert(value, '$.left[#]', ?1) WHERE name = 'in sheet'`).bind(tab),
+  ]));
 }

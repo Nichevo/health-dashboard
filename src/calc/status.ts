@@ -7,7 +7,8 @@ import { firstMonths, fromHistory } from './journeys';
 import { retestsDue } from './testKinds';
 import type { Backups } from '../../server/backup';
 import type { SumsCheck } from '../../server/database';
-import type { DayCheck } from '../../server/overview';
+import type { Leads } from '../../server/leads';
+import type { DayCheck, Overview } from '../../server/overview';
 import { BULK, FREE, type Usage } from '../../server/limits';
 
 // The Status page: what needs updating, what's missing, and what's planned.
@@ -72,11 +73,12 @@ export const dayShare = (u: Usage) => Math.max(u.read / FREE.read, u.written / F
 /**
  * How much of Cloudflare's free plan your own database uses. What is usual is
  * the middle one of the last 7 days: one big copy doesn't set it off, use that
- * creeps up does. 'used up' is all that's known once the day's limit is reached.
+ * creeps up does. Once the day's limit is reached, all that's known is which of
+ * the two leads.
  */
-export function databaseRows(o: { days: (Usage & { day: string })[]; bytes: number } | 'used up', now: Date, resets: string): StatusRow[] {
+export function databaseRows(o: { days: (Usage & { day: string })[]; bytes: number } | Leads, now: Date, resets: string): StatusRow[] {
   const allowance = { key: 'allowance', label: 'Free allowance', href: '#/setup/database', how: 'Cloudflare · database rows read and written a day' };
-  if (o === 'used up') return [{ ...allowance, how: 'Cloudflare · your databases there are paused for today. The app works from your sheet as usual', level: 'late', value: 'Used up', sub: `until ${resets}` }];
+  if (typeof o === 'string') return [{ ...allowance, how: `Cloudflare · your databases there are paused for today. ${o === 'sheet' ? 'The app works from your sheet as usual' : 'What you enter waits on this device until then'}`, level: 'late', value: 'Used up', sub: `until ${resets}` }];
   const week = Array.from({ length: 7 }, (_, back) => {
     const day = new Date(now.getTime() - back * 86_400_000).toISOString().slice(0, 10);
     return o.days.find((d) => d.day === day) ?? { read: 0, written: 0 };
@@ -134,6 +136,21 @@ export function databaseMatchRow(checks: DayCheck[], today: IsoDate, waiting = 0
 export const sumsRows = (s: SumsCheck | null): StatusRow[] => (s?.other
   ? [{ key: 'sums', label: 'What your sheet works out', href: '#/setup/database', how: "The app works it out too · your sheet's answers are used", level: 'due', value: `${plural(s.other, 'cell')} differ${s.other === 1 ? 's' : ''}`, sub: `on ${formatShort(s.day)}` }]
   : []);
+
+/** Days that the sheet can be behind before it's worth a look: it only takes a device that is signed in to Google. */
+const BEHIND_DAYS = 2;
+
+/** How your sheet follows, once your own database leads. */
+export function sheetRow({ inSheet, apart }: Pick<Overview, 'inSheet' | 'apart'>, now: Date): StatusRow {
+  const base = { key: 'sheet', label: 'Your Google sheet', href: '#/setup/database', how: 'Kept up to date from your database · compared once a day' };
+  // A tab that you took out of the sheet can stay that way.
+  const choose = (apart?.apart ?? []).filter((t) => !t.missing).map((t) => t.name);
+  if (choose.length) return { ...base, level: 'due', value: 'Not the same', sub: `choose which is right: ${choose.join(', ')}` };
+  const behind = inSheet?.waiting ? Math.floor((now.getTime() - Date.parse(inSheet.waiting)) / 86_400_000) : 0;
+  if (behind >= BEHIND_DAYS) return { ...base, level: behind >= 7 ? 'late' : 'due', value: `${behind} days behind`, sub: 'open it on a device that is signed in to Google' };
+  const taken = (apart?.taken ?? []).reduce((n, t) => n + t.more, 0);
+  return { ...base, level: 'ok', value: inSheet?.waiting ? 'Nearly up to date' : 'Up to date', sub: taken ? `${plural(taken, 'new cell')} brought across from it on ${formatShort(apart!.day)}` : undefined };
+}
 
 /** The daily backup of your own database. It isn't urgent, so it only speaks up after a week without one. */
 export function databaseBackupRow(c: Backups, today: IsoDate): StatusRow {

@@ -80,9 +80,9 @@ describe('changing cells of Tracking', () => {
     await c.addChange({ kind: 'cleared', what: 'a', cells: [edit(day(1), 'weight', 81, null), edit(day(1), 'kg', 25, null)] });
     const [done] = await c.sendCells(ID);
     expect([cell(day(1), 'weight'), cell(day(1), 'kg')]).toEqual(['', { f: '=B9*C9', v: 25 }]);
-    expect(done).toMatchObject({ state: 'saved', note: 'Fat is worked out by your sheet and stayed as it was.' });
+    expect(done).toMatchObject({ state: 'saved', note: 'Fat is worked out from other cells and stayed as it was.' });
     await c.addChange({ kind: 'typed', what: 'b', cells: [edit(day(1), 'kg', 25, 30)] });
-    expect(last(await c.sendCells(ID))).toMatchObject({ state: 'refused', note: 'Fat is worked out by your sheet, so nothing was changed.' });
+    expect(last(await c.sendCells(ID))).toMatchObject({ state: 'refused', note: 'Fat is worked out from other cells, so nothing was changed.' });
   });
 
   it('adds the day at the end when the sheet has no row for it yet', async () => {
@@ -102,7 +102,7 @@ describe('changing cells of Tracking', () => {
     await c.addChange({ kind: 'typed', what: 'a', cells: [edit(day(1), 'weight', 81, 79)] });
     rows[8][1] = 80.4;
     const [done] = await c.sendCells(ID);
-    expect(done).toMatchObject({ state: 'saved', note: 'It was 80.4 in your sheet by then.' });
+    expect(done).toMatchObject({ state: 'saved', note: 'It was 80.4 by then.' });
     await c.addChange(c.undoOf(done));
     await c.sendCells(ID);
     expect(cell(day(1), 'weight')).toBe(80.4);
@@ -166,7 +166,7 @@ describe('changing cells of Tracking', () => {
     await c.addChange({ kind: 'typed', what: 'a', cells: [edit(day(1), 'weight', 81, 66.6)] });
     await c.addChange({ kind: 'typed', what: 'b', cells: [edit(day(2), 'weight', 82, 79)] });
     const done = await c.sendCells(ID);
-    expect(done.map((x) => [x.state, x.note])).toEqual([['refused', "Google wouldn't take it: Invalid value"], ['saved', undefined]]);
+    expect(done.map((x) => [x.state, x.note])).toEqual([['refused', "It wasn't taken: Invalid value"], ['saved', undefined]]);
     expect([cell(day(1), 'weight'), cell(day(2), 'weight')]).toEqual([81, 79]);
   });
 
@@ -174,7 +174,7 @@ describe('changing cells of Tracking', () => {
     const c = await open();
     await c.addChange({ kind: 'typed', what: 'a', cells: [edit(day(1), 'water', 0.51, 0.5)] });
     rows[1][3] = 'Something else';
-    expect(last(await c.sendCells(ID))).toMatchObject({ state: 'refused', note: 'Your sheet has no column “Water” any more.' });
+    expect(last(await c.sendCells(ID))).toMatchObject({ state: 'refused', note: 'There\'s no column “Water” any more.' });
   });
 });
 
