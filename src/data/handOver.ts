@@ -6,13 +6,14 @@
 // words tidied in meal notes. That's kept in a tab of the app's own (appTab.ts).
 // Getting that ready changes nothing for you, so it can be tried at any time.
 
+import { FEED_COLUMNS } from '../../server/feed';
 import type { Leads } from '../../server/leads';
 import { SUMS_VERSION } from '../calc/sheetSums';
 import * as google from '../google/sheets';
 import { SheetsError } from '../google/sheets';
 import { NotNow, bringUpToDate, lookApart, noted, type Telling } from './apart';
 import { APP_TAB, appTabRows, type AppFacts, type KnownColumn } from './appTab';
-import { bringAcross, byNumber, call, diffRows, inTurn, readDatabase, type Rows } from './database';
+import { bringAcross, byNumber, call, diffRows, inTurn, readDatabase, readOverview, type Rows } from './database';
 import { compare, heading } from './databaseSync';
 import { todayIso } from './dates';
 import { look } from './keepSheet';
@@ -99,13 +100,16 @@ export async function getReady(sheet: string, copies: Map<string, TabCopy>, o: T
     await keepFacts(sheet, { columns, byHand: byHandOf(held), words: held?.words, ...(held ? { sums: { version: SUMS_VERSION, row: 1 } } : {}) }, all.length);
     // What the app fills in itself. A new day in Tracking gets its date from it too.
     const mine = new Set([`0 ${TRACKING_TAB}`, ...(held?.sums ?? []).map((s) => `${s.column} ${s.tab}`)]);
+    // And what healthsync does, once that comes here itself.
+    const { healthsync } = await readOverview(o.signal);
+    const theirs = (tab: string, column: number) => !!healthsync && column < (FEED_COLUMNS[tab] ?? 0);
     return {
       tabs: same.length,
       rows: same.reduce((n, t) => n + t.rows, 0),
       worked: held ? countSums(held.sums) - countOff(held.byHand) : 0,
       byHand: held ? countOff(held.byHand) : 0,
       only: [...columns].flatMap(([tab, of]) => {
-        const names = [...of].filter(([i, f]) => (f.filled || f.from) && !mine.has(`${i} ${tab}`)).map(([i]) => shapes.get(tab)!.headings[i]).filter(Boolean);
+        const names = [...of].filter(([i, f]) => (f.filled || f.from) && !mine.has(`${i} ${tab}`) && !theirs(tab, i)).map(([i]) => shapes.get(tab)!.headings[i]).filter(Boolean);
         return names.length ? [{ tab, columns: names }] : [];
       }),
     };

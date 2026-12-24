@@ -92,6 +92,22 @@ describe('getting ready', () => {
     expect([(await s.overview()).leads, s.google.sent, s.inSheet()]).toEqual(['sheet', [], before]);
   });
 
+  it('leaves out what healthsync works out, once that comes here itself', async () => {
+    const s = await start((tabs) => {
+      // Two tables that formulas fill, each from its first cell on, and a pattern typed beside the second.
+      tabs['Dashboard feed'] = [['Points'], [{ v: 'Date', f: '=QUERY(1)' }, { v: 'Points' }, ...Array(6).fill(''), { v: 'Date', f: '=QUERY(2)' }, ...Array(7).fill(''), { v: 'Mine', f: '=UPPER("mine")' }], [{ v: serial(1) }, { v: 3 }, ...Array(6).fill(''), { v: serial(1) }, ...Array(7).fill(''), { v: 'X' }]];
+      tabs['Portion feed'] = [[{ v: 'Date', f: '=QUERY(3)' }, { v: 'Food' }, '', '', '', '', 'Pattern'], [{ v: serial(1) }, { v: 'soup' }, '', '', '', '', 'soup$']];
+      // Days written out, the way healthsync does it. That's no formula to keep off.
+      tabs.Pantry.slice(1).forEach((r, i) => { r[2] = { v: serial(i), f: `=DATE(2026,3,${12 - i})` }; });
+    });
+    const target = { tab: 'Tracking', columns: ['Kg Target'] };
+    expect((await s.ready()).only).toEqual([target, { tab: 'Dashboard feed', columns: ['Date', 'Points', 'Date', 'Mine'] }, { tab: 'Portion feed', columns: ['Date', 'Food'] }]);
+    s.sql(`INSERT INTO facts (name, value) VALUES ('healthsync', '{"day":"${today}"}')`);
+    expect((await s.ready()).only).toEqual([target, { tab: 'Dashboard feed', columns: ['Mine'] }]);
+    // The sheet's own formulas stay there: what healthsync puts in the database isn't written over them.
+    expect(s.inDatabase()._app).toEqual(expect.arrayContaining([['column', 'Dashboard feed', 0, '', true], ['column', 'Portion feed', 1, '', true]]));
+  });
+
   it('can be done over and over, and only writes what is new', async () => {
     const s = await start();
     await s.ready();

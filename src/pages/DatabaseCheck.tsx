@@ -2,13 +2,15 @@ import type { Overview } from '../data/database';
 import { keptUp, type KeptUp } from '../calc/status';
 import { PROVEN_DAYS } from '../calc/takeOver';
 import { formatShort, formatWithDay } from '../data/dates';
-import { brief, cellsOf, num, place, rowsOf, shown, tabsOf } from './databaseParts';
+import { brief, cellsOf, num, place, rowsOf, shown, tabsOf, when } from './databaseParts';
 import { deviceId } from '../data/device';
 import type { DeviceCheck, SumsCheck } from '../../server/database';
+import type { FeedNote } from '../../server/feed';
 
 // Settings › Your own database: whether it keeps up with the sheet, and what it
 // missed when it didn't. Also whether the app can work out what the sheet's
-// formulas do, and whether each device gets the same from both.
+// formulas do, whether each device gets the same from both, and how healthsync
+// is doing.
 
 /** How it stands, in one line. */
 function standing(k: KeptUp | null, waiting: string[] | undefined) {
@@ -109,6 +111,53 @@ export function DevicesCard({ devices }: { devices: DeviceCheck[] }) {
         </ul>
       )}
       {(off.length > 0 || wrong > 0) && <div class="small">{HARMLESS}</div>}
+    </div>
+  );
+}
+
+/** What to do once, so that healthsync can put its rows in here. Its key is a service token of Cloudflare Access. */
+export function ConnectFeedCard() {
+  return (
+    <div class="card stack">
+      <div class="card-title">
+        <h2>Oura and FatSecret</h2>
+        <span class="status-pill">Not connected</span>
+      </div>
+      <div class="small">healthsync, the program on your computer that fetches these every morning, only fills your sheet so far. Connect it once and it fills both. It gets a key of its own, which opens nothing but the tabs that it fills.</div>
+      <details>
+        <summary class="small">Connect it, on that computer</summary>
+        <ol class="small" style={{ margin: 0, paddingLeft: '20px' }}>
+          <li>Open <a href="https://one.dash.cloudflare.com/?to=/:account/access/service-auth/service-tokens" target="_blank" rel="noreferrer">Service Tokens in Cloudflare</a> (Zero Trust, Access controls, Service credentials) and choose <b>Create Service Token</b>. Name it <b>healthsync</b> and generate it. Leave that page open, because it shows the secret only once.</li>
+          <li>In another tab, open <b>Applications</b> under Access controls and edit this dashboard. Add a new policy: name it <b>healthsync</b>, with the action <b>Service Auth</b>, and Include, Service Token, healthsync. Save the policy, then the application. Leave the policy for yourself as it is.</li>
+          <li>In the folder of healthsync, double-click <b>update.bat</b> and then <b>connect_database.bat</b>.</li>
+          <li>That asks for the address of your dashboard, which is <code>{location.origin}</code>, and for the Client ID and Client Secret of step 1.</li>
+        </ol>
+      </details>
+    </div>
+  );
+}
+
+/** How the last run of healthsync went, and whether what it had sent before was still the same here. */
+export function FeedCard({ feed: { at, how, notes, before, since, waiting }, own }: { feed: FeedNote; own: boolean }) {
+  const other = before?.other ?? 0;
+  return (
+    <div class="card stack">
+      <div class="card-title">
+        <h2>Oura and FatSecret</h2>
+        {how === 'failed' ? <span class="status-pill warn">Failed</span> : other ? <span class="status-pill warn">{rowsOf(other)} differed</span> : how === 'warning' ? <span class="status-pill warn">With a note</span> : <span class="status-pill good">Fine</span>}
+      </div>
+      <div class="small">
+        <b>healthsync last ran {when(at)}{how === 'failed' ? ', and couldn\'t finish.' : '.'}</b>
+        {before && ` ${other ? `Of the ${rowsOf(before.rows)} it had sent before, ${rowsOf(other)} had something else on ${formatShort(before.day)}.` : `The ${rowsOf(before.rows)} it had sent before were all the same here${since && since !== before.day ? `, every time since ${formatShort(since)}` : ''}.`}`}
+      </div>
+      {(notes.length > 0 || other > 0) && (
+        <ul class="small" style={{ margin: 0, paddingLeft: '18px' }}>
+          {notes.map((n) => <li key={n}>{n}</li>)}
+          {before?.examples.map((x) => <li key={`${x.tab} ${x.cell}`}>{place(x)}: healthsync {brief(x.sent)}, database {brief(x.database)}</li>)}
+        </ul>
+      )}
+      {waiting > 0 && <div class="small">{num(waiting)} {waiting === 1 ? 'day' : 'days'} of food {waiting === 1 ? 'is' : 'are'} still to come from FatSecret. Each run brings in some of them.</div>}
+      <div class="small muted">healthsync is the program on your computer that fetches these every morning. {own ? 'It puts them straight in here, and your sheet gets them from here.' : 'It puts them in your sheet and in here. Before each run it looks whether what it sent the last time is still the same.'}</div>
     </div>
   );
 }

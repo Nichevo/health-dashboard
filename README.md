@@ -54,7 +54,9 @@ pre-commit hook. Tests use made-up data only.
   in the sheet are sent there after each refresh, and once a day the two are compared
   cell by cell. Once the database has proven itself it can take the lead: the app then
   saves there and works without Google, and keeps the sheet up to date from it
-  ([how that goes](docs/DEPLOY-CLOUDFLARE.md#when-the-database-takes-over)).
+  ([how that goes](docs/DEPLOY-CLOUDFLARE.md#when-the-database-takes-over)). The program
+  that fetches Oura and FatSecret writes in both as well, with
+  [a key of its own](docs/DEPLOY-CLOUDFLARE.md#healthsyncs-own-key).
 - **Layouts**: phone (bottom tabs), Fold open / tablet portrait (side rail, Log
   beside Today), tablet landscape and desktop (topic list, full tables).
 

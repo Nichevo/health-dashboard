@@ -1,8 +1,9 @@
 import type { Backups } from '../../server/backup';
 import type { DeviceCheck } from '../../server/database';
+import type { FeedNote } from '../../server/feed';
 import type { Overview } from '../../server/overview';
 import { daysBetween, formatShort, type IsoDate } from '../data/dates';
-import { keptUp } from './status';
+import { FEED_DAYS, keptUp } from './status';
 
 // What has to be so before your own database can take over from the sheet.
 
@@ -23,12 +24,22 @@ export interface Gate {
 const count = (n: number, what: string) => `${n.toLocaleString('en-NZ')} ${what}${n === 1 ? '' : 's'}`;
 const names = (devices: DeviceCheck[]) => devices.map((d) => d.name).join(', ');
 
+/** Whether healthsync puts what it fetches in the database, and finds it there again the next time. */
+function feeds(h: FeedNote | null, today: IsoDate): Pick<Gate, 'ok' | 'how'> {
+  if (!h) return { ok: false, how: 'Connect healthsync first' };
+  const ago = daysBetween(h.before?.day ?? h.day, today);
+  if (ago > FEED_DAYS) return { ok: false, how: `Last looked at ${count(ago, 'day')} ago` };
+  if (!h.before) return { ok: false, how: 'Connected. Compared from its next run on' };
+  const { rows, other, day } = h.before;
+  return other ? { ok: false, how: `Something else in ${count(other, 'row')} on ${formatShort(day)}` } : { ok: true, how: `${count(rows, 'row')}, the same since ${formatShort(h.since ?? day)}` };
+}
+
 /**
  * All of them have to be ok. `waiting` are the tabs that no copy has reached
  * yet, `yours` is the day you said that the Data page does for you what the
  * sheet did, and `me` is the device this is asked on.
  */
-export function gates(o: Pick<Overview, 'checks' | 'sums' | 'devices'> & { backups: Backups }, waiting: string[] | undefined, yours: IsoDate | null, today: IsoDate, me: string): Gate[] {
+export function gates(o: Pick<Overview, 'checks' | 'sums' | 'devices' | 'healthsync'> & { backups: Backups }, waiting: string[] | undefined, yours: IsoDate | null, today: IsoDate, me: string): Gate[] {
   const lately = (day: IsoDate | undefined) => !!day && daysBetween(day, today) <= LATELY;
   const k = keptUp(o.checks);
   const { sums, devices, backups: { on, last } } = o;
@@ -51,8 +62,8 @@ export function gates(o: Pick<Overview, 'checks' | 'sums' | 'devices'> & { backu
       key: 'backup', label: 'A backup in Dropbox from the last week', ok: on && age != null && age <= 7, href: '#/setup',
       how: !on ? 'Connect Dropbox in Settings first' : age == null ? 'None yet' : age === 0 ? 'Last one today' : `Last one ${count(age, 'day')} ago`,
     },
-    { key: 'feeds', label: 'Oura and FatSecret go straight to it', ok: false, how: 'Comes with the next step' },
-    { key: 'phone', label: 'The widgets and reminders on your phone use it', ok: false, how: 'Comes with the step after that' },
+    { key: 'feeds', label: 'Oura and FatSecret go straight to it', ...feeds(o.healthsync, today) },
+    { key: 'phone', label: 'The widgets and reminders on your phone use it', ok: false, how: 'Comes with the next step' },
     { key: 'yours', label: 'Fixing a past day on the Data page is as easy as in the sheet', ok: !!yours, how: yours ? `You said so on ${formatShort(yours)}` : 'Only you can tell' },
   ];
 }

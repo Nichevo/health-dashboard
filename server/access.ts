@@ -36,24 +36,25 @@ async function teamKeys(team: string, fresh: boolean): Promise<Key[]> {
   }
 }
 
-/** Who came through the Access login, and when that login runs out (seconds since 1970). */
-export interface AccessSession { who: string; until: number }
+interface Claims { aud?: string | string[]; exp?: number; iss?: string; sub?: string; email?: string; common_name?: string }
 
 /**
- * The verified Access identity (its stable subject id) and login end, or null.
- * Needs both settings. Throws AccessUnavailable when the keys can't be read.
+ * What Access says about who sent this request, or null when that isn't signed by
+ * it, meant for this site and still good. Needs both settings. Throws
+ * AccessUnavailable when the keys can't be read.
  */
-export async function accessSession(request: Request, env: AccessEnv): Promise<AccessSession | null> {
+async function claims(request: Request, env: AccessEnv): Promise<(Claims & { exp: number }) | null> {
   const token = request.headers.get('cf-access-jwt-assertion');
   if (!token || !env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) return null;
   try {
     const [h, p, sig] = token.split('.');
     const header = JSON.parse(new TextDecoder().decode(b64urlBytes(h))) as { kid?: string; alg?: string };
-    const payload = JSON.parse(new TextDecoder().decode(b64urlBytes(p))) as { aud?: string | string[]; exp?: number; iss?: string; sub?: string; email?: string };
+    const payload = JSON.parse(new TextDecoder().decode(b64urlBytes(p))) as Claims;
     if (header.alg !== 'RS256') return null;
     const auds = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
     if (!auds.includes(env.ACCESS_AUD)) return null;
-    if (!payload.exp || payload.exp * 1000 < Date.now()) return null;
+    const { exp } = payload;
+    if (!exp || exp * 1000 < Date.now()) return null;
     if (payload.iss !== `https://${env.ACCESS_TEAM_DOMAIN}`) return null;
     const verify = async (keys: Key[]) => {
       const jwk = keys.find((k) => k.kid === header.kid);
@@ -63,33 +64,53 @@ export async function accessSession(request: Request, env: AccessEnv): Promise<A
     };
     // Cloudflare changes its keys now and then: read them again before saying no.
     const ok = (await verify(await teamKeys(env.ACCESS_TEAM_DOMAIN, false))) || (await verify(await teamKeys(env.ACCESS_TEAM_DOMAIN, true)));
-    const who = payload.sub || payload.email;
-    return ok && who ? { who, until: payload.exp } : null;
+    return ok ? { ...payload, exp } : null;
   } catch (e) {
     if (e instanceof AccessUnavailable) throw e;
     return null;
   }
 }
 
+/** Who came through the Access login, and when that login runs out (seconds since 1970). */
+export interface AccessSession { who: string; until: number }
+
+/** The person's verified Access identity (its stable subject id) and login end, or null. */
+export async function accessSession(request: Request, env: AccessEnv): Promise<AccessSession | null> {
+  const c = await claims(request, env);
+  const who = c?.sub || c?.email;
+  return c && who ? { who, until: c.exp } : null;
+}
+
+/** The id of the service token the request came in with, or null. That's a key for a program: it has no person behind it. */
+async function accessKey(request: Request, env: AccessEnv): Promise<string | null> {
+  const c = await claims(request, env);
+  return c?.common_name && !c.sub && !c.email ? c.common_name : null;
+}
+
 /**
- * Lets a request in, or gives the answer that turns it away. It has to come
- * from the dashboard's own pages, by someone with a verified Access login.
+ * Lets a request in, or gives the answer that turns it away. `known` finds out
+ * who it's from. Another site can't make your browser send one: it would have to
+ * add this header, and these functions never approve that.
  */
-export async function admit(request: Request, env: AccessEnv): Promise<AccessSession | Response> {
+async function letIn<T>(request: Request, env: AccessEnv, known: (request: Request, env: AccessEnv) => Promise<T | null>): Promise<T | Response> {
   const no = (status: number, body: Record<string, string>) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
-  // Same-origin only: the page sends this header, which another site can't
-  // add without a preflight that these functions never approve.
   const origin = request.headers.get('origin');
   if (request.headers.get('x-hd') !== '1' || (origin && origin !== new URL(request.url).origin)) return no(403, { error: 'forbidden' });
   try {
-    return (await accessSession(request, env)) ?? no(403, { error: 'access' });
+    return (await known(request, env)) ?? no(403, { error: 'access' });
   } catch (e) {
     // The login couldn't be checked just now: a passing problem, not a refusal.
     if (e instanceof AccessUnavailable) return no(503, { error: 'try_again', message: 'Could not check the dashboard login. Try again in a minute.' });
     throw e;
   }
 }
+
+/** For the dashboard's own pages: someone with a verified Access login. A key doesn't get in here. */
+export const admit = (request: Request, env: AccessEnv): Promise<AccessSession | Response> => letIn(request, env, accessSession);
+
+/** For a program with a key of its own, such as healthsync. Gives the id of that key. */
+export const admitKey = (request: Request, env: AccessEnv): Promise<string | Response> => letIn(request, env, accessKey);
 
 /**
  * True when the request came through Access. Without the two settings it only

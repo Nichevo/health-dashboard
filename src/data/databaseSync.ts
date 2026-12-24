@@ -17,6 +17,7 @@ import { SheetsError, batchGet, tab as quoted } from '../google/sheets';
 import { AllowanceUsed, FRESH_MS, NotSetUp, allowanceResets, inTurn, readOverview, run, sameRow, sendRows, tidyRow, type Cell, type Compared, type Overview, type Row, type Rows, type Step, type TabResult, type TabState } from './database';
 import { doneOn, onceADay, waitsForWifi } from './daily';
 import { rowDate, todayIso, type IsoDate } from './dates';
+import { sameValue } from './entered';
 import { columnLetter } from './headers';
 import { databaseLeads } from './leads';
 import type { TabCopy } from './snapshot';
@@ -198,10 +199,12 @@ export function missedRows(c: Compared, copy: TabCopy | undefined, noted: Pick<N
   const since = noted?.since[c.name];
   if (!copy || !since || !c.copiedAt || since > Date.parse(c.copiedAt)) return null;
   const part = (row: unknown[] | undefined) => tidyRow((row ?? []).slice(0, copy.columns));
+  // healthsync adds up some things itself (server/feed.ts), and then the last digits can be others than the sheet's.
+  const alike = (a: Row, b: Row) => a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
   const rows = [...c.diff.changed, ...c.diff.gone].sort((a, b) => a - b).filter((n) => {
     if (n > copy.lastRow || noted!.unsent[c.name]?.[n]) return false;
     const now = part(c.sheet.get(n));
-    return sameRow(now, part(copy.rows[n - 1])) && !sameRow(now, part(c.database.get(n)));
+    return sameRow(now, part(copy.rows[n - 1])) && !alike(now, part(c.database.get(n)));
   });
   const cells = rows.slice(0, MOST_CELLS).flatMap((n) => cellsOff(c.sheet, n, c.sheet.get(n) ?? [], c.database.get(n) ?? [], copy.columns));
   return { missed: rows.length, cells: cells.slice(0, MOST_CELLS) };

@@ -7,6 +7,7 @@ import { firstMonths, fromHistory } from './journeys';
 import { retestsDue } from './testKinds';
 import type { Backups } from '../../server/backup';
 import type { SumsCheck } from '../../server/database';
+import type { FeedNote } from '../../server/feed';
 import type { Leads } from '../../server/leads';
 import type { DayCheck, Overview } from '../../server/overview';
 import { BULK, FREE, type Usage } from '../../server/limits';
@@ -150,6 +151,22 @@ export function sheetRow({ inSheet, apart }: Pick<Overview, 'inSheet' | 'apart'>
   if (behind >= BEHIND_DAYS) return { ...base, level: behind >= 7 ? 'late' : 'due', value: `${behind} days behind`, sub: 'open it on a device that is signed in to Google' };
   const taken = (apart?.taken ?? []).reduce((n, t) => n + t.more, 0);
   return { ...base, level: 'ok', value: inSheet?.waiting ? 'Nearly up to date' : 'Up to date', sub: taken ? `${plural(taken, 'new cell')} brought across from it on ${formatShort(apart!.day)}` : undefined };
+}
+
+/** Days that healthsync can go without a run: the computer it's on can be off for a while, and it catches up by itself. */
+export const FEED_DAYS = 7;
+
+/** How the last run of healthsync went, once that comes here itself. */
+export function feedRows(h: FeedNote | null, today: IsoDate): StatusRow[] {
+  if (!h) return [];
+  const age = Math.max(0, daysBetween(h.day, today));
+  const ran = age === 0 ? 'Today' : age === 1 ? 'Yesterday' : `${age} days ago`;
+  const failed = h.how === 'failed';
+  const said = [failed && ran.toLowerCase(), h.how !== 'ok' && h.notes[0], h.waiting && `${plural(h.waiting, 'day')} of food still to come`];
+  return [{
+    key: 'healthsync', label: 'Oura and FatSecret', href: '#/setup/database', how: 'healthsync on your computer · every morning that it is on',
+    level: failed ? 'late' : h.how === 'warning' || age > FEED_DAYS ? 'due' : 'ok', value: failed ? 'Failed' : ran, sub: said.filter(Boolean).join(' · ') || undefined,
+  }];
 }
 
 /** The daily backup of your own database. It isn't urgent, so it only speaks up after a week without one. */

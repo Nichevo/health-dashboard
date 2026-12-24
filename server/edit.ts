@@ -9,10 +9,13 @@
 //   nothing is written and it looks again.
 // - Each save has an id, which is kept for a while. The same save once more
 //   isn't written twice: it gets the answer of the first time.
+//
+// healthsync saves this way as well, also while the sheet still leads
+// (server/feed.ts). A save says which of the two it goes by.
 
 import { rowDate } from '../src/data/dates';
 import { addUse, isTaken, logLine, rowStatements, trimLog, type D1, type D1Result, type D1Statement, type RowIn, type Was } from './database';
-import { OtherLeads, askLeads, leadsFrom } from './leads';
+import { OtherLeads, askLeads, leadsFrom, type Leads } from './leads';
 
 type Cell = string | number | boolean;
 /** What goes in some cells next to each other. null leaves a cell as it is. */
@@ -57,16 +60,17 @@ const lastRow = (db: D1, e: Extract<Edit, { do: 'add' }>): D1Statement => (e.las
   ? db.prepare(`SELECT row_no FROM sheet_rows WHERE tab = ?1 ORDER BY row_no DESC LIMIT 1`).bind(e.tab)
   : db.prepare(`SELECT MAX(row_no) AS row_no FROM sheet_rows AS s WHERE tab = ?1 AND EXISTS (SELECT 1 FROM json_each(s.cells) WHERE key BETWEEN ?2 AND ?3 AND value <> '')`).bind(e.tab, e.first, e.last));
 
-async function tryOnce(db: D1, id: string, edits: Edit[]): Promise<Edited> {
+async function tryOnce(db: D1, id: string, edits: Edit[], by: Leads): Promise<Edited> {
   const adds = edits.filter((e): e is Extract<Edit, { do: 'add' }> => e.do === 'add');
-  const [leads, before, newest, tabs, ...lasts] = await db.batch([
+  const [lead, before, newest, tabs, ...lasts] = await db.batch([
     askLeads(db),
     db.prepare(`SELECT answer FROM edits WHERE id = ?1`).bind(id),
     db.prepare(`SELECT no FROM log ORDER BY no DESC LIMIT 1`),
     db.prepare(`SELECT name FROM tabs`),
     ...adds.map((e) => lastRow(db, e)),
   ]);
-  if (leadsFrom(leads.results) !== 'database') throw new OtherLeads('sheet');
+  const leads = leadsFrom(lead.results);
+  if (leads !== by) throw new OtherLeads(leads);
   if (before.results[0]) return JSON.parse(String(before.results[0].answer)) as Edited;
 
   const known = new Set(tabs.results.map((t) => String(t.name)));
@@ -136,11 +140,11 @@ async function tryOnce(db: D1, id: string, edits: Edit[]): Promise<Edited> {
   return answer;
 }
 
-/** Does all of it, or nothing. */
-export async function edit(db: D1, id: string, edits: Edit[]): Promise<Edited> {
+/** Does all of it, or nothing. Refused when another one leads than the save goes by. */
+export async function edit(db: D1, id: string, edits: Edit[], by: Leads = 'database'): Promise<Edited> {
   for (let tries = 1; ; tries++) {
     try {
-      return await tryOnce(db, id, edits);
+      return await tryOnce(db, id, edits, by);
     } catch (e) {
       if (tries >= TRIES || !isTaken(e)) throw e;
     }

@@ -110,10 +110,11 @@ database yourself (see below). Until then nothing here changes the sheet, and th
 app only reads from the database to check that it would show the same.
 
 How it stays private:
-- Only the site's server function (`functions/api/data/[action].ts`) can reach
-  the database, and it refuses every request without a verified Cloudflare
-  Access login. `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` (section 5, step 3) are
-  required for it.
+- Only two of the site's server functions can reach the database. The one for the
+  app (`functions/api/data/[action].ts`) refuses every request without a verified
+  Cloudflare Access login. The one for healthsync (`functions/api/feed/[action].ts`)
+  only takes a key that you made for it, see below. `ACCESS_TEAM_DOMAIN` and
+  `ACCESS_AUD` (section 5, step 3) are required for both.
 - The data is encrypted in storage with keys that Cloudflare holds.
 
 Steps:
@@ -156,6 +157,42 @@ rest of the app is unaffected.
   wrong all the same. It is put right, and the Status page and the database page
   say how many rows there were and show some of them. Two weeks without a miss is
   the test for relying on the database.
+
+### healthsync's own key
+
+healthsync is the program that fetches Oura and FatSecret, in a repository of its own.
+Until it's connected, its rows only get here by way of the sheet. The database can't take
+the lead before that.
+
+It has no login, so it gets a key: a service token of Cloudflare Access. That key opens
+a door of its own (`functions/api/feed/[action].ts`, `server/feed.ts`), with this behind it:
+- the ten tabs that healthsync fills in, to read and to write
+- a day's calories, carbs, fat and protein in Tracking, to write only
+- the names of the other tabs, and which of the two leads
+
+The app's own functions refuse the key, and your login doesn't open healthsync's door.
+
+Steps:
+1. **Zero Trust → Access controls → Service credentials → Service Tokens → Create
+   Service Token.** Name it `healthsync`, choose how long it lasts, and select
+   **Generate token**. Leave that page open: it shows the Client Secret only once.
+2. In another tab, **Zero Trust → Access controls → Applications**, open the menu of the
+   dashboard (the one with your own domain) and select **Edit**. Under **Access policies**
+   create a new policy: name `healthsync`, action **Service Auth**, Include → **Service
+   Token** → `healthsync`. Save the policy, and then the application. The policy for you
+   stays as it is.
+3. On the computer with healthsync, double-click `update.bat` and then
+   `connect_database.bat`. It asks for the address of the dashboard, the Client ID and
+   the Client Secret, tries them, and fills the database for the first time.
+
+From then on:
+- **While the sheet leads**, healthsync writes there first and then the same in the
+  database, in the same places. **Once the database leads**, it only writes there.
+- **How each run went** shows on the Status page and on the database page. Before a run,
+  healthsync looks whether the database still holds what it sent the last time. Cells
+  that hold something else are counted, and a few of them are shown.
+- **The key runs out** after the time you chose. **Refresh**, on the page of step 1, gives it
+  the same time again, and the key itself stays the same. Delete it there to shut the door.
 
 ### When the database takes over
 

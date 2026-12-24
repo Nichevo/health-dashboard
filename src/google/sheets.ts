@@ -213,6 +213,8 @@ export interface OwnCell {
 }
 
 interface CellValue { numberValue?: number; stringValue?: string; boolValue?: boolean; formulaValue?: string; errorValue?: { type?: string } }
+/** A day that is written as a formula, as healthsync does it. The sheet doesn't work anything out there. */
+const JUST_A_DAY = /^=DATE\(\d+,\s*\d+,\s*\d+\)$/i;
 const plainValue = (v: CellValue | undefined) => v?.numberValue ?? v?.stringValue ?? (v?.boolValue != null ? String(v.boolValue).toUpperCase() : v?.errorValue ? `#${v.errorValue.type ?? 'ERROR'}` : null);
 
 /**
@@ -228,9 +230,10 @@ export async function ownCells(id: string, ranges: string[]): Promise<OwnCell[][
   );
   const data = r.sheets?.[0]?.data ?? [];
   return ranges.map((_, i) => (data[i]?.rowData ?? []).map((row) => (row.values ?? []).map((c): OwnCell => {
-    const auto = c.userEnteredValue?.formulaValue != null ? 'formula' : !c.userEnteredValue && c.effectiveValue ? 'filled' : undefined;
+    const formula = c.userEnteredValue?.formulaValue;
+    const auto = formula != null && !JUST_A_DAY.test(formula) ? 'formula' : !c.userEnteredValue && c.effectiveValue ? 'filled' : undefined;
     const format = c.effectiveFormat?.numberFormat?.type;
-    return { v: plainValue(auto ? c.effectiveValue : c.userEnteredValue), ...(auto ? { auto } : {}), ...(format ? { format } : {}) };
+    return { v: plainValue(auto || formula != null ? c.effectiveValue : c.userEnteredValue), ...(auto ? { auto } : {}), ...(format ? { format } : {}) };
   })));
 }
 

@@ -10,13 +10,21 @@ const SITE = 'https://health.example.com';
 const b64url = (b: Uint8Array | string) =>
   btoa(String.fromCharCode(...(typeof b === 'string' ? new TextEncoder().encode(b) : b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
+/** What Access says about someone who logged in, and about a program that came in with a key (a service token). */
+const PERSON = { sub: 'user-1', email: 'someone@example.com' };
+const KEY = { sub: '', common_name: 'made-up.access' };
+
+/** Cloudflare Access: something to sign with, a login (`jwt`) and a key (`key`). */
 export async function accessSetup(aud = AUD) {
   const pair = (await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
   const jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1' };
   const head = b64url(JSON.stringify({ alg: 'RS256', kid: 'k1' }));
-  const body = b64url(JSON.stringify({ aud: [aud], exp: Math.floor(Date.now() / 1000) + 7_200, iss: `https://${TEAM}`, sub: 'user-1' }));
-  const sig = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, new TextEncoder().encode(`${head}.${body}`)));
-  return { jwt: `${head}.${body}.${b64url(sig)}`, jwk };
+  const signed = async (who: object) => {
+    const body = b64url(JSON.stringify({ aud: [aud], exp: Math.floor(Date.now() / 1000) + 7_200, iss: `https://${TEAM}`, ...who }));
+    const sig = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, new TextEncoder().encode(`${head}.${body}`)));
+    return `${head}.${body}.${b64url(sig)}`;
+  };
+  return { jwt: await signed(PERSON), key: await signed(KEY), jwk };
 }
 
 export type Sheet = Record<string, unknown[][]>;
@@ -50,16 +58,20 @@ function google(sheet: Sheet, url: string): Response {
  * `asked` the ranges in each request to Google.
  */
 export async function world(sheet: Sheet = {}, elsewhere?: (url: string, init?: RequestInit) => Promise<Response> | null) {
-  const { onRequestPost } = await import('../functions/api/data/[action]');
+  const [data, feed] = [await import('../functions/api/data/[action]'), await import('../functions/api/feed/[action]')];
   const d1 = fakeD1();
-  const { jwt, jwk } = await accessSetup();
+  const { jwt, key, jwk } = await accessSetup();
   const env = { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, HEALTH_DB: d1.db };
   const calls: string[] = [];
   const asked: string[][] = [];
-  const door = (action: string, body: unknown, o: { jwt?: string | null; headers?: Record<string, string>; env?: object } = {}) => {
-    const headers: Record<string, string> = { 'x-hd': '1', origin: SITE, ...(o.jwt === null ? {} : { 'cf-access-jwt-assertion': o.jwt ?? jwt }), ...o.headers };
-    return onRequestPost({ request: new Request(`${SITE}/api/data/${action}`, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) }), env: (o.env ?? env) as typeof env, params: { action } });
+  interface Coming { jwt?: string | null; headers?: Record<string, string>; env?: object }
+  const at = ({ onRequestPost }: typeof data, path: string, own: Record<string, string>) => (action: string, body: unknown, o: Coming = {}) => {
+    const headers: Record<string, string> = { 'x-hd': '1', ...own, ...(o.jwt === null ? { 'cf-access-jwt-assertion': '' } : o.jwt ? { 'cf-access-jwt-assertion': o.jwt } : {}), ...o.headers };
+    return onRequestPost({ request: new Request(`${SITE}${path}${action}`, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) }), env: (o.env ?? env) as typeof env, params: { action } });
   };
+  /** The app's door, and healthsync's. */
+  const door = at(data, '/api/data/', { origin: SITE, 'cf-access-jwt-assertion': jwt });
+  const feedDoor = at(feed, '/api/feed/', { 'cf-access-jwt-assertion': key });
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const u = String(url);
     if (u.startsWith('/api/data/')) {
@@ -75,7 +87,7 @@ export async function world(sheet: Sheet = {}, elsewhere?: (url: string, init?: 
     if (other) return other;
     throw new Error(`Unexpected request to ${u}`);
   });
-  return { door, d1, calls, asked, env };
+  return { door, feedDoor, d1, calls, asked, env, jwt, key };
 }
 
 /** This device's storage, signed in to Google. */

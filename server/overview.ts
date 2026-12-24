@@ -2,6 +2,7 @@
 // it, what it uses, and how it compares with the sheet.
 
 import { DEVICE, isDevice, utcDay, type D1, type DayUsage, type DeviceCheck, type Found, type MissedCell, type SumsCheck, type TabState } from './database';
+import { FEED, type FeedNote } from './feed';
 import { inSheetFrom, leadsFrom, type Apart, type InSheet, type Leads } from './leads';
 import type { Usage } from './limits';
 
@@ -29,13 +30,15 @@ export interface Overview {
   inSheet: (InSheet & { waiting: string | null }) | null;
   /** What the sheet had differently the last time the two were compared. Null when the database hasn't led yet. */
   apart: Apart | null;
+  /** The last run of healthsync, which fetches Oura and FatSecret. Null when that doesn't come here yet. */
+  healthsync: FeedNote | null;
 }
 
 export async function overview(db: D1): Promise<Overview> {
   const [tabs, used, facts, checks, waiting] = await db.batch([
     db.prepare(`SELECT name, row_count AS rows, copied_at AS copiedAt, checked_at AS checkedAt, differences FROM tabs ORDER BY position, name`),
     db.prepare(`SELECT day, rows_read AS read, rows_written AS written FROM usage ORDER BY day DESC LIMIT 30`),
-    db.prepare(`SELECT name, value FROM facts WHERE name IN ('sheet', 'sums', 'leads', 'in sheet', 'apart') OR (${isDevice})`),
+    db.prepare(`SELECT name, value FROM facts WHERE name IN ('sheet', 'sums', 'leads', 'in sheet', 'apart', '${FEED}') OR (${isDevice})`),
     db.prepare(`SELECT day, tabs FROM checks ORDER BY day DESC LIMIT 30`),
     // A mark starts with the number of its line.
     db.prepare(`SELECT at FROM log WHERE no > (SELECT CAST(value ->> '$.mark' AS INTEGER) FROM facts WHERE name = 'in sheet') ORDER BY no LIMIT 1`),
@@ -57,6 +60,7 @@ export async function overview(db: D1): Promise<Overview> {
     leads: leadsFrom(known),
     inSheet: inSheet && { ...inSheet, waiting: (waiting.results[0]?.at as string | undefined) ?? null },
     apart: JSON.parse(fact('apart') ?? 'null') as Apart | null,
+    healthsync: JSON.parse(fact(FEED) ?? 'null') as FeedNote | null,
   };
 }
 

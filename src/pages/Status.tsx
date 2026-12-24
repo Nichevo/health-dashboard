@@ -7,7 +7,7 @@ import { ROADMAP_COLUMNS } from '../data/roadmap';
 import { loginEnds } from '../google/auth';
 import { backupState } from '../data/dropbox';
 import { databaseLeads } from '../data/leads';
-import { backupRow, buildStatus, databaseBackupRow, databaseMatchRow, databaseRows, loginRows, sheetRow, sumsRows, type Level, type StatusRow } from '../calc/status';
+import { backupRow, buildStatus, databaseBackupRow, databaseMatchRow, databaseRows, feedRows, loginRows, sheetRow, sumsRows, type Level, type StatusRow } from '../calc/status';
 
 const LEVEL_LABEL: Record<Level, string> = { ok: 'Fine', due: 'Due', late: 'Behind', info: 'Note' };
 
@@ -109,7 +109,7 @@ function DatabaseUse() {
           const waiting = signedIn && config.healthSheetId ? await stillToCopy(config.healthSheetId, o.tabs).catch(() => []) : [];
           return [databaseMatchRow(o.checks, todayIso(), waiting.length), ...sumsRows(o.sums)];
         };
-        show([...await together(), databaseBackupRow(o.backups, todayIso()), ...databaseRows(o, new Date(), resetTime())]);
+        show([...await together(), ...feedRows(o.healthsync, todayIso()), databaseBackupRow(o.backups, todayIso()), ...databaseRows(o, new Date(), resetTime())]);
       },
       (e) => { if (e instanceof AllowanceUsed) show(databaseRows(databaseLeads() ? 'database' : 'sheet', new Date(), resetTime())); },
     );

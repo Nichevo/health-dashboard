@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { DeviceCheck, SumsCheck } from '../server/database';
+import type { FeedNote } from '../server/feed';
 import type { TabApart } from '../server/leads';
 import type { DayCheck } from '../server/overview';
-import { sheetRow } from '../src/calc/status';
+import { feedRows, sheetRow } from '../src/calc/status';
 import { gates, type Gate } from '../src/calc/takeOver';
 import { addDays } from '../src/data/dates';
 
 // When the dashboard's own database can take over from the sheet, and what the
-// Status page says about the sheet after that. All data is made up.
+// Status page says about the sheet after that, and about healthsync. All data is
+// made up.
 
 const TODAY = '2026-03-12';
 const day = (back: number) => addDays(TODAY, -back);
@@ -16,7 +18,8 @@ const day = (back: number) => addDays(TODAY, -back);
 const checks = (days: number, missed: Record<number, number> = {}): DayCheck[] => Array.from({ length: days + 1 }, (_, back) => ({ day: day(back), missed: back === days ? null : missed[back] ?? 0, cells: [] }));
 const device = (more: Partial<DeviceCheck> = {}): DeviceCheck => ({ id: 'a', name: 'Android phone', built: 'then', follows: true, day: TODAY, since: day(3), rows: 10, asked: 1, other: 0, examples: [], entered: { cells: 0, other: 0, examples: [] }, ...more });
 const sums = (more: Partial<SumsCheck> = {}): SumsCheck => ({ day: TODAY, since: day(3), cells: 1200, own: 2, other: 0, examples: [], ...more });
-const all = () => ({ checks: checks(15), sums: sums() as SumsCheck | null, devices: [device()], backups: { on: true, last: { day: day(2), at: 'then', file: 'made-up', rows: 10, bytes: 10 }, error: null } });
+const feed = (more: Partial<FeedNote> = {}): FeedNote => ({ day: TODAY, how: 'ok', notes: [], before: { day: TODAY, rows: 2400, other: 0, examples: [] }, waiting: 0, at: 'then', since: day(4), ...more });
+const all = () => ({ checks: checks(15), sums: sums() as SumsCheck | null, healthsync: feed() as FeedNote | null, devices: [device()], backups: { on: true, last: { day: day(2), at: 'then', file: 'made-up', rows: 10, bytes: 10 }, error: null } });
 type All = ReturnType<typeof all>;
 
 const look = (change: (o: All) => void = () => {}, waiting: string[] | undefined = [], yours: string | null = day(1)) => {
@@ -28,9 +31,9 @@ const look = (change: (o: All) => void = () => {}, waiting: string[] | undefined
 describe('when the database can take over', () => {
   it('has to be proven, on every count', () => {
     const g = look();
-    // The last two come with steps that aren't there yet.
-    expect(Object.values(g).filter((x) => !x.ok).map((x) => x.key)).toEqual(['feeds', 'phone']);
-    expect([g.kept.how, g.sums.how, g.devices.how, g.backup.how, g.yours.how]).toEqual(['14 days so far, since 26 Feb', '1,200 cells, the same since 9 Mar', 'Android phone', 'Last one 2 days ago', 'You said so on 11 Mar']);
+    // That comes with a step that isn't there yet.
+    expect(Object.values(g).filter((x) => !x.ok).map((x) => x.key)).toEqual(['phone']);
+    expect([g.kept.how, g.sums.how, g.devices.how, g.backup.how, g.feeds.how, g.yours.how]).toEqual(['14 days so far, since 26 Feb', '1,200 cells, the same since 9 Mar', 'Android phone', 'Last one 2 days ago', '2,400 rows, the same since 8 Mar', 'You said so on 11 Mar']);
   });
 
   it('counts the days since something was missed', () => {
@@ -60,6 +63,17 @@ describe('when the database can take over', () => {
     expect(look((o) => { o.devices.push({ ...old, id: 'this-one' }); }).devices).toMatchObject({ ok: true, how: 'Android phone, iPad' });
   });
 
+  it('needs healthsync to put what it fetches in here', () => {
+    const feeds = (healthsync: FeedNote | null) => { const { ok, how } = look((o) => { o.healthsync = healthsync; }).feeds; return [ok, how]; };
+    expect(feeds(null)).toEqual([false, 'Connect healthsync first']);
+    expect(feeds(feed({ before: null, since: null }))).toEqual([false, 'Connected. Compared from its next run on']);
+    expect(feeds(feed({ before: { day: day(1), rows: 2400, other: 1, examples: [] }, since: null }))).toEqual([false, 'Something else in 1 row on 11 Mar']);
+    // Its computer can be off for a week. A run that failed says nothing about what's here.
+    expect(feeds(feed({ day: day(7), how: 'failed', before: { day: day(7), rows: 2400, other: 0, examples: [] }, since: day(9) }))).toEqual([true, '2,400 rows, the same since 3 Mar']);
+    expect(feeds(feed({ day: day(8), before: { day: day(8), rows: 2400, other: 0, examples: [] } }))).toEqual([false, 'Last looked at 8 days ago']);
+    expect(feeds(feed({ before: { day: day(8), rows: 2400, other: 0, examples: [] } }))[0]).toBe(false);
+  });
+
   it('needs a backup, and you', () => {
     expect(look((o) => { o.backups.on = false; }).backup).toMatchObject({ ok: false, how: 'Connect Dropbox in Settings first' });
     expect(look((o) => { o.backups.last.day = day(8); }).backup).toMatchObject({ ok: false, how: 'Last one 8 days ago' });
@@ -87,5 +101,24 @@ describe('the sheet on the Status page, once the database leads', () => {
     expect(row(hoursAgo(50))).toMatchObject({ level: 'due', value: '2 days behind' });
     expect(row(hoursAgo(200)).level).toBe('late');
     expect(row(hoursAgo(50), { apart: [apart('Pantry', { other: 1 })] })).toMatchObject({ level: 'due', value: 'Not the same', sub: 'choose which is right: Pantry' });
+  });
+});
+
+describe('healthsync on the Status page', () => {
+  const row = (more: Partial<FeedNote> = {}) => feedRows(feed(more), TODAY)[0];
+
+  it('is there once it comes here itself', () => {
+    expect(feedRows(null, TODAY)).toEqual([]);
+    expect(row()).toMatchObject({ level: 'ok', value: 'Today', sub: undefined });
+    expect(row({ day: day(1), waiting: 1 })).toMatchObject({ level: 'ok', value: 'Yesterday', sub: '1 day of food still to come' });
+  });
+
+  it('speaks up when something is wrong, but not because its computer was off for a few days', () => {
+    expect(row({ day: day(7) })).toMatchObject({ level: 'ok', value: '7 days ago' });
+    expect(row({ day: day(8) })).toMatchObject({ level: 'due', value: '8 days ago' });
+    expect(row({ how: 'warning', notes: ['Oura was busy', 'and more'], waiting: 12 })).toMatchObject({ level: 'due', value: 'Today', sub: 'Oura was busy · 12 days of food still to come' });
+    expect(row({ day: day(1), how: 'failed', notes: ['Oura wants you to log in'] })).toMatchObject({ level: 'late', value: 'Failed', sub: 'yesterday · Oura wants you to log in' });
+    // What it notes when all went well isn't for this page.
+    expect(row({ notes: ['1 tab was made'] }).sub).toBeUndefined();
   });
 });

@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'healthsync',
+    date: '2026-12-24',
+    title: 'Oura and FatSecret straight into your own database',
+    text: 'The program on your computer that fetches these can now put them in your sheet and in your own database. Once it\'s connected, Status shows how its last run went and how many days of food are still to come.',
+    href: '#/setup/database',
+    link: 'Open your own database',
+  },
+  {
     id: 'database-leads',
     date: '2026-12-24',
     title: 'When your own database can take over',
