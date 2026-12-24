@@ -38,9 +38,6 @@ export function listDays(dates: IsoDate[], today: IsoDate): (IsoDate | Gap)[] {
   return out;
 }
 
-/** "Thu 17 Dec", with the year when it's another one. */
-export const dayName = (day: IsoDate, today: IsoDate) => `${formatWithDay(day)}${day.slice(0, 4) === today.slice(0, 4) ? '' : ` ${day.slice(0, 4)}`}`;
-
 /** One cell to change, with the value it should hold. */
 export interface Put { day: IsoDate; c: DailyColumn; raw: Raw }
 
@@ -184,7 +181,7 @@ export function useDaily(model: Model) {
   /** What a cell of a change holds, for "See changes". */
   const say = (e: CellEdit, v: Raw) => {
     const c = cols.find((x) => x.column.name === e.column.name && x.column.group === e.column.group);
-    return isBlank(v) ? 'empty' : c ? sayCell(c, v) : show({ kind: e.as, places: 2 }, v, today);
+    return isBlank(v) ? 'empty' : c ? sayCell(c, v) : show({ kind: e.as, places: 2 }, v);
   };
   const newest = changes[changes.length - 1];
   // What Undo undoes: the last change of the past couple of hours that still stands. Older ones are under "See changes".

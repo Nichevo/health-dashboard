@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { addDays, isoToSerial, todayIso, type IsoDate } from '../src/data/dates';
+import { addDays, formatWithDay, isoToSerial, todayIso } from '../src/data/dates';
 import type { Change } from '../src/data/cells';
 import type { Snapshot } from '../src/data/snapshot';
 import { buildModel } from '../src/data/store';
@@ -10,7 +10,7 @@ import { buildModel } from '../src/data/store';
 const app = { changes: [] as Change[], changeCells: vi.fn(), saveSettings: vi.fn(async (_: Record<string, string>) => {}), toast: vi.fn() };
 vi.mock('../src/state', () => ({ useApp: () => app }));
 vi.mock('preact/hooks', async (real) => ({ ...(await real<object>()), useMemo: (f: () => unknown) => f() }));
-const { useDaily, listDays, isGap, dayName } = await import('../src/pages/useDaily');
+const { useDaily, listDays, isGap } = await import('../src/pages/useDaily');
 
 const today = todayIso();
 const day = (n: number) => addDays(today, -n);
@@ -43,7 +43,7 @@ const made = () => {
   const c = app.changeCells.mock.lastCall![0] as Pick<Change, 'kind' | 'what' | 'cells'>;
   return { kind: c.kind, what: c.what, cells: Object.fromEntries(c.cells.map((e) => [`${e.day === today ? 0 : Math.round((Date.parse(today) - Date.parse(e.day)) / 864e5)} ${e.column.name}`, [e.before, e.after]])) };
 };
-const label = (d: IsoDate) => dayName(d, d);
+const label = formatWithDay;
 
 describe('typing over a number', () => {
   it('changes that cell, and the BMI along with the weight', () => {
@@ -164,9 +164,5 @@ describe('the days on the Data page', () => {
   it('lists a month without rows day by day', () => {
     expect(listDays([addDays(end, -32), end], end).length).toBe(33);
     expect(listDays([addDays(end, -33), end], end).length).toBe(3);
-  });
-
-  it('names the year only when it is another one', () => {
-    expect([dayName('2026-12-17', end), dayName('2025-12-17', end)]).toEqual(['Thu 17 Dec', 'Wed 17 Dec 2025']);
   });
 });

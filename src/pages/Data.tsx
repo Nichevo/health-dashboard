@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { useApp } from '../state';
-import { formatWithDay, isIsoDate, todayIso, type IsoDate } from '../data/dates';
+import { formatWithDay, formatWithYear, isIsoDate, todayIso, type IsoDate } from '../data/dates';
 import type { Model } from '../data/store';
 import { tableGroups } from '../data/tables';
 import { StatusBar } from '../ui/StatusBar';
@@ -9,7 +9,7 @@ import { DataDay } from './DataDay';
 import { DataGrid, type Pasted } from './DataGrid';
 import { ChangeBar, ChangesPanel, FlagNote, MovePanel, PastePanel, ToLookAt } from './DataPanels';
 import { DataTable } from './DataTable';
-import { dayName, useDaily } from './useDaily';
+import { useDaily } from './useDaily';
 
 // The numbers you type yourself, a day at a time or many days at once, so a
 // day that was missed or mixed up is as easy to put right here as in the sheet.
@@ -74,7 +74,7 @@ function DailyNumbers({ model, date, pick }: { model: Model; date?: string; pick
   const one = view === 'day' ? day : ticked[0];
   const names = ticked.map((x) => formatWithDay(x)).join(' and ');
   const about = view === 'day' ? [day] : ticked;
-  const opens = panel === 'changes' ? <ChangesPanel log={d} about={about.length ? { name: about.map((x) => dayName(x, d.today)).join(' and '), has: (c) => c.cells.some((e) => about.includes(e.day)) } : undefined} close={() => setPanel(undefined)} />
+  const opens = panel === 'changes' ? <ChangesPanel log={d} about={about.length ? { name: about.map(formatWithYear).join(' and '), has: (c) => c.cells.some((e) => about.includes(e.day)) } : undefined} close={() => setPanel(undefined)} />
     : panel && one ? <MovePanel key={`${panel}${one}`} d={d} kind={panel} day={one} close={(to) => { setPanel(undefined); if (to) { setTicked([]); if (view === 'day') setDay(to); } }} /> : null;
 
   return (

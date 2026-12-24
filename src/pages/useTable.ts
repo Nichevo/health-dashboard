@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { asText, cellKey, isUndone, overlayOf, rowsOverlay, sameCell, undoOf, type CellEdit, type Change, type NewChange, type NewRow } from '../data/cells';
 import { bmiOf, dailyColumns, fractionAt, isBlank, pickedColumns, readTyped, refOf, sayPicked, valueOf, type DailyKind, type Raw, type Typed } from '../data/dailyNumbers';
-import { formatWithDay, isoToSerial, todayIso, type IsoDate } from '../data/dates';
+import { formatWithYear, isoToSerial, todayIso, type IsoDate } from '../data/dates';
 import { findColumn, parseColumnRef } from '../data/headers';
 import { readFrom, wholeTab } from '../data/snapshot';
 import type { Model } from '../data/store';
@@ -198,18 +198,18 @@ export function useTable(model: Model, id: string) {
   const cells = useRef(at);
   cells.current = at;
   const looks = columns.map((c) => `${c.index}${c.kind}`).join(' ');
-  const shown = useMemo(() => arrange(lines, (l, i) => cells.current(l, i), columns, view, today), [lines, looks, sort?.index, sort?.down, filters, search, search ? visible.map((c) => c.index).join() : '']);
+  const shown = useMemo(() => arrange(lines, (l, i) => cells.current(l, i), columns, view), [lines, looks, sort?.index, sort?.down, filters, search, search ? visible.map((c) => c.index).join() : '']);
   /** What a column holds, and how often, in the rows that the other filters let through. */
   const optionsOf = (c: TableColumn) => {
     const others = new Map([...filters].filter(([i]) => i !== c.index));
-    return valuesIn(c, arrange(lines, at, columns, { filters: others, search, within: visible }, today).map((l) => at(l, c.index)), today);
+    return valuesIn(c, arrange(lines, at, columns, { filters: others, search, within: visible }).map((l) => at(l, c.index)));
   };
   const sumsOf = (c: TableColumn) => (c.kind === 'number' || c.kind === 'percent' ? sumUp(shown.map((l) => valueIn(c, at(l, c.index)))) : undefined);
 
   // ---------- changing ----------
 
-  const text = (l: Line, c: TableColumn) => show(c, at(l, c.index), today);
-  const nameOf = (l: Line) => (l.day ? formatWithDay(l.day) : rowName(columns, (i) => at(l, i), today));
+  const text = (l: Line, c: TableColumn) => show(c, at(l, c.index));
+  const nameOf = (l: Line) => (l.day ? formatWithYear(l.day) : rowName(columns, (i) => at(l, i)));
   const auto = (l: Line, c: TableColumn) => !!facts[c.index]?.filled || worksOut(facts[c.index], l.row, isBlank(at(l, c.index)));
   /** A column the sheet fills in for the latest rows, so there's nothing for you to add there. */
   const automatic = (c: TableColumn) => { const l = [...lines].reverse().find((x) => x.row); return !!facts[c.index]?.filled || (!!l && auto(l, c)); };
@@ -257,7 +257,7 @@ export function useTable(model: Model, id: string) {
     const got = readCell(l, c, typed);
     if (!got.ok) return got;
     put('typed', `${nameOf(l)}: ${called(c)} ${got.raw == null ? 'cleared' : isBlank(at(l, c.index)) ? 'added' : 'changed'}`, [{ line: l, c, raw: got.raw }]);
-    return { ok: true, text: show(c, got.raw, today) };
+    return { ok: true, text: show(c, got.raw) };
   };
   const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
   const clear = (list: { line: Line; c: TableColumn }[]) => {
@@ -270,7 +270,7 @@ export function useTable(model: Model, id: string) {
     if (!seen || !list.length || tooMany(list.length, MOST_NEW)) return false;
     const was = list.map((x) => seen.names.map((_, i) => x.get(first + i) ?? null));
     const twins = lines.filter((l) => was[0].every((v, i) => sameCell(at(l, first + i), v))).length;
-    const one = rowName(columns, (i) => was[0][i - first], today);
+    const one = rowName(columns, (i) => was[0][i - first]);
     send({ kind: 'added', what: list.length === 1 ? `${one} added` : `${list.length} rows added`, cells: [], whole: 'in', rows: was.map((r, i) => ({ row: 0, was: r, ...(i ? {} : { twins }) })) });
     return true;
   };
@@ -311,7 +311,7 @@ export function useTable(model: Model, id: string) {
   };
 
   /** What a cell of a change holds, for "See changes". */
-  const say = (e: Pick<CellEdit, 'as'>, v: Raw) => (isBlank(v) ? 'empty' : show({ kind: e.as, places: 2 }, v, today));
+  const say = (e: Pick<CellEdit, 'as'>, v: Raw) => (isBlank(v) ? 'empty' : show({ kind: e.as, places: 2 }, v));
   const newest = changes[changes.length - 1];
   const lastDone = [...changes].reverse().find((c) => c.kind !== 'undone' && c.state !== 'refused' && !isUndone(changes, c.id));
   return {

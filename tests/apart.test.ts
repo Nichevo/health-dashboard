@@ -90,7 +90,7 @@ describe('what is something else in the sheet', () => {
     const { taken, apart } = await s.lookApart(ID);
     expect([taken.map((t) => t.name), apart]).toEqual([['Tracking'], [{
       name: 'Pantry', rows: 3, more: 2, less: 1, other: 1, missing: false, cells: [
-        { cell: 'B2', day: null, column: 'Left', sheet: 8, database: 3 }, { cell: 'C3', day: null, column: 'Bought', sheet: '', database: 'Mon 9 Mar' },
+        { cell: 'B2', day: null, column: 'Left', sheet: 8, database: 3 }, { cell: 'C3', day: null, column: 'Bought', sheet: '', database: 'Mon 9 Mar 2026' },
         { cell: 'A5', day: null, column: 'Food', sheet: 'Peas', database: '' }, { cell: 'B5', day: null, column: 'Left', sheet: 2, database: '' },
       ],
     }]]);

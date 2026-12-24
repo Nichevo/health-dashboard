@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren, TargetedKeyboardEvent } from 'preact';
-import { addDays, formatShort, formatWithDay, isoToSerial, type IsoDate } from '../data/dates';
+import { addDays, formatShort, formatWithDay, formatWithYear, isoToSerial, type IsoDate } from '../data/dates';
 import type { DailyColumn } from '../data/dailyNumbers';
 import { CellInput } from './DataCell';
 import { FlagNote } from './DataPanels';
-import { dayName, isGap, type Daily } from './useDaily';
+import { isGap, type Daily } from './useDaily';
 
 // One day at a time, for the phone: the days in a strip, a box per number with
 // the last one before it underneath, and a way out when it was the wrong day.
@@ -25,7 +25,7 @@ function DayStrip({ d, day, go }: { d: Daily; day: IsoDate; go: (day: IsoDate) =
       {[...days].reverse().map((x) => {
         const mark = d.flag(x) ? 'odd' : d.missed(x) ? 'bare' : undefined;
         const [name, no] = formatWithDay(x).split(' ');
-        return <button key={x} aria-current={x === day ? 'date' : undefined} aria-label={`${dayName(x, d.today)}${mark === 'odd' ? ', looks mixed up' : mark ? ', missed' : ''}`} onClick={() => go(x)}><span>{name}</span><b>{no}</b>{mark && <i class={mark} />}</button>;
+        return <button key={x} aria-current={x === day ? 'date' : undefined} aria-label={`${formatWithYear(x)}${mark === 'odd' ? ', looks mixed up' : mark ? ', missed' : ''}`} onClick={() => go(x)}><span>{name}</span><b>{no}</b>{mark && <i class={mark} />}</button>;
       })}
     </div>
   );
@@ -44,7 +44,7 @@ function Box({ d, c, day }: { d: Daily; c: DailyColumn; day: IsoDate }) {
   return (
     <label class={cls}>
       <span>{c.label}{c.unit && c.unit.length < 3 && <i> {c.unit}</i>}</span>
-      <CellInput text={text} number={c.kind !== 'text'} label={`${c.label}, ${dayName(day, d.today)}`} save={(t) => d.save(day, c, t)} onBad={setBad} />
+      <CellInput text={text} number={c.kind !== 'text'} label={`${c.label}, ${formatWithYear(day)}`} save={(t) => d.save(day, c, t)} onBad={setBad} />
       {bad ? <small class="bad">{bad}</small> : last ? <small>{when} {last.text}</small> : null}
     </label>
   );
@@ -73,7 +73,7 @@ function DayForm({ d, day, go, open, children }: DayProps) {
   const past = day < d.today;
   return (
     <div class="card stack" ref={box} onKeyDown={onKeyDown}>
-      <div class="between"><b>{dayName(day, d.today)}</b>{day === d.today ? <span class="small muted">Today</span> : d.missed(day) && <span class="status-pill warn">Missed</span>}</div>
+      <div class="between"><b>{formatWithYear(day)}</b>{day === d.today ? <span class="small muted">Today</span> : d.missed(day) && <span class="status-pill warn">Missed</span>}</div>
       {odd && <FlagNote d={d} day={day} />}
       <div class="form-grid three daily-form">{d.cols.map((c) => <Box key={c.key} d={d} c={c} day={day} />)}</div>
       {!odd && <FlagNote d={d} day={day} />}

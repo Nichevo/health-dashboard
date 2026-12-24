@@ -4,7 +4,7 @@ import { phoneStands } from '../calc/status';
 import { formatShort, todayIso } from '../data/dates';
 import { connectLink, forgetPhone, keepPhoneKey, opens, tidyHalf, waitingKey, type PhoneKey } from '../data/phoneKey';
 import { useApp } from '../state';
-import { AskFirst, said, when } from './databaseParts';
+import { AskFirst, PolicyStep, said, when } from './databaseParts';
 
 // Settings › Your own database: the Android app. Its widgets, tiles and
 // reminders get a key of their own once, and after that this shows whether they
@@ -60,7 +60,7 @@ function Steps({ onChange }: Pick<CardProps, 'onChange'>) {
       <ol class="small" style={{ margin: 0, paddingLeft: '20px' }}>
         <li>On your phone, install the newest version of the Android app over the one you have.</li>
         <li>Open <a href="https://one.dash.cloudflare.com/?to=/:account/access/service-auth/service-tokens" target="_blank" rel="noreferrer">Service Tokens in Cloudflare</a> (Zero Trust, Access controls, Service credentials) and choose <b>Create Service Token</b>. Name it <b>phone</b> and generate it. Leave that page open, because it shows the secret only once.</li>
-        <li>In another tab, open <b>Applications</b> under Access controls and edit this dashboard. Add a new policy: name it <b>phone</b>, with the action <b>Service Auth</b>, and Include, Service Token, phone. Save the policy, then the application. Leave the other policies as they are.</li>
+        <PolicyStep name="phone" />
         <li>Copy the Client ID and the Client Secret of step 2 into these two boxes.</li>
       </ol>
       {half('id', 'Client ID')}
@@ -96,7 +96,7 @@ function Waiting({ onChange }: Pick<CardProps, 'onChange'>) {
       <>
         <div class="alert" role="alert">
           <b>{works ? 'The key couldn\'t be tried' : 'Cloudflare doesn\'t let this key in yet'}</b>
-          <p>{works || 'Look at step 3 below: the policy needs the action Service Auth, and the application has to be saved after it. That can take a minute to work. If it\'s all there, copy both halves of the key again.'}</p>
+          <p>{works || 'Look at step 3 below: the policy has to be in the application\'s own list, with the action Service Auth, and the application saved after it. That can take a minute to work. If it\'s all there, copy both halves of the key again.'}</p>
         </div>
         <button class="btn" onClick={() => void tryIt()}>Try again</button>
       </>

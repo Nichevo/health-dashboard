@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Change, NewChange } from '../src/data/cells';
 import type { Raw } from '../src/data/dailyNumbers';
-import { addDays, formatWithDay, isoToSerial, todayIso } from '../src/data/dates';
+import { addDays, formatWithYear, isoToSerial, todayIso } from '../src/data/dates';
 import type { Goal } from '../src/data/incoming';
 import { parseSettings } from '../src/data/settings';
 import type { Snapshot } from '../src/data/snapshot';
@@ -39,7 +39,7 @@ const { forgetTabs } = await import('../src/data/tableRows');
 const today = todayIso();
 const T = isoToSerial(today);
 const at = (h: number, m = 0) => (h * 3600 + m * 60) / 86400;
-const said = (n: number) => formatWithDay(addDays(today, -n));
+const said = (n: number) => formatWithYear(addDays(today, -n));
 const DRINKS = parseSettings([]).tabs.drinks;
 
 let tabs: Record<string, unknown[][]>;

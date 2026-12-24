@@ -1,6 +1,6 @@
 import type { As, SeenTable } from './cells';
 import { isBlank, isFraction, toNumber, type Raw, type Typed } from './dailyNumbers';
-import { formatShort, formatWithDay, isoToSerial, serialToIso, todayIso, type IsoDate } from './dates';
+import { formatShort, formatWithYear, isoToSerial, serialToIso, todayIso, type IsoDate } from './dates';
 import { columnLetter, type HeaderMap } from './headers';
 import { pastedDate } from './pasted';
 import { FINDINGS_TAB } from './findings';
@@ -235,8 +235,7 @@ export function valueIn(c: Pick<TableColumn, 'kind'>, v: Raw | undefined): numbe
   return c.kind === 'percent' && isFraction(v) ? Number((v * 100).toFixed(6)) : v;
 }
 
-/** "Thu 17 Dec", with the year when it's another one. */
-const day = (n: number, today: IsoDate) => { const iso = serialToIso(n); return `${formatWithDay(iso)}${iso.slice(0, 4) === today.slice(0, 4) ? '' : ` ${iso.slice(0, 4)}`}`; };
+const day = (n: number) => formatWithYear(serialToIso(n));
 /** "21:30". Durations of a day and longer keep counting: 26:30. */
 const clock = (n: number) => { const m = Math.round(n * 1440); return `${two(Math.floor(m / 60))}:${two(m % 60)}`; };
 const trimmed = (n: number, places: number) => {
@@ -248,7 +247,7 @@ const trimmed = (n: number, places: number) => {
 type Look = Pick<TableColumn, 'kind' | 'places' | 'even'>;
 
 /** What a cell shows. */
-export function show(c: Look, v: Raw | undefined, today: IsoDate = todayIso()): string {
+export function show(c: Look, v: Raw | undefined): string {
   if (isBlank(v)) return '';
   const n = valueIn(c, v);
   if (n == null) {
@@ -256,8 +255,8 @@ export function show(c: Look, v: Raw | undefined, today: IsoDate = todayIso()): 
     if (c.kind === 'text' && typeof v === 'number') return Number.isInteger(v) && v >= 40000 && v < 60000 ? serialToIso(v) : trimmed(v, 4);
     return String(v);
   }
-  if (c.kind === 'date') return isDay(n) ? day(n, today) : String(v);
-  if (c.kind === 'datetime') return isDay(n) ? `${day(Math.floor(n + 1e-6), today)} ${clock((n + 1e-6) % 1)}` : String(v);
+  if (c.kind === 'date') return isDay(n) ? day(n) : String(v);
+  if (c.kind === 'datetime') return isDay(n) ? `${day(Math.floor(n + 1e-6))} ${clock((n + 1e-6) % 1)}` : String(v);
   if (c.kind === 'time') return n < 0 || n > 100 || (n >= 1 && Number.isInteger(n)) ? String(v) : clock(n);
   const places = c.kind === 'percent' ? Math.max(1, Math.min(2, c.places - 2)) : c.places;
   const s = c.even && Math.abs(n) >= 0.05 ? n.toFixed(places) : trimmed(n, places);
@@ -366,10 +365,10 @@ export function finder(words: string): (s: string) => boolean {
   return (s) => { const t = s.toLowerCase(); return tests.every((has) => has(t)); };
 }
 
-export function passes(c: Look, v: Raw | undefined, f: Filter, today: IsoDate = todayIso(), has = finder(f.has ?? '')): boolean {
+export function passes(c: Look, v: Raw | undefined, f: Filter, has = finder(f.has ?? '')): boolean {
   if (f.filled != null && isBlank(v) === f.filled) return false;
-  if (f.in?.length && !f.in.includes(show(c, v, today))) return false;
-  if (f.has?.trim() && !has(show(c, v, today))) return false;
+  if (f.in?.length && !f.in.includes(show(c, v))) return false;
+  if (f.has?.trim() && !has(show(c, v))) return false;
   if (f.from == null && f.to == null) return true;
   const n = valueIn(c, v);
   if (n == null) return false;
@@ -379,8 +378,8 @@ export function passes(c: Look, v: Raw | undefined, f: Filter, today: IsoDate = 
 }
 
 /** What a filter lets through, for the line above the table: "Drink: Coffee or Tea". */
-export function sayFilter(c: Pick<TableColumn, 'kind' | 'places' | 'label'>, f: Filter, today: IsoDate = todayIso()): string {
-  const say = (n: number) => (c.kind === 'date' || c.kind === 'datetime' ? `${formatShort(serialToIso(n))}${serialToIso(n).slice(0, 4) === today.slice(0, 4) ? '' : ` ${serialToIso(n).slice(0, 4)}`}` : c.kind === 'time' ? clock(n) : `${Number(n.toPrecision(12))}${c.kind === 'percent' ? '%' : ''}`);
+export function sayFilter(c: Pick<TableColumn, 'kind' | 'places' | 'label'>, f: Filter): string {
+  const say = (n: number) => (c.kind === 'date' || c.kind === 'datetime' ? `${formatShort(serialToIso(n))} ${serialToIso(n).slice(0, 4)}` : c.kind === 'time' ? clock(n) : `${Number(n.toPrecision(12))}${c.kind === 'percent' ? '%' : ''}`);
   const dated = c.kind === 'date' || c.kind === 'datetime';
   const parts = [
     f.in?.length ? f.in.slice(0, 3).map((x) => x || 'empty').join(f.in.length > 3 ? ', ' : ' or ') + (f.in.length > 3 ? ` or ${f.in.length - 3} more` : '') : '',
@@ -392,9 +391,9 @@ export function sayFilter(c: Pick<TableColumn, 'kind' | 'places' | 'label'>, f: 
 }
 
 /** What's in a column and how often, the most used first. */
-export function valuesIn(c: Look, values: (Raw | undefined)[], today: IsoDate = todayIso()): { text: string; n: number }[] {
+export function valuesIn(c: Look, values: (Raw | undefined)[]): { text: string; n: number }[] {
   const n = new Map<string, number>();
-  for (const v of values) { const s = show(c, v, today); n.set(s, (n.get(s) ?? 0) + 1); }
+  for (const v of values) { const s = show(c, v); n.set(s, (n.get(s) ?? 0) + 1); }
   return [...n].map(([s, k]) => ({ text: s, n: k })).sort((a, b) => b.n - a.n || a.text.localeCompare(b.text, undefined, { numeric: true }));
 }
 
@@ -427,11 +426,11 @@ export function usualSort(t: Pick<Table, 'columns'>): Sort | undefined {
 export interface View { sort?: Sort; filters: Map<number, Filter>; search: string; within?: TableColumn[] }
 
 /** The rows that pass, in order. `at` gives a cell of a row; the rows come in the sheet's order. */
-export function arrange<L>(lines: L[], at: (line: L, index: number) => Raw, columns: TableColumn[], view: View, today: IsoDate = todayIso()): L[] {
+export function arrange<L>(lines: L[], at: (line: L, index: number) => Raw, columns: TableColumn[], view: View): L[] {
   const filters = columns.flatMap((c) => { const f = view.filters.get(c.index); return isFiltering(f) ? [[c, f, finder(f.has ?? '')] as const] : []; });
   const found = view.search.trim() ? finder(view.search) : undefined;
-  const kept = lines.filter((l) => filters.every(([c, f, has]) => passes(c, at(l, c.index), f, today, has))
-    && (!found || found((view.within ?? columns).map((c) => show(c, at(l, c.index), today)).join(' '))));
+  const kept = lines.filter((l) => filters.every(([c, f, has]) => passes(c, at(l, c.index), f, has))
+    && (!found || found((view.within ?? columns).map((c) => show(c, at(l, c.index))).join(' '))));
   const by = view.sort && columns.find((c) => c.index === view.sort!.index);
   if (!by) return kept;
   const down = view.sort!.down;
@@ -442,13 +441,13 @@ export function arrange<L>(lines: L[], at: (line: L, index: number) => Raw, colu
 }
 
 /** What to call a row in a sentence: "Thu 17 Dec 09:30 Coffee". */
-export function rowName(columns: TableColumn[], at: (index: number) => Raw, today: IsoDate = todayIso()): string {
+export function rowName(columns: TableColumn[], at: (index: number) => Raw): string {
   const first = (kinds: Kind[]) => columns.find((c) => kinds.includes(c.kind) && !isBlank(at(c.index)));
   const when = first(['date', 'datetime']);
   const time = when?.kind === 'datetime' ? undefined : first(['time']);
   const what = first(['text']);
   const parts = [when && columns.indexOf(when) < 3 ? when : undefined, time && columns.indexOf(time) < 3 ? time : undefined, what && columns.indexOf(what) < 4 ? what : undefined];
-  const said = parts.filter((c): c is TableColumn => !!c).map((c) => show(c, at(c.index), today)).join(' ');
-  const name = said || columns.map((c) => show(c, at(c.index), today)).find((x) => x) || 'Empty row';
+  const said = parts.filter((c): c is TableColumn => !!c).map((c) => show(c, at(c.index))).join(' ');
+  const name = said || columns.map((c) => show(c, at(c.index))).find((x) => x) || 'Empty row';
   return name.length > 48 ? `${name.slice(0, 46).trimEnd()}…` : name;
 }

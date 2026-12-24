@@ -2,7 +2,7 @@ import type { Overview } from '../data/database';
 import { keptUp, type KeptUp } from '../calc/status';
 import { PROVEN_DAYS } from '../calc/takeOver';
 import { formatShort, formatWithDay } from '../data/dates';
-import { brief, cellsOf, num, place, rowsOf, shown, tabsOf, when } from './databaseParts';
+import { brief, cellsOf, num, place, PolicyStep, rowsOf, shown, tabsOf, when } from './databaseParts';
 import { deviceId } from '../data/device';
 import type { DeviceCheck, SumsCheck } from '../../server/database';
 import type { FeedNote } from '../../server/feed';
@@ -128,7 +128,7 @@ export function ConnectFeedCard() {
         <summary class="small">Connect it, on that computer</summary>
         <ol class="small" style={{ margin: 0, paddingLeft: '20px' }}>
           <li>Open <a href="https://one.dash.cloudflare.com/?to=/:account/access/service-auth/service-tokens" target="_blank" rel="noreferrer">Service Tokens in Cloudflare</a> (Zero Trust, Access controls, Service credentials) and choose <b>Create Service Token</b>. Name it <b>healthsync</b> and generate it. Leave that page open, because it shows the secret only once.</li>
-          <li>In another tab, open <b>Applications</b> under Access controls and edit this dashboard. Add a new policy: name it <b>healthsync</b>, with the action <b>Service Auth</b>, and Include, Service Token, healthsync. Save the policy, then the application. Leave the policy for yourself as it is.</li>
+          <PolicyStep name="healthsync" />
           <li>In the folder of healthsync, double-click <b>update.bat</b> and then <b>connect_database.bat</b>.</li>
           <li>That asks for the address of your dashboard, which is <code>{location.origin}</code>, and for the Client ID and Client Secret of step 1.</li>
         </ol>

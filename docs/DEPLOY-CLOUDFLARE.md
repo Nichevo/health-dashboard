@@ -177,10 +177,11 @@ Steps:
    Service Token.** Name it `healthsync`, choose how long it lasts, and select
    **Generate token**. Leave that page open: it shows the Client Secret only once.
 2. In another tab, **Zero Trust → Access controls → Applications**, open the menu of the
-   dashboard (the one with your own domain) and select **Edit**. Under **Access policies**
-   create a new policy: name `healthsync`, action **Service Auth**, Include → **Service
-   Token** → `healthsync`. Save the policy, and then the application. The policy for you
-   stays as it is.
+   dashboard (the one with your own domain and nothing after it) and select **Edit**. Under
+   **Access policies** create a new policy: name `healthsync`, action **Service Auth**,
+   Include → **Service Token** → pick `healthsync` from the list. Save the policy. If it
+   isn't among the application's policies after that, add it there as an existing one. Then
+   save the application. The policy for you stays as it is.
 3. On the computer with healthsync, double-click `update.bat` and then
    `connect_database.bat`. It asks for the address of the dashboard, the Client ID and
    the Client Secret, tries them, and fills the database for the first time.
@@ -213,7 +214,7 @@ Steps:
 2. Make another service token as in step 1 above, and name it `phone`.
 3. Add another policy to the dashboard's application as in step 2 above: name `phone`,
    action **Service Auth**, Include → **Service Token** → `phone`. Save the policy, and
-   then the application.
+   then the application with that policy in it.
 4. In the dashboard, on any device: **Settings → Your own database → Your phone**. Put the
    Client ID and the Client Secret in the boxes there and save them. It tries the key.
 5. On your phone, open the same page and tap **Connect Android app**. The dashboard keeps

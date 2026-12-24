@@ -158,17 +158,17 @@ export function readRows(lines: string[][], to: (Goal | undefined)[], read: (c: 
 // ---------- which rows go in ----------
 
 /** The rows to put in: those with something in them and with a date when the table has one, the oldest first. */
-export function rowsToAdd(rows: Row[], columns: TableColumn[], has: (index: number) => Raw[], today: IsoDate): { rows: Row[]; dateless: Row[]; twins: number } {
+export function rowsToAdd(rows: Row[], columns: TableColumn[], has: (index: number) => Raw[]): { rows: Row[]; dateless: Row[]; twins: number } {
   const filled = rows.filter((r) => r.cells.size);
   const by = dateColumn({ columns });
   const dated = by ? filled.filter((r) => r.cells.has(by.index)) : filled;
   // A row that shows the same is there already. When it's in the file twice and in the table once, one more goes in.
   const used = columns.filter((c) => dated.some((r) => r.cells.has(c.index)));
   const there = new Map<string, number>();
-  const shown = used.map((c) => has(c.index).map((v) => show(c, v, today)));
+  const shown = used.map((c) => has(c.index).map((v) => show(c, v)));
   for (let i = 0; i < (shown[0]?.length ?? 0); i++) { const k = shown.map((x) => x[i]).join('\u0001'); there.set(k, (there.get(k) ?? 0) + 1); }
   const fresh = dated.filter((r) => {
-    const k = used.map((c) => show(c, r.cells.get(c.index), today)).join('\u0001');
+    const k = used.map((c) => show(c, r.cells.get(c.index))).join('\u0001');
     const n = there.get(k) ?? 0;
     if (n) there.set(k, n - 1);
     return !n;

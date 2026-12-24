@@ -98,6 +98,9 @@ const Row = memo(function Row({ s, r, vis, xs, fixed, name, named, ticked, sel, 
   );
 }, (a, b) => a.sig === b.sig && a.vis === b.vis && a.xs === b.xs && a.r === b.r);
 
+/** For the names of rows that are days: "Wed 30 Nov 2026" and the box in front of it. */
+export const dayWidth = () => (window.innerWidth < 700 ? 150 : 176);
+
 export function Grid({ s, nameLabel, nameWidth, fixed = 0, ticked, onTick, onTickAll, onHead, onRow, onBlock, go, label, empty }: {
   s: GridSource;
   label: string;

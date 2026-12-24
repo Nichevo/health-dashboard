@@ -133,3 +133,10 @@ export function AskFirst({ label, yes, about, primary, disabled, onYes }: { labe
     </div>
   );
 }
+
+/** The step in Cloudflare that lets a program in with its service token. Both have the same name. */
+export const PolicyStep = ({ name }: { name: string }) => (
+  <li>
+    In another tab, open <b>Applications</b> under Access controls. Edit the one whose address is <b>{location.host}</b>, with nothing in front of it or after it. Under Policies, create a new one: name it <b>{name}</b>, with the action <b>Service Auth</b>. Under Include, choose <b>Service Token</b>, and pick <b>{name}</b> from the list next to it. Save the policy. If it isn't among the application's policies after that, add it there as an existing one. Then save the application. Leave its other policies as they are.
+  </li>
+);
