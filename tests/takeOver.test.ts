@@ -3,13 +3,14 @@ import type { DeviceCheck, SumsCheck } from '../server/database';
 import type { FeedNote } from '../server/feed';
 import type { TabApart } from '../server/leads';
 import type { DayCheck } from '../server/overview';
-import { feedRows, sheetRow } from '../src/calc/status';
+import type { PhoneNote } from '../server/phone';
+import { feedRows, phoneRows, sheetRow } from '../src/calc/status';
 import { gates, type Gate } from '../src/calc/takeOver';
 import { addDays } from '../src/data/dates';
 
 // When the dashboard's own database can take over from the sheet, and what the
-// Status page says about the sheet after that, and about healthsync. All data is
-// made up.
+// Status page says about the sheet after that, about healthsync and about your
+// phone. All data is made up.
 
 const TODAY = '2026-03-12';
 const day = (back: number) => addDays(TODAY, -back);
@@ -19,7 +20,10 @@ const checks = (days: number, missed: Record<number, number> = {}): DayCheck[] =
 const device = (more: Partial<DeviceCheck> = {}): DeviceCheck => ({ id: 'a', name: 'Android phone', built: 'then', follows: true, day: TODAY, since: day(3), rows: 10, asked: 1, other: 0, examples: [], entered: { cells: 0, other: 0, examples: [] }, ...more });
 const sums = (more: Partial<SumsCheck> = {}): SumsCheck => ({ day: TODAY, since: day(3), cells: 1200, own: 2, other: 0, examples: [], ...more });
 const feed = (more: Partial<FeedNote> = {}): FeedNote => ({ day: TODAY, how: 'ok', notes: [], before: { day: TODAY, rows: 2400, other: 0, examples: [] }, waiting: 0, at: 'then', since: day(4), ...more });
-const all = () => ({ checks: checks(15), sums: sums() as SumsCheck | null, healthsync: feed() as FeedNote | null, devices: [device()], backups: { on: true, last: { day: day(2), at: 'then', file: 'made-up', rows: 10, bytes: 10 }, error: null } });
+/** At noon on a day, wherever this runs. */
+const noon = (back: number) => new Date(`${day(back)}T12:00:00`).toISOString();
+const phone = (more: Partial<PhoneNote> = {}): PhoneNote => ({ at: noon(9), waiting: false, seen: { at: noon(0), app: '1.0.30', shows: true }, check: { day: TODAY, off: [], since: day(5) }, ...more });
+const all = () => ({ checks: checks(15), sums: sums() as SumsCheck | null, healthsync: feed() as FeedNote | null, phone: phone() as PhoneNote | null, devices: [device()], backups: { on: true, last: { day: day(2), at: 'then', file: 'made-up', rows: 10, bytes: 10 }, error: null } });
 type All = ReturnType<typeof all>;
 
 const look = (change: (o: All) => void = () => {}, waiting: string[] | undefined = [], yours: string | null = day(1)) => {
@@ -31,9 +35,8 @@ const look = (change: (o: All) => void = () => {}, waiting: string[] | undefined
 describe('when the database can take over', () => {
   it('has to be proven, on every count', () => {
     const g = look();
-    // That comes with a step that isn't there yet.
-    expect(Object.values(g).filter((x) => !x.ok).map((x) => x.key)).toEqual(['phone']);
-    expect([g.kept.how, g.sums.how, g.devices.how, g.backup.how, g.feeds.how, g.yours.how]).toEqual(['14 days so far, since 26 Feb', '1,200 cells, the same since 9 Mar', 'Android phone', 'Last one 2 days ago', '2,400 rows, the same since 8 Mar', 'You said so on 11 Mar']);
+    expect(Object.values(g).filter((x) => !x.ok)).toEqual([]);
+    expect([g.kept.how, g.sums.how, g.devices.how, g.backup.how, g.feeds.how, g.phone.how, g.yours.how]).toEqual(['14 days so far, since 26 Feb', '1,200 cells, the same since 9 Mar', 'Android phone', 'Last one 2 days ago', '2,400 rows, the same since 8 Mar', 'The same since 7 Mar', 'You said so on 11 Mar']);
   });
 
   it('counts the days since something was missed', () => {
@@ -72,6 +75,17 @@ describe('when the database can take over', () => {
     expect(feeds(feed({ day: day(7), how: 'failed', before: { day: day(7), rows: 2400, other: 0, examples: [] }, since: day(9) }))).toEqual([true, '2,400 rows, the same since 3 Mar']);
     expect(feeds(feed({ day: day(8), before: { day: day(8), rows: 2400, other: 0, examples: [] } }))).toEqual([false, 'Last looked at 8 days ago']);
     expect(feeds(feed({ before: { day: day(8), rows: 2400, other: 0, examples: [] } }))[0]).toBe(false);
+  });
+
+  it('needs your phone to show the same from here', () => {
+    const its = (p: PhoneNote | null) => { const { ok, how } = look((o) => { o.phone = p; }).phone; return [ok, how]; };
+    expect(its(null)).toEqual([false, 'Connect your phone first']);
+    expect(its(phone({ waiting: true, seen: null, check: null }))).toEqual([false, 'Tap Connect Android app on your phone']);
+    expect(its(phone({ check: null }))).toEqual([false, 'Connected. It compares the two once a day, after midday']);
+    expect(its(phone({ check: { day: day(1), off: ['drinks', 'sleep'], since: null } }))).toEqual([false, 'Not the same on 11 Mar: drinks, sleep']);
+    expect(its(phone({ seen: { at: noon(4), app: '1.0.30', shows: true } }))).toEqual([false, 'Not heard from since 8 Mar']);
+    expect(its(phone({ check: { day: day(3), off: [], since: day(8) } }))).toEqual([true, 'The same since 4 Mar']);
+    expect(its(phone({ check: { day: day(4), off: [], since: day(8) } }))).toEqual([false, 'The same since 4 Mar, last compared on 8 Mar']);
   });
 
   it('needs a backup, and you', () => {
@@ -120,5 +134,24 @@ describe('healthsync on the Status page', () => {
     expect(row({ day: day(1), how: 'failed', notes: ['Oura wants you to log in'] })).toMatchObject({ level: 'late', value: 'Failed', sub: 'yesterday · Oura wants you to log in' });
     // What it notes when all went well isn't for this page.
     expect(row({ notes: ['1 tab was made'] }).sub).toBeUndefined();
+  });
+});
+
+describe('your phone on the Status page', () => {
+  const row = (more: Partial<PhoneNote> = {}, leads: 'sheet' | 'database' = 'sheet') => phoneRows(phone(more), leads, TODAY)[0];
+
+  it('is there once it has its key', () => {
+    expect([phoneRows(null, 'sheet', TODAY), phoneRows(phone({ waiting: true, seen: null }), 'sheet', TODAY)]).toEqual([[], []]);
+    expect(row()).toMatchObject({ level: 'ok', value: 'Fine', sub: undefined });
+    expect(row({ check: null })).toMatchObject({ level: 'ok', value: 'Fine' });
+  });
+
+  it('speaks up when it stays away, or would show something else', () => {
+    expect(row({ seen: { at: noon(3), app: '1.0.30', shows: true } })).toMatchObject({ level: 'ok' });
+    expect(row({ seen: { at: noon(4), app: '1.0.30', shows: true } })).toMatchObject({ level: 'due', value: 'Not heard from', sub: 'last 8 Mar' });
+    const off = { check: { day: day(1), off: ['drinks'], since: null } };
+    expect(row(off)).toMatchObject({ level: 'due', value: 'Not the same', sub: 'drinks · 11 Mar' });
+    // From then on there's nothing to compare it with.
+    expect(row(off, 'database')).toMatchObject({ level: 'ok', value: 'Fine' });
   });
 });

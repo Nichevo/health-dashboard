@@ -156,10 +156,5 @@ export function trackingCells(f: Pick<Fast, 'start' | 'end'>): { date: IsoDate; 
   const date = dateOf(f.end);
   const sameOrDayBefore = dateOf(f.start) === date || dateOf(f.start + 1) === date;
   const long = fastLength(f) >= 24 || !sameOrDayBefore;
-  const [y, m, d] = dateOf(f.start).split('-');
-  return {
-    date,
-    fastStart: long ? `${Number(d)}/${m}/${y} ${timeOf(f.start)}` : timeOf(f.start),
-    fastEnd: timeOf(f.end),
-  };
+  return { date, fastStart: long ? sheetDateTime(f.start) : timeOf(f.start), fastEnd: timeOf(f.end) };
 }

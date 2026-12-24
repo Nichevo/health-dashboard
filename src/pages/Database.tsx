@@ -10,6 +10,7 @@ import { formatShort } from '../data/dates';
 import { BackupsCard, PutBackCard } from './DatabaseBackups';
 import { CheckCard, ConnectFeedCard, DevicesCard, FeedCard, SumsCard } from './DatabaseCheck';
 import { SheetCard, TakeOverCard } from './DatabaseLead';
+import { PhoneCard } from './DatabasePhone';
 import { Differences, Working, num, rowsOf, said, tabsOf, useWork, when } from './databaseParts';
 import { BULK, FREE, type Usage } from '../../server/limits';
 
@@ -121,6 +122,7 @@ export function DatabasePage() {
           {!own && state?.sums && <SumsCard sums={state.sums} />}
           {!own && !!state?.devices?.length && <DevicesCard devices={state.devices} />}
           {state?.healthsync ? <FeedCard feed={state.healthsync} own={own} /> : tabs.length > 0 && <ConnectFeedCard />}
+          {state && tabs.length > 0 && <PhoneCard phone={state.phone} own={own} onChange={load} />}
           {!own && (
             <div class="card stack">
               <h2>Copy from the sheet</h2>

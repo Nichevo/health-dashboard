@@ -97,7 +97,7 @@ describe('Tracking cells for a finished fast', () => {
     expect(trackingCells(fast(['2026-11-15', '20:00'], ['2026-11-16', '14:00']))).toEqual({ date: '2026-11-16', fastStart: '20:00', fastEnd: '14:00' });
   });
   it('keeps the start date for a fast over 24 h, as the sheet does', () => {
-    expect(trackingCells(fast(['2026-11-11', '19:00'], ['2026-11-13', '12:00']))).toEqual({ date: '2026-11-13', fastStart: '11/11/2026 19:00', fastEnd: '12:00' });
+    expect(trackingCells(fast(['2026-11-11', '19:00'], ['2026-11-13', '12:00']))).toEqual({ date: '2026-11-13', fastStart: '2026-11-11 19:00', fastEnd: '12:00' });
   });
 });
 

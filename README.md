@@ -56,7 +56,8 @@ pre-commit hook. Tests use made-up data only.
   saves there and works without Google, and keeps the sheet up to date from it
   ([how that goes](docs/DEPLOY-CLOUDFLARE.md#when-the-database-takes-over)). The program
   that fetches Oura and FatSecret writes in both as well, with
-  [a key of its own](docs/DEPLOY-CLOUDFLARE.md#healthsyncs-own-key).
+  [a key of its own](docs/DEPLOY-CLOUDFLARE.md#healthsyncs-own-key), and so do the
+  widgets of the Android app, with [another one](docs/DEPLOY-CLOUDFLARE.md#your-phones-own-key).
 - **Layouts**: phone (bottom tabs), Fold open / tablet portrait (side rail, Log
   beside Today), tablet landscape and desktop (topic list, full tables).
 

@@ -7,12 +7,12 @@ import org.json.JSONObject
 
 /**
  * What the phone keeps between runs, in the app's private storage:
- * the dashboard address, the sheet ID, the last state read from the sheet,
- * the Settings values the widgets use, and taps waiting to be sent.
+ * the dashboard address, the sheet ID, the key to your own database, the last
+ * state read, the Settings values the widgets use, and taps waiting to be sent.
  * No health history is kept here, only today's totals and the current fast.
  */
-class Store(context: Context) {
-    private val p: SharedPreferences = context.getSharedPreferences("healthdash", Context.MODE_PRIVATE)
+class Store(private val p: SharedPreferences, private val vault: Vault = PhoneVault) {
+    constructor(context: Context) : this(context.getSharedPreferences("healthdash", Context.MODE_PRIVATE))
 
     var host: String?
         get() = p.getString("host", null)
@@ -21,6 +21,30 @@ class Store(context: Context) {
     var sheetId: String?
         get() = p.getString("sheet", null)
         set(v) = p.edit().putString("sheet", v).apply()
+
+    /** What opens your own database for this phone. It's locked away: nothing outside this app has a use for what's stored. */
+    var key: OwnSheet.Key?
+        get() = p.getString("key", null)?.let(vault::open)?.split(' ')?.takeIf { it.size == 2 }?.let { (id, secret) -> OwnSheet.Key(id, secret) }
+        set(v) = p.edit().putString("key", v?.let { vault.lock("${it.id} ${it.secret}") }).apply()
+
+    /** Your own database leads instead of your sheet, by what the dashboard said last. */
+    var databaseLeads: Boolean
+        get() = p.getBoolean("database_leads", false)
+        set(v) = p.edit().putBoolean("database_leads", v).apply()
+
+    /** How far the database had come when the widgets were filled from it. Without one they're filled again. */
+    var mark: String
+        get() = p.getString("mark", null) ?: ""
+        set(v) = p.edit().putString("mark", v).apply()
+
+    var compared: Compared
+        get() = p.getString("compared", null)?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { Compared(it.getString("day"), it.getInt("hour"), it.getInt("tries"), it.getBoolean("done")) } ?: Compared()
+        set(v) = p.edit().putString("compared", JSONObject().put("day", v.day).put("hour", v.hour).put("tries", v.tries).put("done", v.done).toString()).apply()
+
+    /** The last run of healthsync that needs no more telling. */
+    var runTold: String?
+        get() = p.getString("run_told", null)
+        set(v) = p.edit().putString("run_told", v).apply()
 
     val connected: Boolean get() = !host.isNullOrBlank() && !sheetId.isNullOrBlank()
 
@@ -50,13 +74,13 @@ class Store(context: Context) {
         get() = if (p.contains("fast_reminded")) java.lang.Double.longBitsToDouble(p.getLong("fast_reminded", 0)) else null
         set(v) = p.edit().apply { if (v == null) remove("fast_reminded") else putLong("fast_reminded", java.lang.Double.doubleToRawLongBits(v)) }.apply()
 
-    /** Changes a Settings value on the phone straight away; the sheet gets it on the next sync. */
+    /** Changes a Settings value on the phone straight away; it's saved on the next sync. */
     fun setSetting(key: String, value: String) {
         settings = settings + (key to value)
         enqueue(Op.Setting(Op.newId(), key, value))
     }
 
-    // ---------- taps waiting to reach the sheet ----------
+    // ---------- taps waiting to be sent ----------
 
     @Synchronized
     fun pending(): List<Op> {
@@ -85,7 +109,7 @@ class Store(context: Context) {
     }
 }
 
-/** A tap made on the phone, kept until it is written to the sheet. Times are sheet serials. */
+/** A tap made on the phone, kept until it has been saved. Times are sheet serials. */
 sealed class Op(val id: String) {
     class Drink(id: String, val at: Double, val name: String, val ml: Int) : Op(id)
     class FastStart(id: String, val at: Double, val target: Double?) : Op(id)

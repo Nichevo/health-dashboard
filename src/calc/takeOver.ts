@@ -2,8 +2,9 @@ import type { Backups } from '../../server/backup';
 import type { DeviceCheck } from '../../server/database';
 import type { FeedNote } from '../../server/feed';
 import type { Overview } from '../../server/overview';
-import { daysBetween, formatShort, type IsoDate } from '../data/dates';
-import { FEED_DAYS, keptUp } from './status';
+import type { PhoneNote } from '../../server/phone';
+import { daysBetween, formatShort, todayIso, type IsoDate } from '../data/dates';
+import { FEED_DAYS, keptUp, phoneStands } from './status';
 
 // What has to be so before your own database can take over from the sheet.
 
@@ -34,12 +35,23 @@ function feeds(h: FeedNote | null, today: IsoDate): Pick<Gate, 'ok' | 'how'> {
   return other ? { ok: false, how: `Something else in ${count(other, 'row')} on ${formatShort(day)}` } : { ok: true, how: `${count(rows, 'row')}, the same since ${formatShort(h.since ?? day)}` };
 }
 
+/** Whether the Android app has its key, and would show the same from the database. */
+function phone(p: PhoneNote | null, today: IsoDate): Pick<Gate, 'ok' | 'how'> {
+  if (!p) return { ok: false, how: 'Connect your phone first' };
+  if (p.waiting || !p.seen) return { ok: false, how: 'Tap Connect Android app on your phone' };
+  const { seen, check } = p;
+  if (phoneStands(p, today, false) === 'quiet') return { ok: false, how: `Not heard from since ${formatShort(todayIso(new Date(seen.at)))}` };
+  if (!check) return { ok: false, how: 'Connected. It compares the two once a day, after midday' };
+  if (check.off.length) return { ok: false, how: `Not the same on ${formatShort(check.day)}: ${check.off.join(', ')}` };
+  return { ok: daysBetween(check.day, today) <= LATELY, how: `The same since ${formatShort(check.since ?? check.day)}${daysBetween(check.day, today) > LATELY ? `, last compared on ${formatShort(check.day)}` : ''}` };
+}
+
 /**
  * All of them have to be ok. `waiting` are the tabs that no copy has reached
  * yet, `yours` is the day you said that the Data page does for you what the
  * sheet did, and `me` is the device this is asked on.
  */
-export function gates(o: Pick<Overview, 'checks' | 'sums' | 'devices' | 'healthsync'> & { backups: Backups }, waiting: string[] | undefined, yours: IsoDate | null, today: IsoDate, me: string): Gate[] {
+export function gates(o: Pick<Overview, 'checks' | 'sums' | 'devices' | 'healthsync' | 'phone'> & { backups: Backups }, waiting: string[] | undefined, yours: IsoDate | null, today: IsoDate, me: string): Gate[] {
   const lately = (day: IsoDate | undefined) => !!day && daysBetween(day, today) <= LATELY;
   const k = keptUp(o.checks);
   const { sums, devices, backups: { on, last } } = o;
@@ -63,7 +75,7 @@ export function gates(o: Pick<Overview, 'checks' | 'sums' | 'devices' | 'healths
       how: !on ? 'Connect Dropbox in Settings first' : age == null ? 'None yet' : age === 0 ? 'Last one today' : `Last one ${count(age, 'day')} ago`,
     },
     { key: 'feeds', label: 'Oura and FatSecret go straight to it', ...feeds(o.healthsync, today) },
-    { key: 'phone', label: 'The widgets and reminders on your phone use it', ok: false, how: 'Comes with the next step' },
+    { key: 'phone', label: 'The widgets and reminders on your phone can use it', ...phone(o.phone, today) },
     { key: 'yours', label: 'Fixing a past day on the Data page is as easy as in the sheet', ok: !!yours, how: yours ? `You said so on ${formatShort(yours)}` : 'Only you can tell' },
   ];
 }

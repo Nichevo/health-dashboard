@@ -13,8 +13,10 @@ const b64url = (b: Uint8Array | string) =>
 /** What Access says about someone who logged in, and about a program that came in with a key (a service token). */
 const PERSON = { sub: 'user-1', email: 'someone@example.com' };
 const KEY = { sub: '', common_name: 'made-up.access' };
+/** The id of the key that your phone has. */
+export const PHONE_ID = 'made-up-phone.access';
 
-/** Cloudflare Access: something to sign with, a login (`jwt`) and a key (`key`). */
+/** Cloudflare Access: something to sign with, a login (`jwt`), and the keys of healthsync (`key`) and your phone (`phoneKey`). */
 export async function accessSetup(aud = AUD) {
   const pair = (await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
   const jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1' };
@@ -24,7 +26,7 @@ export async function accessSetup(aud = AUD) {
     const sig = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, new TextEncoder().encode(`${head}.${body}`)));
     return `${head}.${body}.${b64url(sig)}`;
   };
-  return { jwt: await signed(PERSON), key: await signed(KEY), jwk };
+  return { jwt: await signed(PERSON), key: await signed(KEY), phoneKey: await signed({ ...KEY, common_name: PHONE_ID }), jwk };
 }
 
 export type Sheet = Record<string, unknown[][]>;
@@ -58,9 +60,9 @@ function google(sheet: Sheet, url: string): Response {
  * `asked` the ranges in each request to Google.
  */
 export async function world(sheet: Sheet = {}, elsewhere?: (url: string, init?: RequestInit) => Promise<Response> | null) {
-  const [data, feed] = [await import('../functions/api/data/[action]'), await import('../functions/api/feed/[action]')];
+  const [data, feed, phone] = [await import('../functions/api/data/[action]'), await import('../functions/api/feed/[action]'), await import('../functions/api/phone/[action]')];
   const d1 = fakeD1();
-  const { jwt, key, jwk } = await accessSetup();
+  const { jwt, key, phoneKey, jwk } = await accessSetup();
   const env = { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, HEALTH_DB: d1.db };
   const calls: string[] = [];
   const asked: string[][] = [];
@@ -69,9 +71,10 @@ export async function world(sheet: Sheet = {}, elsewhere?: (url: string, init?: 
     const headers: Record<string, string> = { 'x-hd': '1', ...own, ...(o.jwt === null ? { 'cf-access-jwt-assertion': '' } : o.jwt ? { 'cf-access-jwt-assertion': o.jwt } : {}), ...o.headers };
     return onRequestPost({ request: new Request(`${SITE}${path}${action}`, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) }), env: (o.env ?? env) as typeof env, params: { action } });
   };
-  /** The app's door, and healthsync's. */
+  /** The app's door, healthsync's, and the one of your phone. */
   const door = at(data, '/api/data/', { origin: SITE, 'cf-access-jwt-assertion': jwt });
   const feedDoor = at(feed, '/api/feed/', { 'cf-access-jwt-assertion': key });
+  const phoneDoor = at(phone, '/api/phone/', { 'cf-access-jwt-assertion': phoneKey });
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const u = String(url);
     if (u.startsWith('/api/data/')) {
@@ -87,7 +90,7 @@ export async function world(sheet: Sheet = {}, elsewhere?: (url: string, init?: 
     if (other) return other;
     throw new Error(`Unexpected request to ${u}`);
   });
-  return { door, feedDoor, d1, calls, asked, env, jwt, key };
+  return { door, feedDoor, phoneDoor, d1, calls, asked, env, jwt, key, phoneKey };
 }
 
 /** This device's storage, signed in to Google. */

@@ -7,10 +7,12 @@ import { edit } from '../../../server/edit';
 import { OtherLeads, askLeads, leadsFrom, noteApart, noteInSheet, setLeads, sheetFrom, takeTurn, whoLeads, type ApartNote, type TabApart } from '../../../server/leads';
 import { BULK } from '../../../server/limits';
 import { overview } from '../../../server/overview';
+import { forgetPhone, keepPhone, keyForPhone } from '../../../server/phone';
 
 // Cloudflare Pages Function: the app's front door to the dashboard's own
-// database. healthsync has one of its own (functions/api/feed). Nothing else can
-// reach the database.
+// database. healthsync and your phone's widgets each have one of their own
+// (functions/api/feed and functions/api/phone). Nothing else can reach the
+// database.
 //
 // - Every request needs a verified Cloudflare Access login (ACCESS_TEAM_DOMAIN
 //   and ACCESS_AUD set) and has to come from the dashboard's own pages.
@@ -41,6 +43,7 @@ import { overview } from '../../../server/overview';
 // POST /api/data/restore { tab }                                     -> {}
 // POST /api/data/backup { day, start }                               -> { done, rows, backups }
 // POST /api/data/dropbox { appKey, refresh } or { off: true }        -> { backups }
+// POST /api/data/phone  { id, secret }, { off: true } or {}          -> { key: { id, secret }, as long as the phone hasn't got it }
 
 const isFound = (v: unknown): v is Found => {
   const { missed, cells } = (v ?? {}) as { missed?: unknown; cells?: unknown };
@@ -149,6 +152,15 @@ export const onRequestPost = (knock: Knock): Promise<Response> => atTheDoor(knoc
     else if (isWord(body.appKey) && isWord(body.refresh)) await keepDropbox(db, body.appKey, body.refresh);
     else return badRequest();
     return json({ backups: await readBackups(db) });
+  }
+  if (action === 'phone') {
+    const { id, secret, off } = body;
+    if (off === true) await forgetPhone(db);
+    else if (id !== undefined) {
+      if (!isWord(id) || !isWord(secret)) return badRequest();
+      if (!(await keepPhone(db, id, secret))) return json({ key: null, ofHealthsync: true });
+    }
+    return json({ key: await keyForPhone(db) });
   }
   return undefined;
 });

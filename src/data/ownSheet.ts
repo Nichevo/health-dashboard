@@ -5,7 +5,7 @@
 // This device keeps a copy of the tabs it uses (ownRead.ts). Before anything is
 // read, one short request brings that copy up to date, and the cells come from
 // it. What you enter is turned into what the sheet would have stored
-// (entered.ts), and the server puts it in the right place (server/edit.ts).
+// (typed.ts), and the server puts it in the right place (server/edit.ts).
 
 import { del, get, set } from 'idb-keyval';
 import type { Edit, Edited } from '../../server/edit';
@@ -13,14 +13,16 @@ import { SheetsError, tab as quoted, type NewColumn, type OwnCell, type Render, 
 import { APP_TAB, parseAppTab, type AppFacts } from './appTab';
 import { Refused, call, inPacks, tidyRow, type Cell } from './database';
 import { todayIso } from './dates';
-import { asStored, formatOf } from './entered';
-import { columnLetter, columnNumber } from './headers';
+import { formatOf } from './entered';
+import { columnLetter } from './headers';
 import { LeadChanged } from './leads';
 import { OWN_KEY, complete, copyOf, follow, isHere, readTabs, shownOf, type OwnCopy } from './ownRead';
 import { workOut, type WorkedOut } from './ownSums';
+import { WIDEST, parseRange, type Place } from './ranges';
 import { SNAPSHOT_KEY, type Snapshot } from './snapshot';
 import type { Format } from './tables';
 import { TRACKING_TAB } from './tracking';
+import { asStored } from './typed';
 
 // ---------- this device's copy ----------
 
@@ -44,18 +46,12 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
   return mine;
 }
 
-/** A range such as 'Tracking'!A3:F9 as rows and columns from 0, the last ones not included. Without an end it goes on to column ZZ, or to the last row. */
-interface Place { name: string; left: number; right: number; top: number; bottom: number }
-
-const WIDEST = columnNumber('ZZ');
 const allOf = (name: string) => `${quoted(name)}!A1:ZZ`;
 
 export function placeOf(range: string): Place {
-  const [, name, c0, r0, colon, c1, r1] = range.match(/^'((?:[^']|'')*)'!([A-Z]*)(\d*)(:?)([A-Z]*)(\d*)$/) ?? [];
-  if (name == null) throw new SheetsError(`Unable to parse range: ${range}`, 400);
-  const left = c0 ? columnNumber(c0) - 1 : 0;
-  const top = r0 ? Number(r0) - 1 : 0;
-  return { name: name.replace(/''/g, "'"), left, top, right: !colon ? left + 1 : c1 ? columnNumber(c1) : WIDEST, bottom: !colon ? top + 1 : r1 ? Number(r1) : Infinity };
+  const place = parseRange(range);
+  if (!place) throw new SheetsError(`Unable to parse range: ${range}`, 400);
+  return place;
 }
 
 /** Uses the copy once it's up to date and has these ranges in it. */

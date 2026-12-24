@@ -69,7 +69,7 @@ class RemindersActivity : Activity() {
     private fun render() {
         box.removeAllViews()
         text("Reminders", 22f, bold = true)
-        text("Each one only goes off when it's still needed. These are saved to your sheet's Settings tab, so you can change them in the dashboard too.", 13f, muted = true)
+        text("Each one only goes off when it's still needed. These are kept with your dashboard's settings, so you can change them there too.", 13f, muted = true)
 
         if (!notificationsAllowed()) {
             button("Allow notifications") { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9) }
@@ -120,6 +120,7 @@ class RemindersActivity : Activity() {
         }
 
         text("On the lock screen these only say \"Health reminder\".", 12f, muted = true, top = 20)
+        if (store.key != null) text("Your phone also tells you when a morning run of healthsync, for Oura and FatSecret, went wrong. If you turn that off in Android's notification settings, it comes by email.", 12f, muted = true)
     }
 
     // ---------- pieces ----------

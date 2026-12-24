@@ -194,6 +194,45 @@ From then on:
 - **The key runs out** after the time you chose. **Refresh**, on the page of step 1, gives it
   the same time again, and the key itself stays the same. Delete it there to shut the door.
 
+### Your phone's own key
+
+The widgets, tiles and reminders of the Android app read and save in your sheet themselves.
+The database can't take the lead before they can do the same there.
+
+They have no login either, so your phone gets a key of its own, the same way. It opens a
+door of its own (`functions/api/phone/[action].ts`, `server/phone.ts`), with this behind it:
+- fasts, drinks, sleep times, check-ins and the supplement log, to read and to write
+- your plan, your supplements and their bottles, and Settings, to read. In Settings it
+  only changes the reminders and quiet hours, which you can set on the phone
+- the days in Tracking, what's under your supplements there, and when a fast started and
+  ended. The rest of Tracking stays closed
+- how healthsync's last run went, and which of the two leads
+
+Steps:
+1. On your phone, install the newest version of the Android app over the one you have.
+2. Make another service token as in step 1 above, and name it `phone`.
+3. Add another policy to the dashboard's application as in step 2 above: name `phone`,
+   action **Service Auth**, Include → **Service Token** → `phone`. Save the policy, and
+   then the application.
+4. In the dashboard, on any device: **Settings → Your own database → Your phone**. Put the
+   Client ID and the Client Secret in the boxes there and save them. It tries the key.
+5. On your phone, open the same page and tap **Connect Android app**. The dashboard keeps
+   the secret until the phone has it, and forgets it after that. The phone keeps it locked
+   away in its own key store.
+
+From then on:
+- **While the sheet leads**, the widgets go on showing what's in there. A tap goes there
+  first and then in the same place in the database. If the database can't be reached, the
+  tap is in your sheet all the same, and the dashboard brings it across later.
+- **Once the database leads**, the app needs neither your sheet nor Google. It reads again
+  when something changed, and only the days that it needs.
+- **Once a day, after midday, it looks whether both would show the same.** If they don't
+  after a few more tries, the page and Status say what differs.
+- **When a morning run of healthsync goes wrong**, your phone tells you once, after your
+  quiet hours. While it can do that, healthsync sends no email.
+- **For a new phone** make another key the same way. The one before stops working in the
+  dashboard at once. Delete its token in Cloudflare.
+
 ### When the database takes over
 
 **Settings → Your own database → When the database can take over** lists what has

@@ -77,3 +77,15 @@ export async function changesSince(db: D1, mark: string, wanted: string[] | null
   const perTab = (list: (tab: string, i: number) => string[]) => [...numbers.keys()].map((tab, i) => `${JSON.stringify(tab)}:[${list(tab, i).join(',')}]`).join(',');
   return answer(next, perTab((_, i) => got[i].results.map((r) => `[${r.row_no},${r.cells}]`)), perTab((tab) => were.get(tab)!));
 }
+
+/** The mark of the last change there is, and whether one of these tabs has changed since the mark given. */
+export async function hasChanged(db: D1, mark: string, tabs: string[]): Promise<{ mark: string; changed: boolean }> {
+  const no = Number(mark.split(' ')[0]) || 0;
+  const [seen, newest, after] = (await db.batch([
+    db.prepare(`SELECT no, at FROM log WHERE no = ?1`).bind(no),
+    db.prepare(`SELECT no, at FROM log ORDER BY no DESC LIMIT 1`),
+    db.prepare(`SELECT no FROM log WHERE no > ?1 AND rows <> '[]' AND tab IN (SELECT value FROM json_each(?2)) LIMIT 1`).bind(no, JSON.stringify(tabs)),
+  ])).map((r) => r.results as unknown as Line[]);
+  // A mark that isn't in the log (any more) says nothing about what came after it.
+  return { mark: markOf(newest[0]), changed: !seen.length || markOf(seen[0]) !== mark || after.length > 0 };
+}

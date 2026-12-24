@@ -1,12 +1,13 @@
-// What the two front doors to the dashboard's own database share: the one for
-// the app (functions/api/data) and the one for healthsync (functions/api/feed).
-// Who gets in, what a request may hold, and what goes back when it can't be done.
+// What the front doors to the dashboard's own database share: the one for the app
+// (functions/api/data), for healthsync (functions/api/feed) and for the phone's
+// widgets (functions/api/phone). Who gets in, what a request may hold, and what
+// goes back when it can't be done.
 
 import type { AccessEnv } from './access';
 import { DropboxProblem } from './backup';
 import { makeTables, type D1 } from './database';
 import { CannotEdit, type Edit } from './edit';
-import { OtherLeads } from './leads';
+import { OtherLeads, type Leads } from './leads';
 
 export interface DoorEnv extends AccessEnv { HEALTH_DB?: D1 }
 export interface Knock { request: Request; env: DoorEnv; params: { action?: string | string[] } }
@@ -22,17 +23,19 @@ const MAX_EDITED = 5;
 export const HEADERS = { 'content-type': 'application/json', 'cache-control': 'no-store' };
 export const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: HEADERS });
 export const badRequest = () => json({ error: 'bad_request' }, 400);
+/** It has a key that Cloudflare lets in, but this door isn't for that one. */
+export const otherKey = () => json({ error: 'access' }, 403);
 /** The day's share of the free plan is used up (server/limits.ts). */
 export const usedUp = () => json({ error: 'allowance' }, 429);
 
 /**
- * Answers a request, once `admitted` has let it in. `answer` does what is asked,
- * or says nothing when it doesn't know the action.
+ * Answers a request, once `admitted` has let it in and said who it's from.
+ * `answer` does what is asked, or says nothing when it doesn't know the action.
  */
-export async function atTheDoor(
+export async function atTheDoor<Who>(
   { request, env, params }: Knock,
-  admitted: (request: Request, env: AccessEnv) => Promise<object | string>,
-  answer: (db: D1, action: string, body: Body, tab: string | null) => Promise<Response | undefined>,
+  admitted: (request: Request, env: AccessEnv) => Promise<Who | Response>,
+  answer: (db: D1, action: string, body: Body, tab: string | null, who: Who) => Promise<Response | undefined>,
 ): Promise<Response> {
   const action = String(Array.isArray(params.action) ? params.action[0] : params.action);
   const db = env.HEALTH_DB;
@@ -45,7 +48,7 @@ export async function atTheDoor(
   let body: Body;
   try { body = (JSON.parse(text || '{}') ?? {}) as Body; } catch { return badRequest(); }
   const tab = typeof body.tab === 'string' && body.tab && body.tab.length <= 200 ? body.tab : null;
-  const go = async () => (await answer(db, action, body, tab)) ?? json({ error: 'not_found' }, 404);
+  const go = async () => (await answer(db, action, body, tab, who)) ?? json({ error: 'not_found' }, 404);
 
   try {
     try {
@@ -75,6 +78,7 @@ export const isRowNo = (v: unknown): v is number => Number.isInteger(v) && (v as
 export const isCount = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
 export const isCell = (v: unknown) => typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
 export const isDay = (v: unknown) => v === null || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v));
+export const isLeads = (v: unknown): v is Leads => v === 'sheet' || v === 'database';
 /** The day where the user is: within a day of the one here. */
 export const isToday = (v: unknown): v is string => typeof v === 'string' && isDay(v) && Math.abs(Date.parse(v) - Date.now()) < 2 * 86_400_000;
 export const isWord = (v: unknown): v is string => typeof v === 'string' && /^[\w.-]{8,2000}$/.test(v);
