@@ -24,7 +24,7 @@ export function PhoneCard({ phone, own, onChange }: CardProps) {
         <span class={`status-pill ${colour}`}>{label}</span>
       </div>
       {how === 'new' && <div class="small">The widgets, tiles and reminders of the Android app {own ? 'can\'t reach your database yet' : 'only use your sheet so far'}. Connect them once: {own ? 'then they save in it' : 'then they save in both'}, and your phone tells you when a morning run of healthsync goes wrong. They get a key of their own, which opens nothing but what they show and save.</div>}
-      {how === 'waiting' ? <Waiting onChange={onChange} /> : phone?.seen && <Connected phone={{ ...phone, seen: phone.seen }} own={own} />}
+      {how === 'waiting' ? <Waiting key={phone?.at} onChange={onChange} /> : phone?.seen && <Connected phone={{ ...phone, seen: phone.seen }} own={own} />}
       <details>
         <summary class="small">{how === 'new' ? 'Connect it, on any device' : how === 'waiting' ? 'The steps, and another key' : 'Give it another key, for a new phone'}</summary>
         <Steps onChange={onChange} />

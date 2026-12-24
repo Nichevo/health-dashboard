@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'phone-key',
+    date: '2026-12-24',
+    title: 'The widgets on your phone can use your own database',
+    text: 'With the newest Android app and a key that you make once, the widgets, tiles and reminders save in your sheet and in your own database. Your phone also tells you when Oura and FatSecret didn\'t come in, instead of an email.',
+    href: '#/setup/database',
+    link: 'Open your own database',
+  },
+  {
     id: 'healthsync',
     date: '2026-12-24',
     title: 'Oura and FatSecret straight into your own database',

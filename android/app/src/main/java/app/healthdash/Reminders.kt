@@ -13,7 +13,7 @@ import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -320,8 +320,12 @@ class ReminderReceiver : BroadcastReceiver() {
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
                         // Read your data first, so a fast ended or supplements ticked
-                        // in the dashboard count. Offline, the saved state is used.
-                        if (Store(context).connected) runCatching { withTimeout(8_000) { Repo(context).sync() } }
+                        // in the dashboard count. When that takes long, or you're
+                        // offline, the saved state is used.
+                        if (Store(context).connected) {
+                            val sync = launch { runCatching { Repo(context).sync() } }
+                            withTimeoutOrNull(8_000) { sync.join() }
+                        }
                         Reminders.fire(context, kind, slot)
                         Widgets.update(context)
                     } finally {

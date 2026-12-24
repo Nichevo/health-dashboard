@@ -225,8 +225,12 @@ export async function setCells(db: D1, p: Phone, id: string, leads: Leads, typed
     if (READ_ONLY.includes(tab)) throw no(range);
     if (tab === 'tracking' && (top < mine!.heads || values.some((line) => line.some((_, i) => !mine!.columns.has(left + i))))) throw no(range);
     if (tab === 'settings') {
+      // The value of one that's there, or all of a new one that your sheet has got already.
       const [row] = await rowsOf(db, name, top + 1, top + 1);
-      if (left !== 1 || values.length !== 1 || values[0].length !== 1 || !OWN_SETTINGS.includes(String(row?.cells[0]).trim())) throw no(range);
+      const there = row?.cells.some((c) => c !== '');
+      const [line] = values;
+      const mine = OWN_SETTINGS.includes(String((there ? row.cells : line)[0]).trim());
+      if (!mine || values.length !== 1 || (there ? left !== 1 || line.length !== 1 : left)) throw no(range);
     }
     values.forEach((line, i) => edits.push({ do: 'set', tab: name, row: top + 1 + i, first: left, cells: stored(line) }));
   }

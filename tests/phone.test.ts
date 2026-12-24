@@ -175,7 +175,7 @@ describe('what it can save', () => {
     // Other columns of Tracking, its days, and its headings.
     expect([await set(`'Tracking'!B4`, 1), await set(`'Tracking'!A4`, 1), await set(`'Tracking'!E3`, 'x'), await set(`'Tracking'!D4:G4`, 0.5, 'x', 'x', 'x')]).toEqual([400, 400, 400, 400]);
     // Settings that aren't about reminders, and the names of these.
-    expect([await set(`'Settings'!B4`, 1), await set(`'Settings'!A3`, 'tab.fasts'), await set(`'Settings'!B9`, 1), await set(`'Settings'!B3:C3`, 'on', 'x')]).toEqual([400, 400, 400, 400]);
+    expect([await set(`'Settings'!B4`, 1), await set(`'Settings'!A3`, 'tab.fasts'), await set(`'Settings'!B9`, 1), await set(`'Settings'!B3:C3`, 'on', 'x'), await set(`'Settings'!A9`, 'tab.fasts', 'Labs', '')]).toEqual([400, 400, 400, 400, 400]);
     expect([await set(`'Plan'!A3`, 'x'), await set(`'Labs'!B2`, 'x')]).toEqual([400, 400]);
     const add = async (range: string, ...line: unknown[]) => (await ask('add', { range, values: [line] })).status;
     expect([await add(`'Settings'!A:C`, 'tab.fasts', 'Labs', ''), await add(`'Tracking'!A:B`, '2026-01-08', 1), await add(`'Plan'!A:B`, 'x'), await add(`'Labs'!A:B`, 'x')]).toEqual([400, 400, 400, 400]);
@@ -185,6 +185,9 @@ describe('what it can save', () => {
 
     expect([await set(`'Settings'!B3`, 'on 10:00'), await add(`'Settings'!A:C`, 'remind_bed', 'off', 'Phone reminders')]).toEqual([200, 200]);
     expect(rows('Settings').slice(2)).toEqual([[3, ['remind_water', 'on 10:00']], ...before[0].slice(3), [6, ['remind_bed', 'off', 'Phone reminders']]]);
+    // One that went below the last row of your sheet first goes in the same place here.
+    expect(await set(`'Settings'!A7`, 'remind_fast', 'on', 'Phone reminders')).toBe(200);
+    expect(rows('Settings').at(-1)).toEqual([7, ['remind_fast', 'on', 'Phone reminders']]);
   });
 
   it('goes by which of the two leads, and is saved once', async () => {
