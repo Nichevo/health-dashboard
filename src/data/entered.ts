@@ -9,6 +9,7 @@ import type { DeviceFound } from '../../server/database';
 import type { Cell } from './database';
 import { isoToSerial, serialToIso } from './dates';
 import { columnLetter, columnNumber } from './headers';
+import type { Format } from './tables';
 
 const NUMBER = /^[+-]?((\d+|\d{1,3}(,\d{3})+)(\.\d*)?|\.\d+)(e[+-]?\d+)?%?$/i;
 const WHEN = /^(\d{4}-\d{2}-\d{2})?(?:(?:^| )(\d{1,2}):([0-5]\d)(?::([0-5]\d))?)?$/;
@@ -27,8 +28,16 @@ export function asStored(v: unknown): Cell {
   return day + (hours ? (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds ?? 0)) / 86_400 : 0);
 }
 
+/** How a cell shows what is entered this way: the sheet does that by itself in a cell without a format. */
+export function formatOf(v: unknown): Format | undefined {
+  if (typeof v !== 'string' || typeof asStored(v) !== 'number') return undefined;
+  const t = v.trim();
+  const [, date, time] = WHEN.exec(t) ?? [];
+  return t.endsWith('%') ? 'PERCENT' : date && time ? 'DATE_TIME' : date ? 'DATE' : time ? 'TIME' : undefined;
+}
+
 /** The same, but for what a computer loses in the last digits. */
-const agree = (a: Cell, b: Cell) => a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a)));
+export const sameValue = (a: Cell, b: Cell) => a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a)));
 
 const KEY = 'hd.entered';
 const EXAMPLES = 5;
@@ -57,7 +66,7 @@ export function noteEntered(range: string, entered: unknown[][], now: unknown[][
     if (v == null) return;
     so.cells++;
     const [sheet, app] = [(now[r]?.[c] ?? '') as Cell, asStored(v)];
-    if (agree(sheet, app)) return;
+    if (sameValue(sheet, app)) return;
     so.other++;
     const cell = `${name.replace(/''/g, "'")} ${columnLetter(columnNumber(letters) - 1 + c)}${Number(row) + r}`;
     so.examples = [...so.examples.filter((e) => e.cell !== cell), { cell, typed: short(v), sheet: short(sheet), app: short(app) }].slice(-EXAMPLES);

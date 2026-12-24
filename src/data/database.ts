@@ -7,11 +7,15 @@
 // running it again is cheap, and one that was cut short carries on from where
 // it stopped. A check reads each row of the database once.
 
+import { CantReach, NeedsSignIn, noteLogin } from '../google/auth';
 import { batchGet, sheetSizes, tab as quoted } from '../google/sheets';
 import { columnLetter } from './headers';
-import { rowDate, todayIso } from './dates';
+import { rowDate, todayIso, type IsoDate } from './dates';
+import { databaseLeads, heard } from './leads';
 import type { Backups } from '../../server/backup';
-import type { Found, Overview as Tables, TabNote, TabState } from '../../server/database';
+import type { Found, TabNote, TabState } from '../../server/database';
+import type { Leads } from '../../server/leads';
+import type { Overview as Tables } from '../../server/overview';
 
 export type Cell = string | number | boolean;
 export type Row = Cell[];
@@ -27,14 +31,20 @@ export class NotSetUp extends Error {
 }
 
 /** The Cloudflare login in front of the site has run out. Reloading doesn't help: the app opens from this device's cache. */
-export class LoginEnded extends Error {
+export class LoginEnded extends NeedsSignIn {
   constructor() { super('Your dashboard login has run out.'); }
 }
 
 /** The day's free allowance is used up, or the share of it that copies and checks may use (server/limits.ts). */
-export class AllowanceUsed extends Error {
-  constructor() { super('Today\'s free allowance is used up.'); }
+export class AllowanceUsed extends CantReach {
+  constructor() { super(`Today's free allowance is used up. It starts again at ${resetTime()}.`); }
 }
+
+/** No connection, or no proper answer: to the app it's as if the request itself failed. */
+export class NoAnswer extends TypeError {}
+
+/** The database won't do what was asked, and says why. */
+export class Refused extends Error {}
 
 /** What was read from the sheet has waited too long to be sent, so it has to be read again. */
 export class TooOld extends Error {
@@ -46,8 +56,11 @@ export const allowanceResets = (now = new Date()) => new Date(Date.UTC(now.getUT
 /** The same as a local time, e.g. "1:00 pm". */
 export const resetTime = () => allowanceResets().toLocaleTimeString('en-NZ', { hour: 'numeric', minute: '2-digit', hour12: true });
 
-const TIMEOUT_MS = 45_000;
-const RETRY_MS = [1_000, 4_000];
+/** How long a request may take, and the waits before it's tried again. */
+interface Patience { ms: number; waits: number[] }
+const PATIENCE: Patience = { ms: 45_000, waits: [1_000, 4_000] };
+/** Less of both for what you wait for yourself. */
+const LESS: Record<string, Patience> = { leads: { ms: 5_000, waits: [] }, changes: { ms: 20_000, waits: [700, 2_000] }, edit: { ms: 20_000, waits: [700, 2_000] } };
 
 /**
  * One request to the front door. Every action can safely be sent twice, so
@@ -55,8 +68,9 @@ const RETRY_MS = [1_000, 4_000];
  * time: a phone that slept half way must not put this morning's values back.
  */
 export async function call<T>(action: string, body: unknown = {}, signal?: AbortSignal, until = Infinity): Promise<T> {
-  type Answer = { error?: string; message?: string } & T;
+  type Answer = { error?: string; message?: string; leads?: Leads } & T;
   const text = JSON.stringify(body);
+  const { ms, waits } = LESS[action] ?? PATIENCE;
   for (let i = 0; ; i++) {
     signal?.throwIfAborted();
     if (Date.now() > until) throw new TooOld();
@@ -69,7 +83,7 @@ export async function call<T>(action: string, body: unknown = {}, signal?: Abort
         redirect: 'manual',
         headers: { 'x-hd': '1', 'content-type': 'application/json' },
         body: text,
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms),
       });
       // Read to the end before it counts as an answer: a connection lost half way is no answer.
       const all = await got.text();
@@ -79,17 +93,25 @@ export async function call<T>(action: string, body: unknown = {}, signal?: Abort
       signal?.throwIfAborted();
     }
     // Access answers with a redirect to its login page, which a request can't follow.
-    if (res && (res.status === 0 || res.type === 'opaqueredirect')) throw new LoginEnded();
-    if (res?.ok && answer) return answer;
+    if (res && (res.status === 0 || res.type === 'opaqueredirect')) {
+      noteLogin(false, databaseLeads());
+      throw new LoginEnded();
+    }
+    if (res?.ok && answer) {
+      noteLogin(true);
+      return answer;
+    }
     // No server function here at all (local development), or no database connected to it.
     if (res && (res.status === 501 || res.status === 404 || res.status === 405 || (res.ok && !answer))) throw new NotSetUp();
     if (answer?.error === 'allowance') throw new AllowanceUsed();
+    if (answer?.error === 'leads') { heard(answer.leads); throw new Refused('Your sheet and your own database have changed places. Try again.'); }
     const passing = !res || res.status === 429 || res.status >= 500;
-    if (!passing || i >= RETRY_MS.length) {
-      if (!res) throw new Error('Can\'t reach the database. Check your connection.');
-      throw new Error(answer?.message ?? `The database didn't answer properly (${res.status}). Try again in a minute.`);
+    if (!passing || i >= waits.length) {
+      if (!res) throw new NoAnswer('Can\'t reach the database. Check your connection.');
+      const why = answer?.message ?? `The database didn't answer properly (${res.status}). Try again in a minute.`;
+      throw passing ? new NoAnswer(why) : new Refused(why);
     }
-    await new Promise((r) => setTimeout(r, RETRY_MS[i]));
+    await new Promise((r) => setTimeout(r, waits[i]));
   }
 }
 
@@ -105,6 +127,20 @@ export function inTurn<T>(work: () => Promise<T>): Promise<T> {
   turn = mine.catch(() => {});
   return mine;
 }
+
+/** Splits a list into parts: each up to this size, and up to this many things. */
+export function inPacks<T>(list: Iterable<T>, sizeOf: (x: T) => number, most: number, count = Infinity): T[][] {
+  const out: T[][] = [];
+  let size = Infinity;
+  for (const x of list) {
+    const more = sizeOf(x);
+    if (size + more > most || out[out.length - 1].length >= count) { out.push([]); size = 0; }
+    out[out.length - 1].push(x);
+    size += more;
+  }
+  return out;
+}
+
 /** How long rows read from the sheet may still be sent. The longest tab takes about a minute. */
 export const FRESH_MS = 5 * 60_000;
 
@@ -116,6 +152,9 @@ export function tidyRow(cells: readonly unknown[] | undefined): Row {
   while (row.length && row[row.length - 1] === '') row.pop();
   return row;
 }
+
+/** Rows in a list, row 1 first, by their numbers. They're copies, to do with as you like. */
+export const byNumber = (rows: unknown[][]): Rows => new Map(rows.flatMap((r, i) => { const row = tidyRow(r); return row.length ? [[i + 1, row]] : []; }));
 
 export const sameRow = (a: Row, b: Row) => a.length === b.length && a.every((c, i) => c === b[i]);
 
@@ -167,6 +206,9 @@ const MAX_ROWS = 2_000;
 /** Tabs to copy: all of them, except ones named with a leading underscore (sync tests and the like). */
 export const tabsToCopy = (all: SheetTab[]) => all.filter((t) => t.rows > 0 && t.columns > 0 && !t.title.startsWith('_'));
 
+/** The tabs in the database that are yours, so without the one the app keeps for itself (appTab.ts). */
+export const yourTabs = <T extends { name: string }>(tabs: T[]) => tabs.filter((t) => !t.name.startsWith('_'));
+
 /** The sheet's tabs that no copy has finished yet, in the sheet's order. */
 export async function stillToCopy(sheetId: string, tabs: TabState[]): Promise<string[]> {
   return tabsToCopy(await sheetSizes(sheetId)).map((t) => t.title).filter((name) => !tabs.some((t) => t.name === name && t.copiedAt));
@@ -176,19 +218,10 @@ export async function stillToCopy(sheetId: string, tabs: TabState[]): Promise<st
 const TOGETHER_CELLS = 150_000;
 
 /** Puts small tabs that follow each other together, so going through the sheet takes few of the requests a minute that Google allows. */
-export function inGroups(tabs: SheetTab[]): SheetTab[][] {
-  const out: SheetTab[][] = [];
-  let cells = Infinity;
-  for (const t of tabs) {
-    cells += t.rows * t.columns;
-    if (cells > TOGETHER_CELLS) { out.push([]); cells = t.rows * t.columns; }
-    out[out.length - 1].push(t);
-  }
-  return out;
-}
+export const inGroups = (tabs: SheetTab[]): SheetTab[][] => inPacks(tabs, (t) => t.rows * t.columns, TOGETHER_CELLS);
 
 /** What the sheet has in some tabs: several in one request, or a long one a page at a time. */
-async function readSheet(sheetId: string, tabs: SheetTab[], signal?: AbortSignal): Promise<Map<string, Rows>> {
+export async function readSheet(sheetId: string, tabs: SheetTab[], signal?: AbortSignal): Promise<Map<string, Rows>> {
   const out = new Map(tabs.map((t): [string, Rows] => [t.title, new Map()]));
   const pages = tabs.flatMap((t) => Array.from({ length: Math.ceil(t.rows / SHEET_PAGE) }, (_, i) => ({ t, from: i * SHEET_PAGE + 1 })));
   for (const asked of tabs.length > 1 ? [pages] : pages.map((p) => [p])) {
@@ -202,13 +235,25 @@ async function readSheet(sheetId: string, tabs: SheetTab[], signal?: AbortSignal
   return out;
 }
 
-/** A tab's rows in the database, all of them or only those after a row number. Without its number of columns, the first few rows tell how wide it is. */
-export async function readDatabase(name: string, columns?: number, signal?: AbortSignal, after = 0): Promise<Rows> {
+interface Reading {
+  /** How wide the tab is. Without it, the first few rows tell. */
+  columns?: number;
+  signal?: AbortSignal;
+  /** Only the rows after this one. */
+  after?: number;
+  /** Only the first row and those about this day or a later one. */
+  from?: IsoDate;
+  /** To show your data, not to copy or check it. */
+  everyday?: boolean;
+}
+
+/** A tab's rows in the database. */
+export async function readDatabase(name: string, { columns, signal, after = 0, from, everyday }: Reading = {}): Promise<Rows> {
   const out: Rows = new Map();
   let wide = columns ?? READ_CELLS / FIRST_ROWS;
   for (;;) {
     const limit = Math.max(50, Math.min(MAX_ROWS, Math.floor(READ_CELLS / wide)));
-    const { rows, more } = await call<{ rows: [number, Row][]; more: boolean }>('read', { tab: name, after, limit }, signal);
+    const { rows, more } = await call<{ rows: [number, Row][]; more: boolean }>('read', { tab: name, after, limit, from, everyday }, signal);
     for (const [n, cells] of rows) out.set(n, cells);
     if (!more) return out;
     after = rows[rows.length - 1][0];
@@ -223,18 +268,8 @@ const SEND_CHARS = 100_000;
 const SEND_ROWS = 500;
 
 /** Splits rows into requests. */
-export function batches(sheet: Rows, numbers: number[]): [number, string | null, Row][][] {
-  const out: [number, string | null, Row][][] = [];
-  let size = Infinity;
-  for (const n of numbers) {
-    const row = sheet.get(n)!;
-    const chars = JSON.stringify(row).length + 24;
-    if (size + chars > SEND_CHARS || out[out.length - 1].length >= SEND_ROWS) { out.push([]); size = 0; }
-    out[out.length - 1].push([n, rowDate(row), row]);
-    size += chars;
-  }
-  return out;
-}
+export const batches = (sheet: Rows, numbers: number[]): [number, string | null, Row][][] =>
+  inPacks(numbers.map((n): [number, string | null, Row] => [n, rowDate(sheet.get(n)!), sheet.get(n)!]), ([, , row]) => JSON.stringify(row).length + 24, SEND_CHARS, SEND_ROWS);
 
 export interface TabResult {
   name: string;
@@ -251,16 +286,26 @@ export interface TabResult {
   missing?: boolean;
 }
 
-export interface Step { tab: string; index: number; of: number; doing: 'reading' | 'copying' | 'checking'; part?: number }
+export interface Step { tab: string; index: number; of: number; doing: 'reading' | 'copying' | 'checking' | 'looking'; part?: number }
 
 type Tell = (doing: Step['doing'], part?: number) => void;
 
-/** Sends the rows of a tab that differ, and removes the ones that are gone. `tell` gets the share done. */
-export async function sendRows(name: string, want: Rows, { changed, gone }: Diff, { signal, until, tell }: { signal?: AbortSignal; until?: number; tell?: Tell } = {}): Promise<void> {
+interface Sending {
+  signal?: AbortSignal;
+  /** Not sent after this time (ms). */
+  until?: number;
+  /** Gets the share done. */
+  tell?: Tell;
+  /** Which of the two leads, for rows that may be saved either way. Without it they come from the sheet, and are refused once the database leads. */
+  leads?: Leads;
+}
+
+/** Sends the rows of a tab that differ, and removes the ones that are gone. */
+export async function sendRows(name: string, want: Rows, { changed, gone }: Diff, { signal, until, tell, leads }: Sending = {}): Promise<void> {
   const total = changed.length + gone.length;
   let sent = 0;
   const save = async (part: { rows: unknown[] } | { gone: number[] }, n: number) => {
-    await call('save', { tab: name, ...part }, signal, until);
+    await call('save', { tab: name, ...part, leads }, signal, until);
     tell?.('copying', (sent += n) / total);
   };
   for (const rows of batches(want, changed)) await save({ rows }, rows.length);
@@ -270,15 +315,15 @@ export async function sendRows(name: string, want: Rows, { changed, gone }: Diff
 export interface Match { database: Rows; diff: Diff; sent: number }
 
 /** Sends what differs between the rows a tab should have and those it has, and reads that back to compare again. */
-export async function bringAcross(name: string, columns: number, want: Rows, have: Rows, diff: Diff, o: { signal?: AbortSignal; until?: number; tell: Tell }): Promise<Match> {
+export async function bringAcross(name: string, columns: number, want: Rows, have: Rows, diff: Diff, o: Sending): Promise<Match> {
   const rows = [...diff.changed, ...diff.gone];
   if (!rows.length) return { database: have, diff, sent: 0 };
-  o.tell('copying', 0);
+  o.tell?.('copying', 0);
   await sendRows(name, want, diff, o);
-  o.tell('checking');
+  o.tell?.('checking');
   // The rows above the first change were compared a moment ago and haven't been touched since.
   const first = rows.reduce((a, b) => Math.min(a, b));
-  const database = new Map([...[...have].filter(([n]) => n < first), ...(await readDatabase(name, columns, o.signal, first - 1))]);
+  const database = new Map([...[...have].filter(([n]) => n < first), ...(await readDatabase(name, { columns, signal: o.signal, after: first - 1 }))]);
   return { database, diff: diffRows(want, database), sent: rows.length };
 }
 
@@ -291,6 +336,8 @@ interface Options {
   skip?: (last: TabState | undefined) => boolean;
   /** What the database should have had right already. Only asked when copying. */
   judge?: (c: Compared) => Found;
+  /** What a tab has in the sheet. */
+  onRead?: (name: string, sheet: Rows) => void;
   /** A tab's rows, as they were in the sheet at this time (ms), are in the database. */
   onCopied?: (name: string, at: number) => Promise<void>;
   onStep?: (s: Step) => void;
@@ -303,7 +350,7 @@ interface Options {
  * the sheet and then reads it back to compare; without, it only compares.
  * Throws AllowanceUsed when the rest has to wait for another day.
  */
-export async function run(sheetId: string, { copy, skip, judge, onCopied, onStep, onResult, signal }: Options): Promise<TabResult[]> {
+export async function run(sheetId: string, { copy, skip, judge, onRead, onCopied, onStep, onResult, signal }: Options): Promise<TabResult[]> {
   const before = await readOverview(signal);
   const inSheet = await sheetSizes(sheetId);
   const tabs = tabsToCopy(inSheet);
@@ -318,13 +365,14 @@ export async function run(sheetId: string, { copy, skip, judge, onCopied, onStep
     const had = new Map<string, Rows>();
     for (const t of group) {
       tell(t, 'reading');
-      had.set(t.title, await readDatabase(t.title, t.columns, signal));
+      had.set(t.title, await readDatabase(t.title, { columns: t.columns, signal }));
     }
     const at = Date.now();
     const sheets = await readSheet(sheetId, group, signal);
     for (const t of group) {
       const name = t.title;
       const sheet = sheets.get(name)!;
+      onRead?.(name, sheet);
       let now: Match = { database: had.get(name)!, diff: diffRows(sheet, had.get(name)!), sent: 0 };
       // A tab that suddenly reads as empty is more likely a mistake than a wish to clear the copy.
       const empty = !sheet.size && now.database.size > 0;
@@ -354,7 +402,7 @@ export async function run(sheetId: string, { copy, skip, judge, onCopied, onStep
       left = left.filter((t) => !results.some((r) => r.name === t.title));
     }
   }
-  for (const [i, t] of before.tabs.filter((b) => !inSheet.some((s) => s.title === b.name)).entries()) {
+  for (const [i, t] of yourTabs(before.tabs).filter((b) => !inSheet.some((s) => s.title === b.name)).entries()) {
     await note(t.name, { position: tabs.length + i, rows: t.rows, copied: false, differences: t.rows });
     add({ name: t.name, rows: 0, sent: 0, differences: t.rows, cells: [], missing: true });
   }

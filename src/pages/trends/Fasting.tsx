@@ -14,7 +14,7 @@ const shiftText = (m: number | null) => (m == null ? '' : m === 0 ? 'about the s
 export function FastingTopic() {
   const { model } = useApp();
   const [cal, setCal] = useCalendarView('fasting');
-  if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  if (!model) return <div class="card muted">Your data hasn't loaded yet.</div>;
   if (!model.cols.fields.fastHours) return <div class="card muted">No "Fast hours" column found in the Tracking tab.</div>;
   const s = model.settings;
   const goal = s.fastGoalHours;

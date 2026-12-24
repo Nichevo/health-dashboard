@@ -143,7 +143,7 @@ function FieldForm({ t, close }: { t: TableNow; close: () => void }) {
         <div class="kind-field" role="group" aria-label="What goes in it"><span>What goes in it</span><div class="chips">{FIELD_KINDS.map(([k, label]) => <button key={k} type="button" class="chip" aria-pressed={kind === k ? 'true' : 'false'} onClick={() => setKind(k)}>{label}</button>)}</div></div>
         {t.tracking && <label class="field"><span>Under</span><select value={band} onChange={(e) => setBand(e.currentTarget.value)}>{bands.map((b) => <option key={b} value={b}>{b}</option>)}</select></label>}
         {canDaily && <label class="row small tick-line"><input type="checkbox" checked={daily} onChange={(e) => setDaily(e.currentTarget.checked)} /><span>Show it with my daily numbers</span></label>}
-        <div class="small muted">It goes to the far right of “{t.name}” in your sheet, so nothing else moves.</div>
+        <div class="small muted">It goes to the far right of “{t.name}”, so nothing else moves.</div>
         {why && <div class="small bad" role="alert">{why}</div>}
         <div class="row wrap"><button type="submit" class="btn primary small-btn" disabled={busy}>{busy ? 'Adding…' : 'Add this column'}</button><button type="button" class="btn small-btn" onClick={close}>Cancel</button></div>
       </form>
@@ -219,7 +219,7 @@ export function RowForm({ t, line, from, close }: { t: TableNow; line?: Line; fr
   const field = (c: TableColumn): ComponentChildren => {
     const own = boxes.get(c.index)!;
     const worked = line ? t.auto(line, c) : !!t.facts[c.index]?.filled;
-    if (worked) return <div key={c.index} class="field daily-field"><span>{c.label}</span><output>{line ? t.text(line, c) : ''}</output><small>Worked out by your sheet</small></div>;
+    if (worked) return <div key={c.index} class="field daily-field"><span>{c.label}</span><output>{line ? t.text(line, c) : ''}</output><small>Worked out from other cells</small></div>;
     const why = bad.get(c.index);
     const text = valueOf(c);
     const list = offered.get(c.index);

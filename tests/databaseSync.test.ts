@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addDays, isoToSerial, todayIso } from '../src/data/dates';
-import type { DayCheck } from '../server/database';
+import type { DayCheck } from '../server/overview';
 import { keepStorage, world, type Sheet } from './world';
 
 // Keeping the dashboard's own database level with the sheet: what changes in the
@@ -257,9 +257,9 @@ describe('the daily comparison', () => {
     nextDay();
     const seen = await refresh();
     await sync.compareIfDue(ID, seen);
-    const old = await db.readDatabase('Tracking', 3);
+    const old = await db.readDatabase('Tracking', { columns: 3 });
     old.set(203, [serial(0), 99, 50]);
-    await putBack({ made: '', rows: old.size, tabs: new Map([['Tracking', old], ['Settings', await db.readDatabase('Settings', 3)]]) }, { write: true });
+    await putBack({ made: '', rows: old.size, tabs: new Map([['Tracking', old], ['Settings', await db.readDatabase('Settings', { columns: 3 })]]) }, { write: true });
     expect(row('Tracking', 203)?.[1]).toBe(99);
     // Only the tab it changed waits for a new copy, which happens the same day.
     expect(d1.sql('SELECT name FROM tabs WHERE copied_at IS NULL')).toEqual([{ name: 'Tracking' }]);

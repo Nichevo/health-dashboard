@@ -106,15 +106,15 @@ function keep(t: StoredToken | null): void {
 
 /** Thrown when a token is needed but getting one would need a tap. */
 export class NeedsSignIn extends Error {
-  constructor() {
-    super('Sign in again to update from your sheet.');
+  constructor(message = 'Sign in again to update from your sheet.') {
+    super(message);
   }
 }
 
 /** The app is still signed in, but its server can't be reached (or didn't answer properly) right now. */
 export class CantReach extends Error {
-  constructor() {
-    super("Can't reach the dashboard's sign-in right now. You're still signed in; it will try again by itself.");
+  constructor(message = "Can't reach the dashboard's sign-in right now. You're still signed in; it will try again by itself.") {
+    super(message);
   }
 }
 
@@ -190,6 +190,28 @@ function accessLogin(): never {
   const back = typeof location !== 'undefined' ? location.hash : '';
   location.assign(`/api/auth/login${back ? `?back=${encodeURIComponent(back)}` : ''}`);
   throw new Error('Opening the dashboard login. You will come straight back here.');
+}
+
+/** Whether the dashboard's login has run out, going by the last request to its server. */
+export const loginRanOut = () => accessExpired;
+
+/** What a request to the dashboard's own server told about that. With `renewNow` the page goes through the login by itself, when that's safe. */
+export function noteLogin(ok: boolean, renewNow = false): void {
+  accessExpired = !ok;
+  if (!ok && renewNow) autoAccessLogin();
+}
+
+/** The dashboard's login, from a tap. `beforeLeaving` runs just before the page goes away. */
+export function dashboardLogin(beforeLeaving?: () => void): never {
+  if (beforeLeaving) beforeLogin.add(beforeLeaving);
+  allowAutoLogin(true);
+  return accessLogin();
+}
+
+/** Ends the dashboard's own login. The page goes away and comes back, and nothing logs in again until you do. */
+export function dashboardLogout(): void {
+  allowAutoLogin(false);
+  location.assign(`/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${location.origin}/`)}`);
 }
 
 async function post(path: string, body?: unknown): Promise<Response | null> {
@@ -280,6 +302,10 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 
 const AUTO_LOGIN_KEY = 'hd.accessAutoLogin';
 const AUTO_LOGIN_GAP_MS = 10 * 60_000;
+
+function allowAutoLogin(on: boolean): void {
+  try { if (on) localStorage.removeItem(AUTO_LOGIN_KEY); else localStorage.setItem(AUTO_LOGIN_KEY, String(Number.MAX_SAFE_INTEGER)); } catch { /* storage unavailable */ }
+}
 
 /**
  * Renews the Cloudflare Access login without a tap when it's safe to leave
@@ -428,6 +454,7 @@ export async function getToken(interactive = false, beforeLeaving?: () => void):
 let signingIn: Promise<string> | null = null;
 
 async function tapSignIn(): Promise<string> {
+  allowAutoLogin(true);
   // The dashboard's own login ran out: renew it first, or Google's sign-in
   // would only fail at the last step.
   if (accessExpired) accessLogin();

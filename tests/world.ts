@@ -14,7 +14,7 @@ export async function accessSetup(aud = AUD) {
   const pair = (await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
   const jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1' };
   const head = b64url(JSON.stringify({ alg: 'RS256', kid: 'k1' }));
-  const body = b64url(JSON.stringify({ aud: [aud], exp: Math.floor(Date.now() / 1000) + 600, iss: `https://${TEAM}`, sub: 'user-1' }));
+  const body = b64url(JSON.stringify({ aud: [aud], exp: Math.floor(Date.now() / 1000) + 7_200, iss: `https://${TEAM}`, sub: 'user-1' }));
   const sig = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, new TextEncoder().encode(`${head}.${body}`)));
   return { jwt: `${head}.${body}.${b64url(sig)}`, jwk };
 }

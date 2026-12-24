@@ -1,6 +1,8 @@
 import { get, update } from 'idb-keyval';
-import { SheetsError, batchGet, ownCells, tab, type OwnCell } from '../google/sheets';
+import { SheetsError, tab, type OwnCell } from '../google/sheets';
+import { batchGet, ownCells } from './source';
 import { isBlank } from './dailyNumbers';
+import { rowDate, todayIso } from './dates';
 import { columnLetter } from './headers';
 import type { Format } from './tables';
 
@@ -76,6 +78,13 @@ export function rowsToLookAt(head: number, rows: unknown[][], also: number[] = [
   const first = head + 1;
   const spread = Array.from({ length: LOOK - 4 }, (_, i) => first + Math.round(((i + 1) * (last - first)) / (LOOK - 3)));
   return [...new Set([first, first + 1, ...spread, last - 1, last, ...also])].filter((n) => n >= first && n <= Math.max(first, last)).sort((a, b) => a - b);
+}
+
+/** Also worth a look: a few of the last month's rows up to today. Days after that are often filled in ahead. */
+export function lately(rows: unknown[][]): number[] {
+  const today = todayIso();
+  const past = rows.flatMap((r, i) => { const day = rowDate(r); return day && day <= today ? [i + 1] : []; }).slice(-31);
+  return [0, 6, past.length - 2, past.length - 1].flatMap((i) => (past[i] ? [past[i]] : []));
 }
 
 /** The facts kept on this device, when the headings are still the same. `old` when it's time to look again. */

@@ -69,7 +69,7 @@ export function LifeEventsCard({ date }: { date: IsoDate }) {
           <label class="field">Note (optional)<input type="text" value={note} placeholder="e.g. head cold" onInput={(e) => setNote((e.target as HTMLInputElement).value)} /></label>
           <label class="switch-row"><input type="checkbox" checked={leaveOut} onChange={(e) => setLeaveOut((e.target as HTMLInputElement).checked)} /> Leave these days out of tests</label>
           <button class="btn primary" onClick={save} disabled={saving || !from}>{saving ? 'Saving…' : `Save ${kind.toLowerCase()}`}</button>
-          <div class="small muted">Left out by default for Sick, Travel and Injury. Saved to a Life events tab in your sheet.</div>
+          <div class="small muted">Left out by default for Sick, Travel and Injury. Saved in the Life events tab.</div>
         </div>
       )}
       {model.lifeEvents.length > 0 && (

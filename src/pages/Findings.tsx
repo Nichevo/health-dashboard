@@ -362,7 +362,7 @@ function MovedNote({ records }: { records: FindingRecord[] }) {
   return (
     <div class="banner stack" style={{ gap: '8px' }}>
       <b>How sure is now worked out more carefully ({shortDate(moved[0].movedOn)})</b>
-      <div class="small">Neighbouring days are alike, so they now count less, and lucky pairs are pulled back. Each finding also says whether it's big enough to notice. So {moved.length} {moved.length === 1 ? 'finding' : 'findings'} moved. Their old % stays in the Findings tab of your sheet.</div>
+      <div class="small">Neighbouring days are alike, so they now count less, and lucky pairs are pulled back. Each finding also says whether it's big enough to notice. So {moved.length} {moved.length === 1 ? 'finding' : 'findings'} moved. Their old % is kept in the Findings table under Data.</div>
       <ul class="plain small">
         {(all ? moved : moved.slice(0, 5)).map((r) => <li key={r.key}><a href={findingHref(r.key)}>{r.name}</a>: was {was(r.before!)}, now {now(r.group)}</li>)}
       </ul>

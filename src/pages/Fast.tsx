@@ -245,7 +245,7 @@ function FastTimer({ model, pick }: { model: Model; pick?: View }) {
             <a class="btn" style={{ flex: 1 }} href={run.row ? `#/fast/edit/${run.row}` : '#/fast'} aria-disabled={run.row ? undefined : 'true'}>Edit start</a>
             <a class="btn" style={{ flex: 1 }} href="#/log">Log ketones</a>
           </div>
-          {!run.row && <div class="small muted">{navigator.onLine ? 'Saved on this phone; sending it to your sheet now.' : "Saved on this phone; it reaches your sheet when you're back online."}</div>}
+          {!run.row && <div class="small muted">{navigator.onLine ? 'Saved on this phone; sending it now.' : "Saved on this phone; it's sent when you're back online."}</div>}
           <div class="small muted" style={{ alignSelf: 'start' }}>Black coffee and tea don't end a fast. Anything else does.</div>
         </div>
       ) : (

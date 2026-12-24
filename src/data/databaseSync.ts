@@ -15,8 +15,10 @@
 import { get, update } from 'idb-keyval';
 import { SheetsError, batchGet, tab as quoted } from '../google/sheets';
 import { AllowanceUsed, FRESH_MS, NotSetUp, allowanceResets, inTurn, readOverview, run, sameRow, sendRows, tidyRow, type Cell, type Compared, type Overview, type Row, type Rows, type Step, type TabResult, type TabState } from './database';
-import { daysBetween, rowDate, todayIso, type IsoDate } from './dates';
+import { doneOn, onceADay, waitsForWifi } from './daily';
+import { rowDate, todayIso, type IsoDate } from './dates';
 import { columnLetter } from './headers';
+import { databaseLeads } from './leads';
 import type { TabCopy } from './snapshot';
 import { checkSums } from './sumsCheck';
 import type { Found, MissedCell } from '../../server/database';
@@ -84,12 +86,12 @@ export const MOST_PARTS = 50;
 
 export interface Part { name: string; from: number; to: number }
 
-/** Row numbers as stretches from–to. */
-export function stretches(rows: number[]): [from: number, to: number][] {
+/** Row numbers as stretches from–to. With 1 for `near` only rows that follow each other are one. */
+export function stretches(rows: number[], near = NEAR): [from: number, to: number][] {
   const out: [number, number][] = [];
   for (const n of [...rows].sort((a, b) => a - b)) {
     const last = out[out.length - 1];
-    if (last && n - last[1] <= NEAR) last[1] = n;
+    if (last && n - last[1] <= near) last[1] = n;
     else out.push([n, n]);
   }
   return out;
@@ -122,7 +124,7 @@ let pausedUntil = 0;
 const holds = (o: Overview, sheet: string) => o.tabs.length > 0 && (o.sheet ?? sheet) === sheet;
 
 async function send(sheet: string): Promise<void> {
-  if (none || Date.now() < pausedUntil) return;
+  if (none || Date.now() < pausedUntil || databaseLeads()) return;
   const noted = await get<Noted>(SYNC_KEY);
   const tabs = Object.entries(noted?.sheet === sheet ? noted.unsent : {}).map(([name, rows]) => ({ name, rows: Object.keys(rows).map(Number) })).filter((t) => t.rows.length);
   if (!tabs.length) return;
@@ -163,7 +165,7 @@ export const sendChanges = (sheet: string): Promise<void> => inTurn(() => send(s
 // ---------- comparing everything ----------
 
 /** The heading above a column: the last one before the first row with a date, or the top row's. */
-function heading(sheet: Rows, column: number): string {
+export function heading(sheet: Rows, column: number): string {
   const dated = [...sheet].find(([, row]) => rowDate(row))?.[0] ?? 2;
   for (let n = dated - 1; n >= 1; n--) {
     const h = sheet.get(n)?.[column];
@@ -210,7 +212,7 @@ let busy: AbortController | undefined;
 /** Says 'end' after each comparison, so an open page can show how it went. */
 export const comparisons = new EventTarget();
 
-interface CompareOptions { copy: boolean; skip?: (last: TabState | undefined) => boolean; onStep?: (s: Step) => void; onResult?: (r: TabResult) => void; signal?: AbortSignal }
+interface CompareOptions { copy: boolean; skip?: (last: TabState | undefined) => boolean; onRead?: (name: string, sheet: Rows) => void; onStep?: (s: Step) => void; onResult?: (r: TabResult) => void; signal?: AbortSignal }
 
 /**
  * Goes through every tab (see `run`) and notes what the database had missed.
@@ -244,19 +246,7 @@ export async function compareSums(sheet: string, copies: Map<string, TabCopy>, d
 
 const CHECK_KEY = 'hd.databaseCheck';
 /** The day this device last saw a comparison through. */
-export function comparedOn(): IsoDate | undefined {
-  try { return (JSON.parse(localStorage.getItem(CHECK_KEY) ?? '{}') as { day?: IsoDate }).day; } catch { return undefined; }
-}
-/** What failed is tried again after this long. */
-export const RETRY_MS = 60 * 60_000;
-/** On mobile data the comparison, some megabytes, waits this many days for Wi-Fi. */
-const PATIENCE_DAYS = 3;
-let looking = false;
-
-const onMobileData = () => {
-  const c = (navigator as { connection?: { type?: string; saveData?: boolean } }).connection;
-  return c?.type === 'cellular' || !!c?.saveData;
-};
+export const comparedOn = () => doneOn(CHECK_KEY);
 
 /**
  * Once a day, on whichever device comes first: compares every tab and brings
@@ -265,29 +255,22 @@ const onMobileData = () => {
  * again after an hour.
  */
 export async function compareIfDue(sheet: string, copies: Map<string, TabCopy>, day: IsoDate = todayIso()): Promise<void> {
-  let kept: { day?: IsoDate; triedAt?: number } = {};
-  try { kept = JSON.parse(localStorage.getItem(CHECK_KEY) ?? '{}'); } catch { /* start again */ }
-  if (none || looking || busy || kept.day === day || (kept.triedAt && Date.now() - kept.triedAt < RETRY_MS)) return;
-  looking = true;
-  let next: typeof kept = { triedAt: Date.now() };
-  try {
-    const o = await readOverview();
-    const last = o.checks[0]?.day;
-    const wait = onMobileData() && !!last && daysBetween(last, day) < PATIENCE_DAYS;
-    // One asked for by hand has started since: look again after it.
-    if (busy) next = {};
-    else if (holds(o, sheet) && !wait) {
+  if (none || busy) return;
+  await onceADay(CHECK_KEY, day, async () => {
+    try {
+      const o = await readOverview();
+      // One asked for by hand has started since: look again after it.
+      if (busy) return 'again';
+      if (!holds(o, sheet) || waitsForWifi(o.checks[0]?.day, day)) return 'later';
       level = sheet;
       await compare(sheet, copies, { copy: true, skip: (t) => !!t?.copiedAt && todayIso(new Date(t.copiedAt)) === day });
       if (o.sums?.day !== day) await compareSums(sheet, copies, day);
-      next = { day };
+      return 'done';
+    } catch (e) {
+      if (e instanceof NotSetUp) none = true;
+      // Or it took over from this one.
+      if (e instanceof Error && e.name === 'AbortError') return 'again';
+      throw e;
     }
-  } catch (e) {
-    if (e instanceof NotSetUp) none = true;
-    // Or it took over from this one.
-    if (e instanceof Error && e.name === 'AbortError') next = {};
-  } finally {
-    looking = false;
-    try { localStorage.setItem(CHECK_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
-  }
+  });
 }

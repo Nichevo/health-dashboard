@@ -16,7 +16,8 @@
 // everything in it is still as you saw it.
 
 import { get, update } from 'idb-keyval';
-import { SheetsError, append, batchGet, batchUpdateValues, noteWritten, ownCells, rowFromRange, tab, type OwnCell } from '../google/sheets';
+import { SheetsError, noteWritten, rowFromRange, tab, type OwnCell } from '../google/sheets';
+import { append, batchGet, batchUpdateValues, ownCells } from './source';
 import { isBlank, isFraction, type Raw } from './dailyNumbers';
 import { stretches } from './databaseSync';
 import { formatWithDay, serialToIso, type IsoDate } from './dates';
@@ -269,7 +270,7 @@ function columnFor(columns: Column[], want: CellEdit['column']): Column | undefi
 const strict = (kind: Change['kind']) => kind !== 'typed' && kind !== 'pasted';
 
 const isAre = (left: string[]) => `${left.join(' and ')} ${left.length > 1 ? 'are' : 'is'}`;
-const stayed = (left: string[]) => `${isAre(left)} worked out by your sheet and stayed as ${left.length > 1 ? 'they were' : 'it was'}.`;
+const stayed = (left: string[]) => `${isAre(left)} worked out from other cells and stayed as ${left.length > 1 ? 'they were' : 'it was'}.`;
 
 /**
  * Goes through the changes in the order they were made, each on top of the
@@ -288,12 +289,12 @@ export function planCells(changes: Change[], sheet: SheetNow): { done: Map<strin
     const refuse = (note: string) => done.set(c.id, { state: 'refused', cells: c.cells, note });
     const cells = c.cells.map((e) => ({ e, index: columnFor(sheet.columns, e.column)?.index }));
     const lost = cells.find((x) => x.index == null && !x.e.quiet);
-    if (lost) { refuse(`Your sheet has no column “${lost.e.column.name}” any more.`); continue; }
+    if (lost) { refuse(`There's no column “${lost.e.column.name}” any more.`); continue; }
     // A column the sheet works out itself is left alone, on both days of a move.
     const worked = new Set(cells.filter((x) => x.index != null && (sheet.filled.has(x.index) || original(x.e.day, x.index)?.auto)).map((x) => x.index));
     const mine = cells.filter((x): x is { e: CellEdit; index: number } => x.index != null && !worked.has(x.index));
     const left = [...new Set(cells.filter((x) => worked.has(x.index) && !x.e.quiet).map((x) => x.e.label))];
-    if (!mine.some((x) => !x.e.quiet)) { refuse(`${isAre(left)} worked out by your sheet, so nothing was changed.`); continue; }
+    if (!mine.some((x) => !x.e.quiet)) { refuse(`${isAre(left)} worked out from other cells, so nothing was changed.`); continue; }
     const had = mine.map((x) => holds(x.e.day, x.index));
     const notes = left.length ? [stayed(left)] : [];
     // Saved before, when the answer never came back: there's nothing left to write.
@@ -302,7 +303,7 @@ export function planCells(changes: Change[], sheet: SheetNow): { done: Map<strin
     if (!already && other >= 0) {
       const { e } = mine[other];
       if (strict(c.kind)) { refuse(`${e.label} on ${formatWithDay(e.day)} has changed since: it's ${said(e, had[other])} now.`); continue; }
-      if (mine.length === 1 || c.kind === 'typed') notes.push(`It was ${said(e, had[other])} in your sheet by then.`);
+      if (mine.length === 1 || c.kind === 'typed') notes.push(`It was ${said(e, had[other])} by then.`);
     }
     for (const x of mine) now.set(cellKey(x.e.day, x.index), { day: x.e.day, index: x.index, as: x.e.as, v: x.e.after });
     done.set(c.id, {
@@ -353,19 +354,19 @@ export function planRows(changes: Change[], sheet: TableNow): { done: Map<string
         else lost.push({ was: r.was, first });
       }
     }
-    if (places.size < c.rows!.length) { refuse(`${c.rows!.length > 1 ? 'One of these rows' : 'This row'} has changed or moved in your sheet since, so nothing was changed.`); continue; }
+    if (places.size < c.rows!.length) { refuse(`${c.rows!.length > 1 ? 'One of these rows' : 'This row'} has changed or moved since, so nothing was changed.`); continue; }
     const rows = c.rows!.map((r) => ({ ...r, row: places.get(r.row)! }));
     if (c.whole) {
       let any = false;
       for (const { row, was } of rows) was.forEach((v, i) => { if (!isBlank(v) && !auto(row, first + i)) { any = true; now.set(cellKey(row, first + i), { row, index: first + i, as: as[i], v: null }); } });
       if (any) done.set(c.id, { state: 'saved', cells: [], rows });
-      else refuse('This is worked out by your sheet, so nothing was changed.');
+      else refuse('This is worked out from other cells, so nothing was changed.');
       continue;
     }
     const cells = c.cells.map((e) => ({ ...e, row: places.get(e.row!)! }));
     const mine = cells.filter((e) => !auto(e.row, indexOf(e)));
     const left = [...new Set(cells.filter((e) => !mine.includes(e)).map((e) => e.label))];
-    if (!mine.length) { refuse(`${isAre(left)} worked out by your sheet, so nothing was changed.`); continue; }
+    if (!mine.length) { refuse(`${isAre(left)} worked out from other cells, so nothing was changed.`); continue; }
     if (already < rows.length) for (const e of mine) now.set(cellKey(e.row, indexOf(e)), { row: e.row, index: indexOf(e), as: e.as, v: e.after });
     done.set(c.id, { state: 'saved', cells: mine, rows, ...(left.length ? { note: stayed(left) } : {}) });
   }
@@ -512,7 +513,7 @@ async function sendNewRows(sheetId: string, c: Change): Promise<void> {
   if (!rows) return;
   const auto = (r: SeenRow, i: number) => now.filled.has(first + i) || !!now.cell(r.row, first + i)?.auto;
   const values = (r: SeenRow) => r.was.map((v, i) => (auto(r, i) || isBlank(v) ? null : sheetValue(as[i], v)));
-  if (rows.every((r) => values(r).every((v) => v == null))) { await end('refused', { rows, note: 'Nothing was added: it was empty, or your sheet works it out itself.' }); return; }
+  if (rows.every((r) => values(r).every((v) => v == null))) { await end('refused', { rows, note: 'Nothing was added: it was empty, or it is worked out from other cells.' }); return; }
   const holds = (r: SeenRow, want: (i: number) => Raw) => r.was.every((_, i) => auto(r, i) || sameCell(now.cell(r.row, first + i)?.v, want(i)));
   const there = (r: SeenRow) => holds(r, (i) => r.was[i]);
   if (back && rows.every((r) => there(r) || holds(r, () => null))) {
@@ -555,7 +556,7 @@ async function sendAll(sheetId: string): Promise<Change[]> {
       for (const c of lot) {
         try { await send([c]); } catch (e1) {
           if (!wontTake(e1)) throw e1;
-          await update<Change[]>(CELLS_KEY, (list) => (list ?? []).map((x) => (x.id === c.id ? { ...x, state: 'refused', note: `Google wouldn't take it: ${(e1 as Error).message}` } : x)));
+          await update<Change[]>(CELLS_KEY, (list) => (list ?? []).map((x) => (x.id === c.id ? { ...x, state: 'refused', note: `It wasn't taken: ${(e1 as Error).message}` } : x)));
         }
       }
     }

@@ -80,7 +80,7 @@ export function BottlesPage({ model }: { model: Model }) {
       {open.map((b) => <BottleCard key={`${b.id}#${round}`} model={model} b={b} />)}
       {done.length > 0 && <div class="supp-slot-label">Finished</div>}
       {done.map((b) => <BottleCard key={`${b.id}#${round}`} model={model} b={b} />)}
-      <div class="small muted">Bottles are kept in the {model.settings.tabs.suppBottles} tab of your sheet. Label photos are kept in a private "Health dashboard bottle photos" folder in your Google Drive, with a copy on this device.</div>
+      <div class="small muted">Bottles are kept in the {model.settings.tabs.suppBottles} tab. Label photos are kept in a private "Health dashboard bottle photos" folder in your Google Drive, with a copy on this device.</div>
     </div>
   );
 }
@@ -310,7 +310,7 @@ export function NewBottlePage({ model, forName, edit }: { model: Model; forName?
 
       <div class="card stack">
         <h2 style={{ margin: 0, fontSize: '16px' }}>1. Photos</h2>
-        <div class="small muted">The front, and the ingredients panel. {photoStore.where}: they're not put in your sheet.</div>
+        <div class="small muted">The front, and the ingredients panel. {photoStore.where}: they're not kept with your numbers.</div>
         <div class="bottle-shots">
           <PhotoSlot title="Front" url={front} onPick={(f) => snap('front', f)} />
           <PhotoSlot title="Ingredients" url={label} onPick={(f) => snap('label', f)} />

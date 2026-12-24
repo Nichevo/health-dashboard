@@ -55,12 +55,12 @@ const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-/** Things worth a look today: BP over your limit, a rising early warning, sheet columns that no longer match. */
+/** Things worth a look today: BP over your limit, a rising early warning, columns that no longer match. */
 export function headsUp(model: Model, today: IsoDate): HeadsUp[] {
   const s = model.settings;
   const out: HeadsUp[] = [];
   if (model.cols.problems.length) {
-    out.push({ key: 'columns', title: 'Sheet columns', text: `${plural(model.cols.problems.length, 'column')} couldn't be matched in your sheet`, href: '#/setup' });
+    out.push({ key: 'columns', title: 'Columns', text: `${plural(model.cols.problems.length, 'column')} couldn't be matched`, href: '#/setup' });
   }
   const limits = { sys: s.bpLimitSys, dia: s.bpLimitDia };
   const bp = bpPage(model.days, today, { limits, morningsPerWeek: s.bpMorningsPerWeek, schedule: s.bpSchedule }).last7;

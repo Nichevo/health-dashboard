@@ -57,6 +57,8 @@ const SCHEMA = [
   // A line per save: which rows it was about. Devices ask what changed since the last line they have seen (server/changes.ts).
   // was: what the cells that changed held before, when the save knows. Rows that come from the sheet are written as they are, so those don't.
   `CREATE TABLE IF NOT EXISTS log (no INTEGER PRIMARY KEY, at TEXT NOT NULL, tab TEXT NOT NULL, rows TEXT NOT NULL, was TEXT)`,
+  // Saves made in the last days and their answers, so that one that is sent twice isn't done twice (server/edit.ts).
+  `CREATE TABLE IF NOT EXISTS edits (id TEXT PRIMARY KEY, at TEXT NOT NULL, answer TEXT NOT NULL) WITHOUT ROWID`,
   // The first version kept old rows here. Nothing uses them any more.
   `DROP TABLE IF EXISTS changes`,
 ];
@@ -79,7 +81,7 @@ export async function addUse(db: D1, done: D1Result<unknown>[]): Promise<Usage> 
 /** Counting is a write, so it fails once the day's writes are used up. That mustn't stop a read. */
 const countRead = (db: D1, done: D1Result<unknown>) => addUse(db, [done]).catch(() => undefined);
 
-const utcDay = () => new Date().toISOString().slice(0, 10);
+export const utcDay = () => new Date().toISOString().slice(0, 10);
 
 /** What this database has used so far today. Costs one row read. */
 export async function usedToday(db: D1): Promise<Usage> {
@@ -137,6 +139,8 @@ export interface DeviceFound {
   name: string;
   /** When its version of the app was made. */
   built: string;
+  /** That version goes along when the database takes the lead. Older ones don't say. */
+  follows?: boolean;
   day: string;
   /** Rows it reads for the app, and how many of those it had to ask for: after the first time only what changed. */
   rows: number;
@@ -151,66 +155,19 @@ export interface DeviceFound {
 /** The last time a device looked, and the first day since when it read the same as the sheet has. */
 export interface DeviceCheck extends DeviceFound { since: string | null }
 
-/** One day's comparison with the sheet, all tabs together. */
-export interface DayCheck { day: string; missed: number | null; cells: (MissedCell & { tab: string })[] }
-
-export interface Overview {
-  tabs: TabState[];
-  /** Used so far today. */
-  usage: Usage;
-  /** The last 30 days with any use, newest first. */
-  days: DayUsage[];
-  bytes: number;
-  /** Which sheet this is a copy of. Null when that was never noted. */
-  sheet: string | null;
-  /** The last 30 daily comparisons, newest first. */
-  checks: DayCheck[];
-  /** How the app's own sums did last time. Null when they were never compared. */
-  sums: SumsCheck | null;
-  /** Your devices, the last one to look first. */
-  devices: DeviceCheck[];
-}
-
 /** One line of `facts` per device. */
-const DEVICE = 'device ';
-const isDevice = `name >= '${DEVICE}' AND name < 'device!'`;
-
-export async function overview(db: D1): Promise<Overview> {
-  const [tabs, used, facts, checks] = await db.batch([
-    db.prepare(`SELECT name, row_count AS rows, copied_at AS copiedAt, checked_at AS checkedAt, differences FROM tabs ORDER BY position, name`),
-    db.prepare(`SELECT day, rows_read AS read, rows_written AS written FROM usage ORDER BY day DESC LIMIT 30`),
-    db.prepare(`SELECT name, value FROM facts WHERE name IN ('sheet', 'sums') OR (${isDevice})`),
-    db.prepare(`SELECT day, tabs FROM checks ORDER BY day DESC LIMIT 30`),
-  ]);
-  const days = used.results as unknown as DayUsage[];
-  const today = days.find((d) => d.day === utcDay());
-  const known = facts.results as { name: string; value: string }[];
-  const fact = (name: string) => known.find((f) => f.name === name)?.value;
-  return {
-    tabs: tabs.results as unknown as TabState[],
-    usage: { read: today?.read ?? 0, written: today?.written ?? 0 },
-    days,
-    bytes: tabs.meta.size_after ?? 0,
-    sheet: fact('sheet') ?? null,
-    checks: (checks.results as { day: string; tabs: string }[]).map((c) => together(c.day, JSON.parse(c.tabs) as Record<string, Found>)),
-    sums: JSON.parse(fact('sums') ?? 'null') as SumsCheck | null,
-    devices: known.filter((f) => f.name.startsWith(DEVICE)).map((f) => JSON.parse(f.value) as DeviceCheck).sort((a, b) => (a.day < b.day ? 1 : -1)),
-  };
-}
-
-function together(day: string, tabs: Record<string, Found>): DayCheck {
-  const told = Object.entries(tabs).flatMap(([tab, found]) => (found ? [{ tab, ...found }] : []));
-  return { day, missed: told.length ? told.reduce((n, t) => n + t.missed, 0) : null, cells: told.flatMap((t) => t.cells.map((c) => ({ tab: t.tab, ...c }))) };
-}
+export const DEVICE = 'device ';
+export const isDevice = `name >= '${DEVICE}' AND name < 'device!'`;
 
 /**
  * A page of a tab's rows as JSON text: {"rows":[[row, [cells]], …],"more":…}.
  * The cells are already JSON, so they are passed on without being read, which
- * keeps the request inside the free plan's computing time.
+ * keeps the request inside the free plan's computing time. With `from` it's only
+ * the first row, for its headings, and the rows about that day or a later one.
  */
-export async function readRows(db: D1, tab: string, after: number, limit: number): Promise<string> {
-  const got = await db.prepare(`SELECT row_no, cells FROM sheet_rows WHERE tab = ?1 AND row_no > ?2 ORDER BY row_no LIMIT ?3`)
-    .bind(tab, after, limit).all<{ row_no: number; cells: string }>();
+export async function readRows(db: D1, tab: string, after: number, limit: number, from: string | null = null): Promise<string> {
+  const got = await db.prepare(`SELECT row_no, cells FROM sheet_rows WHERE tab = ?1 AND row_no > ?2${from ? ' AND (day >= ?4 OR row_no = 1)' : ''} ORDER BY row_no LIMIT ?3`)
+    .bind(tab, after, limit, ...(from ? [from] : [])).all<{ row_no: number; cells: string }>();
   await countRead(db, got);
   return `{"rows":[${got.results.map((r) => `[${r.row_no},${r.cells}]`).join(',')}],"more":${got.results.length === limit}}`;
 }
@@ -221,15 +178,8 @@ const KEEP_LINES = 5_000;
 /** A row to save: its number, the date it is about, and its cells. */
 export type RowIn = [row: number, day: string | null, cells: (string | number | boolean)[]];
 
-/**
- * Saves rows and removes the ones in `gone`, all or nothing. A row that is
- * already the same isn't written again.
- *
- * What a row held before isn't kept: these are copies of the sheet, which has
- * its own history. Formulas there change a few hundred rows a day, so keeping
- * every old version here would fill the free plan's storage in a few years.
- */
-export async function saveRows(db: D1, tab: string, rows: RowIn[], gone: number[]): Promise<Usage> {
+/** Writes rows and removes the ones in `gone`. A row that is already the same isn't written again. */
+export function rowStatements(db: D1, tab: string, rows: RowIn[], gone: number[]): D1Statement[] {
   const work: D1Statement[] = [];
   if (rows.length) {
     work.push(db.prepare(
@@ -242,11 +192,28 @@ export async function saveRows(db: D1, tab: string, rows: RowIn[], gone: number[
   if (gone.length) {
     work.push(db.prepare(`DELETE FROM sheet_rows WHERE tab = ?1 AND row_no IN (SELECT value FROM json_each(?2))`).bind(tab, JSON.stringify(gone)));
   }
-  work.push(
-    db.prepare(`INSERT INTO log (at, tab, rows) VALUES (?1, ?2, ?3)`).bind(new Date().toISOString(), tab, JSON.stringify([...rows.map((r) => r[0]), ...gone])),
-    db.prepare(`DELETE FROM log WHERE no <= (SELECT MAX(no) FROM log) - ?1`).bind(KEEP_LINES),
-  );
-  return addUse(db, await db.batch(work));
+  return work;
+}
+
+/** What the cells of a save held before, by row number: [column, value] for each one that changed, or null for a row that wasn't there. */
+export type Was = Record<string, [column: number, value: string | number | boolean][] | null>;
+
+/** The next line of the log, or exactly line `no`: that fails when another save has taken it. */
+export const logLine = (db: D1, tab: string, rows: number[], no: number | null = null, was: Was | null = null): D1Statement =>
+  db.prepare(`INSERT INTO log (no, at, tab, rows, was) VALUES (?1, ?2, ?3, ?4, ?5)`).bind(no, new Date().toISOString(), tab, JSON.stringify(rows), was && JSON.stringify(was));
+/** Another save took that line first, or a save was sent twice at the same moment. */
+export const isTaken = (e: unknown) => /UNIQUE constraint failed/i.test(e instanceof Error ? e.message : '');
+export const trimLog = (db: D1): D1Statement => db.prepare(`DELETE FROM log WHERE no <= (SELECT MAX(no) FROM log) - ?1`).bind(KEEP_LINES);
+
+/**
+ * Saves rows of a tab as they are in the sheet, all or nothing.
+ *
+ * What a row held before isn't kept: these are copies of the sheet, which has
+ * its own history. Formulas there change a few hundred rows a day, so keeping
+ * every old version here would fill the free plan's storage in a few years.
+ */
+export async function saveRows(db: D1, tab: string, rows: RowIn[], gone: number[]): Promise<Usage> {
+  return addUse(db, await db.batch([...rowStatements(db, tab, rows, gone), logLine(db, tab, [...rows.map((r) => r[0]), ...gone]), trimLog(db)]));
 }
 
 export interface TabNote {
@@ -320,7 +287,14 @@ export async function noteDevice(db: D1, found: DeviceFound): Promise<DeviceChec
   return now;
 }
 
-/** Notes that a backup is being put back into a tab: until the next copy it isn't what the sheet was, and that is no fault. */
+/**
+ * Notes that a backup is being put back into a tab: until the next copy it isn't
+ * what the sheet was, and that is no fault. While the database leads, what the
+ * sheet has more of isn't new then, so it isn't taken over by itself (src/data/apart.ts).
+ */
 export async function noteRestore(db: D1, tab: string): Promise<void> {
-  await addUse(db, [await db.prepare(`UPDATE tabs SET copied_at = NULL WHERE name = ?1`).bind(tab).all()]);
+  await addUse(db, await db.batch([
+    db.prepare(`UPDATE tabs SET copied_at = NULL WHERE name = ?1`).bind(tab),
+    db.prepare(`UPDATE facts SET value = json_insert(value, '$.left[#]', ?1) WHERE name = 'in sheet'`).bind(tab),
+  ]));
 }

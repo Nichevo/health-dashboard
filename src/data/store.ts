@@ -1,6 +1,10 @@
 import { del, get, set, update } from 'idb-keyval';
 import { CantReach, NeedsSignIn } from '../google/auth';
-import { SheetsError, SheetsTimeout, addTab, append, batchGet, batchUpdateValues, clearWritten, ensureColumns, isQuotaError, readSoFar, rowFromRange, sheetModified, sheetTitles, tab, writtenRows } from '../google/sheets';
+import { SheetsError, SheetsTimeout, clearWritten, isQuotaError, readSoFar, rowFromRange, tab, writtenRows } from '../google/sheets';
+import { addTab, append, batchGet, batchUpdateValues, checkLead, ensureColumns, sheetModified, sheetTitles } from './source';
+import { databaseLeads } from './leads';
+import { fetchOwn, forgetOwn } from './ownSheet';
+import { readDatabase } from './database';
 import type { IsoDate } from './dates';
 import { buildHeaderMap, type HeaderMap } from './headers';
 import { SETTINGS_TAB, defaultSettingsRows, parseSettings, type Settings } from './settings';
@@ -40,7 +44,7 @@ import { addDays } from './dates';
 import { TESTS_TAB, TEST_COLUMNS, parseTests, testToRow, type TestDef } from './tests';
 import { FINDINGS_TAB, FINDING_COLUMNS, findingToRow, parseFindings, type FindingRecord } from './findings';
 import { TRACKING_TAB, parseTracking, readDate, resolveColumns, type DayRow, type ResolvedColumns } from './tracking';
-import { allRanges, extraRanges, readFrom, rowsByTab, snapshotOf, tabCopies, type Snapshot } from './snapshot';
+import { SNAPSHOT_KEY, allRanges, extraRanges, readFrom, rowsByTab, snapshotOf, tabCopies, type Snapshot } from './snapshot';
 import { planLogWrite, type LogEntry, type WritePlan } from './write';
 
 // Loads everything the app shows in one round of requests, caches it on the
@@ -119,7 +123,6 @@ export interface FoodModel {
   plan: PlanItem[];
 }
 
-const CACHE_KEY = 'hd.snapshot';
 // Written by data/glucoseReadings.ts and pages/useFindings.ts; named here so signing out removes them.
 const READINGS_KEY = 'hd.glucoseReadings';
 const FINDINGS_KEY = 'hd.findings';
@@ -523,7 +526,21 @@ const localDay = (t: number) => todayIso(new Date(t));
  * matches the sheet's (if it doesn't, everything is read again).
  */
 export async function fetchSnapshot(sheetId: string, opts: { full?: boolean } = {}): Promise<Snapshot> {
-  const prev = await cachedSnapshot();
+  if (databaseLeads()) return fetchOwn(opts.full);
+  // Asked at the same time, because it's nearly always still the sheet.
+  const lead = checkLead(LEAD_FRESH_MS);
+  lead.catch(() => {});
+  // When it isn't, that's what counts, also if the sheet couldn't be read.
+  try { return await fetchSheet(sheetId, opts); } finally { await lead; }
+}
+
+/** At each refresh the database is asked whether it leads by now, but not for the ones that follow right after it. */
+const LEAD_FRESH_MS = 60_000;
+
+async function fetchSheet(sheetId: string, opts: { full?: boolean }): Promise<Snapshot> {
+  const kept = await cachedSnapshot();
+  // A copy from the time that the database led has nothing to do with what the sheet holds now.
+  const prev = kept?.own ? undefined : kept;
   // The tab list rarely changes, so a recent one is reused. If a tab it names
   // has gone, Google answers 400 and the list is read again.
   const recent = !!prev?.tabs?.length && Date.now() - (prev.tabsReadAt ?? 0) < TABS_FRESH_MS;
@@ -616,7 +633,7 @@ async function readSome(sheetId: string, prev: Snapshot | undefined, tabs: strin
   try {
     await noteChanges(sheetId, prev && { at: prev.loadedAt, tabs: tabCopies(prev) }, { at: now, tabs: tabCopies(snapshot) });
   } catch { /* see above */ }
-  await set(CACHE_KEY, snapshot).catch(() => {});
+  await set(SNAPSHOT_KEY, snapshot).catch(() => {});
   return snapshot;
 }
 
@@ -645,31 +662,38 @@ export async function cachedEntries(): Promise<EntriesCache | undefined> {
   return get<EntriesCache>(ENTRIES_KEY).catch(() => undefined);
 }
 
-/**
- * Reads FatSecret Entries from `from` onwards. The tab is sorted by date, so
- * the date column is read first to find where to start, then only those rows.
- */
+/** Reads FatSecret Entries from `from` onwards. */
 export async function fetchEntries(sheetId: string, tabName: string, from: IsoDate): Promise<EntriesCache> {
+  const rows = databaseLeads() ? [...(await readDatabase(tabName, { from, everyday: true })).values()] : await sheetEntries(sheetId, tabName, from);
+  const cache = { loadedAt: Date.now(), from, entries: parseFoodEntries(rows) };
+  await set(ENTRIES_KEY, cache).catch(() => {});
+  return cache;
+}
+
+/**
+ * The heading and those rows as they are in the sheet. The tab is sorted by date,
+ * so the date column is read first to find where to start, then only those rows.
+ */
+async function sheetEntries(sheetId: string, tabName: string, from: IsoDate): Promise<unknown[][]> {
   const [dates] = await batchGet(sheetId, [`${tab(tabName)}!A1:A`]);
   const col = dates.values ?? [];
   let first = col.findIndex((r, i) => i > 0 && (toDate(r?.[0]) ?? '') >= from);
   if (first < 0) first = col.length;
   const [header, body] = await batchGet(sheetId, [`${tab(tabName)}!A1:Z1`, `${tab(tabName)}!A${first + 1}:Z`]);
-  const cache = { loadedAt: Date.now(), from, entries: parseFoodEntries([...(header.values ?? []), ...(body.values ?? [])]) };
-  await set(ENTRIES_KEY, cache).catch(() => {});
-  return cache;
+  return [...(header.values ?? []), ...(body.values ?? [])];
 }
 
 export async function cachedSnapshot(): Promise<Snapshot | undefined> {
-  return get<Snapshot>(CACHE_KEY).catch(() => undefined);
+  return get<Snapshot>(SNAPSHOT_KEY).catch(() => undefined);
 }
 
 /** Removes everything of yours kept on this device, entries still waiting to be sent included. */
 export async function clearCache(): Promise<void> {
   forgetTabs();
   forgetEntered();
+  forgetOwn();
   await Promise.all(
-    [CACHE_KEY, OUTBOX_KEY, ENTRIES_KEY, FAST_OUTBOX_KEY, SLEEP_OUTBOX_KEY, SUPP_OUTBOX_KEY, DRINK_OUTBOX_KEY, CHECKIN_OUTBOX_KEY, CELLS_KEY, READINGS_KEY, FINDINGS_KEY, SYNC_KEY, TABLES_KEY, OWN_KEY].map((k) => del(k)),
+    [SNAPSHOT_KEY, OUTBOX_KEY, ENTRIES_KEY, FAST_OUTBOX_KEY, SLEEP_OUTBOX_KEY, SUPP_OUTBOX_KEY, DRINK_OUTBOX_KEY, CHECKIN_OUTBOX_KEY, CELLS_KEY, READINGS_KEY, FINDINGS_KEY, SYNC_KEY, TABLES_KEY, OWN_KEY].map((k) => del(k)),
   ).catch(() => {});
 }
 

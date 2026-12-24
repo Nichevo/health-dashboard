@@ -3,7 +3,8 @@ import { fakeGoogle, type Google, type Worked } from './google';
 import { keepStorage, world } from './world';
 import { fakeD1 } from './d1';
 import { addDays, isoToSerial, todayIso } from '../src/data/dates';
-import { makeTables, noteSums, overview, type SumsCheck } from '../server/database';
+import { makeTables, noteSums, type SumsCheck } from '../server/database';
+import { overview } from '../server/overview';
 
 // Once a day the app holds its own sums against the sheet's formulas. The sheet
 // here is made up, formulas included.
@@ -60,7 +61,7 @@ async function start(change?: (tabs: Record<string, unknown[][]>) => void) {
   const { checkSums } = await import('../src/data/sumsCheck');
   const { readOverview } = await import('../src/data/database');
   const copies = tabCopies(await store.fetchSnapshot(ID, { full: true }));
-  g.asked.length = 0;
+  g.asked.length = calls.length = 0;
   return { g, calls, check: () => checkSums(ID, copies), kept: async () => (await readOverview()).sums };
 }
 const cell = (v: unknown, f?: string): Worked => ({ v, f });
@@ -69,8 +70,8 @@ describe('holding the sums against the sheet', () => {
   it('finds them all the same, and keeps that with the database', async () => {
     const { check, kept, g } = await start();
     const found = await check();
-    // Three columns of Tracking for 10 days, and four next to the notes.
-    expect(found).toEqual({ day: today, cells: 3 * DAYS + 4 * DAYS, own: 0, other: 0, examples: [], since: today });
+    // Three columns of Tracking for 10 days, the days beside the notes, and four more next to those.
+    expect(found).toEqual({ day: today, cells: 3 * DAYS + (DAYS - 1) + 4 * DAYS, own: 0, other: 0, examples: [], since: today });
     expect(await kept()).toEqual(found);
     // The tabs in one request, and one for the words that are tidied.
     expect(g.asked).toEqual([["'Tracking'!A1:ZZ", "'Food scores'!A1:ZZ"], ["'Food scores'!N2:N2"]]);

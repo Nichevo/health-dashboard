@@ -95,7 +95,7 @@ describe('planLogWrite', () => {
   });
   it('rejects bad input and missing columns', () => {
     const plan = planLogWrite({ date: '2026-11-02', fields: { weight: 'abc', bpAmSys: '120' }, exercises: {}, supps: {} }, cols, existing);
-    expect(plan.skipped.map((s) => s.reason)).toEqual(['not a number', 'column not found in the sheet']);
+    expect(plan.skipped.map((s) => s.reason)).toEqual(['not a number', 'column not found']);
   });
   it('neutralises formula-like text', () => expect(safeText('=HYPERLINK("x")')).toBe(`'=HYPERLINK("x")`));
 });

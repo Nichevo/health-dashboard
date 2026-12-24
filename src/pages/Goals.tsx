@@ -92,7 +92,7 @@ export function SundayReview({ model }: { model: Model }) {
       </div>
       <label class="field">Or your own<input type="text" value={own} onInput={(e) => setOwn((e.target as HTMLInputElement).value)} placeholder="e.g. Pack lunch on work days" /></label>
       <button class="btn primary block" type="button" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save review'}</button>
-      <div class="small muted">Saved to a Reviews tab in your sheet. Your focus shows on Today all next week.</div>
+      <div class="small muted">Saved in the Reviews tab. Your focus shows on Today all next week.</div>
     </div>
   );
 }

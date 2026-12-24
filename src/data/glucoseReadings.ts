@@ -1,5 +1,6 @@
 import { get, set } from 'idb-keyval';
-import { batchGet, tab } from '../google/sheets';
+import { tab } from '../google/sheets';
+import { batchGet } from './source';
 import { toDate } from './oura';
 import type { IsoDate } from './dates';
 

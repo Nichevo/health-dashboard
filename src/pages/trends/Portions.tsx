@@ -19,7 +19,7 @@ export function PortionsTopic() {
   const { model } = useApp();
   const [since, setSince] = useState('All');
   const [watch, setWatch] = useState('90 d');
-  if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  if (!model) return <div class="card muted">Your data hasn't loaded yet.</div>;
   const s = model.settings;
   const food = model.food;
   if (!food.portions.length) return <NoTab name={s.tabs.portions} what="portion control" />;

@@ -1,52 +1,13 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useApp } from '../state';
-import { AllowanceUsed, type Cell, type Overview, type Step, type TabResult } from '../data/database';
+import { AllowanceUsed, type Overview, type Step, type TabResult } from '../data/database';
 import { backUpDatabase, putBack, readBackup, shareDropbox, stopBackups, type BackupFile } from '../data/databaseBackup';
 import { backupState } from '../data/dropbox';
+import { databaseLeads } from '../data/leads';
+import { Differences, Progress, num, rowsOf, said, when } from './databaseParts';
 
 // Settings › Your own database: the daily backup in Dropbox, and testing or
-// putting back one. Also the parts that this and the copy from the sheet share.
-
-export const num = (n: number) => n.toLocaleString('en-NZ');
-export const rowsOf = (n: number) => `${num(n)} ${n === 1 ? 'row' : 'rows'}`;
-export const when = (iso: string) => new Date(iso).toLocaleString('en-NZ', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
-export const shown = (c: Cell) => (c === '' ? 'blank' : typeof c === 'string' && c.length > 40 ? `${c.slice(0, 40)}…` : String(c));
-const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-const DOING: Record<Step['doing'], string> = { reading: 'Reading', copying: 'Copying', checking: 'Checking' };
-
-export function Progress({ step }: { step: Step }) {
-  const inTab = step.doing === 'reading' ? 0 : step.doing === 'checking' ? 0.95 : 0.1 + 0.8 * (step.part ?? 0);
-  return (
-    <>
-      <div class="small" role="status">{step.tab ? `${DOING[step.doing]} ${step.tab} (tab ${step.index + 1} of ${step.of})` : 'Starting…'}</div>
-      <div class="progress"><div style={{ width: `${((step.index + inTab) / step.of) * 100}%` }} /></div>
-    </>
-  );
-}
-
-export function Differences({ results, from }: { results: TabResult[]; from: 'sheet' | 'backup' }) {
-  return (
-    <div class="card stack">
-      <h2>What differs</h2>
-      <div class="small muted">{from === 'sheet' ? 'Usually these are changes made in the sheet since the last copy. Copy and check brings them across.' : 'Usually these are changes made since the backup.'}</div>
-      {results.filter((r) => r.differences || r.empty).map((r) => (
-        <div key={r.name}>
-          <b>{r.name}</b>
-          {r.empty ? <div class="small">The sheet's tab came back empty, so its copy was left alone.</div>
-          : r.missing ? <div class="small">The sheet has no tab with this name any more. Its copy ({rowsOf(r.differences)}) was kept.</div> : (
-            <>
-              <div class="small">{rowsOf(r.differences)} {r.differences === 1 ? 'differs' : 'differ'}.</div>
-              <ul class="small" style={{ margin: '4px 0 0', paddingLeft: '18px' }}>
-                {r.cells.map((c) => <li key={c.cell}>{c.cell}: {from} {shown(c.sheet)}, database {shown(c.database)}</li>)}
-              </ul>
-            </>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
+// putting back one.
 
 export function BackupsCard({ state, onChange }: { state: Overview; onChange: () => Promise<unknown> }) {
   const { toast } = useApp();
@@ -142,7 +103,7 @@ export function PutBackCard() {
         {backup && differ > 0 && !step && (
           <>
             <button class="btn" onClick={() => void go(backup, true)}>Put {rowsOf(differ)} back</button>
-            <div class="small muted">While your sheet is the master, the next daily comparison brings the sheet's values back.</div>
+            <div class="small muted">{databaseLeads() ? 'Your sheet keeps what it has. Once the two have been compared again, you choose here which of them is right.' : 'While your sheet is the master, the next daily comparison brings the sheet\'s values back.'}</div>
           </>
         )}
       </div>

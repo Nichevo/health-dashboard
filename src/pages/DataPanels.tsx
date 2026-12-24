@@ -93,7 +93,7 @@ export function ChangesPanel({ log, about, close }: { log: ChangeLog; about?: { 
         );
       })}
       {list.length > 8 && !more && <button class="link" onClick={() => setMore(true)}>Show all {list.length}</button>}
-      <div class="small muted">Made on this device. Changes made elsewhere are in the sheet's own version history.</div>
+      <div class="small muted">Made on this device. Changes you make on another device are listed there.</div>
     </Panel>
   );
 }

@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'database-leads',
+    date: '2026-12-24',
+    title: 'When your own database can take over',
+    text: 'Settings now shows what still has to be true before the app can do without your sheet, such as two weeks without a miss. "Try it out" goes through everything the switch needs and leaves your sheet as it is. Your sheet leads until you say otherwise.',
+    href: '#/setup/database',
+    link: 'See how far it is',
+  },
+  {
     id: 'data-tables',
     date: '2026-12-24',
     title: 'Data: every table of your sheet',

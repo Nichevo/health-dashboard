@@ -7,7 +7,7 @@ import { keepStorage } from './world';
 
 // Whether the app would store what is entered the way the sheet does. All made up.
 
-vi.mock('../src/google/auth', () => ({ getToken: async () => 'token', clearToken: () => {}, renewSoon: () => {} }));
+vi.mock('../src/google/auth', () => ({ getToken: async () => 'token', dropToken: () => {}, NeedsSignIn: class extends Error {}, CantReach: class extends Error {} }));
 vi.mock('idb-keyval', () => ({ get: async () => undefined, set: async () => {}, del: async () => {}, update: async () => {} }));
 
 beforeEach(() => { keepStorage(); });

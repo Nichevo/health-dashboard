@@ -49,7 +49,7 @@ export function DataGrid({ d, ticked, onTick, onDay, onPasted, go }: {
     cols: cols.map(column), count: days.length, order: `${days.length} ${days[0]}`, paste,
     key: (r) => { const x = days[r]; return isGap(x) ? x.from : x; },
     name: (r) => dayName(at(r), d.today),
-    line: (r) => { const x = days[r]; return isGap(x) ? `No days in the sheet from ${dayName(x.from, d.today)} to ${dayName(x.to, d.today)}` : undefined; },
+    line: (r) => { const x = days[r]; return isGap(x) ? `No days from ${dayName(x.from, d.today)} to ${dayName(x.to, d.today)}` : undefined; },
     text: (r, c) => d.text(at(r), cols[c]),
     plain: (r, c) => { const t = d.text(at(r), cols[c]); return t && cols[c].kind === 'percent' ? `${t}%` : t; },
     cls: (r, c) => (d.flag(at(r))?.cells.includes(cols[c].key) ? 'odd' : d.lacks(at(r), cols[c]) ? 'bare' : undefined),

@@ -74,14 +74,14 @@ describe('asking what changed', () => {
   it('gives the rows saved since then as they are now, of the tabs that are asked for', async () => {
     const w = await world();
     const first = await ask(w, '');
-    expect(first).toEqual({ mark: '0', more: false, over: true, tabs: [], rows: {} });
+    expect(first).toEqual({ leads: 'sheet', inSheet: null, mark: '0', more: false, over: true, tabs: [], rows: {} });
     await w.door('save', { tab: 'Log', rows: [[1, null, ['Date', 'Kg']], [2, '2026-01-05', [46027, 80.1]]] });
     await w.door('save', { tab: 'Other', rows: [[1, null, ['x']]] });
     const second = await ask(w, first.mark);
     expect(second).toMatchObject({ more: false, rows: { Log: [[1, ['Date', 'Kg']], [2, [46027, 80.1]]] } });
     expect([second.over, second.rows.Other]).toEqual([undefined, undefined]);
     // Nothing since.
-    expect(await ask(w, second.mark)).toEqual({ mark: second.mark, more: false, tabs: [], rows: {} });
+    expect(await ask(w, second.mark)).toEqual({ leads: 'sheet', inSheet: null, mark: second.mark, more: false, tabs: [], rows: {} });
     // Changed twice and removed: once each, as they are now.
     await w.door('save', { tab: 'Log', rows: [[2, '2026-01-05', [46027, 79.9]]] });
     await w.door('save', { tab: 'Log', rows: [[2, '2026-01-05', [46027, 79.8]]], gone: [1] });

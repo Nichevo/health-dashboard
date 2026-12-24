@@ -163,7 +163,7 @@ function NextNote({ model, p }: { model: Model; p: Period }) {
         <input type="text" value={text} onInput={(e) => setText((e.target as HTMLInputElement).value)} placeholder="e.g. Back to 8,000 steps a day" />
       </label>
       <button class="btn primary" type="button" disabled={busy || !text.trim()} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
-      <div class="small muted">Saved to the Reviews tab in your sheet, and shown at the top of the next {p.kind}'s review.</div>
+      <div class="small muted">Saved in the Reviews tab, and shown at the top of the next {p.kind}'s review.</div>
     </div>
   );
 }

@@ -60,7 +60,7 @@ export function planLogWrite(entry: LogEntry, cols: ResolvedColumns, existing: D
 
   const push = (column: Column | undefined, label: string, value: string | number, current: unknown) => {
     if (!column) {
-      skipped.push({ label, reason: 'column not found in the sheet' });
+      skipped.push({ label, reason: 'column not found' });
       return;
     }
     if (isFormula(formulas[column.index])) {

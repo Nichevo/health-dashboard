@@ -7,7 +7,9 @@
 
 import { BACKUP_HEADING, type Backups } from '../../server/backup';
 import { NotSetUp, bringAcross, call, diffRows, firstCells, inTurn, readDatabase, readOverview, type Match, type Row, type Rows, type Step, type TabResult } from './database';
+import { onceADay } from './daily';
 import { todayIso, type IsoDate } from './dates';
+import { databaseLeads } from './leads';
 
 /** Gives the server the Dropbox sign-in this device was given, so it can send the backups. */
 export const shareDropbox = async (appKey: string, refresh: string): Promise<Backups> => (await call<{ backups: Backups }>('dropbox', { appKey, refresh })).backups;
@@ -27,30 +29,21 @@ export async function backUpDatabase(day: IsoDate = todayIso(), onPart?: (rows: 
 }
 
 const KEY = 'hd.databaseBackup';
-const RETRY_MS = 60 * 60_000;
-let running = false;
 
 /** Forgets that today was looked after, so the next look makes a backup. */
 export const backUpAgain = () => { try { localStorage.removeItem(KEY); } catch { /* storage unavailable */ } };
 
 /** Once a day: makes sure the day's backup is in Dropbox. A failed try is made again after an hour. */
-export async function backUpDatabaseIfDue(day: IsoDate = todayIso()): Promise<void> {
-  let kept: { day?: IsoDate; triedAt?: number } = {};
-  try { kept = JSON.parse(localStorage.getItem(KEY) ?? '{}'); } catch { /* start again */ }
-  if (running || kept.day === day || (kept.triedAt && Date.now() - kept.triedAt < RETRY_MS)) return;
-  running = true;
-  let next: typeof kept = { day };
+export const backUpDatabaseIfDue = (day: IsoDate = todayIso()): Promise<void> => onceADay(KEY, day, async () => {
   try {
     const { backups } = await readOverview();
     if (backups.on && backups.last?.day !== day) await backUpDatabase(day);
   } catch (e) {
     // Without a database there is nothing to do today.
-    if (!(e instanceof NotSetUp)) next = { triedAt: Date.now() };
-  } finally {
-    running = false;
-    try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
+    if (!(e instanceof NotSetUp)) throw e;
   }
-}
+  return 'done';
+});
 
 /** A backup read from its file. */
 export interface BackupFile { made: string; rows: number; tabs: Map<string, Rows> }
@@ -85,11 +78,11 @@ export async function putBack(backup: BackupFile, { write, onStep, signal }: { w
     tell('checking');
     const columns = [...rows.values()].reduce((n, r) => Math.max(n, r.length), 1);
     const { database, diff, sent } = await inTurn(async (): Promise<Match> => {
-      const have = await readDatabase(name, columns, signal);
+      const have = await readDatabase(name, { columns, signal });
       const first = diffRows(rows, have);
       if (!write || !(first.changed.length + first.gone.length)) return { database: have, diff: first, sent: 0 };
       await call('restore', { tab: name }, signal);
-      return bringAcross(name, columns, rows, have, first, { signal, tell });
+      return bringAcross(name, columns, rows, have, first, { signal, tell, leads: databaseLeads() ? 'database' : 'sheet' });
     });
     results.push({ name, rows: rows.size, sent, differences: diff.changed.length + diff.gone.length, cells: firstCells(rows, database, diff) });
   }

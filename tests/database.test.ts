@@ -262,7 +262,8 @@ describe('the warning on the Status page', () => {
   it('says when copies wait for the next day, and when the whole account does', async () => {
     expect((await row([day(0, 0, 80_050)]))[0]).toMatchObject({ level: 'info', value: 'Copies wait until 1:00 pm' });
     const { databaseRows } = await import('../src/calc/status');
-    expect(databaseRows('used up', now, '1:00 pm')).toMatchObject([{ level: 'late', value: 'Used up', sub: 'until 1:00 pm' }]);
+    expect(databaseRows('sheet', now, '1:00 pm')).toMatchObject([{ level: 'late', value: 'Used up', sub: 'until 1:00 pm', how: expect.stringContaining('The app works from your sheet as usual') }]);
+    expect(databaseRows('database', now, '1:00 pm')[0].how).toContain('What you enter waits on this device until then');
   });
 });
 

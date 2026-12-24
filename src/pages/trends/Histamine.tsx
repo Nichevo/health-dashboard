@@ -19,7 +19,7 @@ export function HistamineTopic() {
   const { model } = useApp();
   const [kind, setKind] = useState<ScoreKind>('histamine');
   const [period, setPeriod] = useState('90 d');
-  if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  if (!model) return <div class="card muted">Your data hasn't loaded yet.</div>;
   if (!model.cols.fields.histamine) {
     return <div class="card muted">No "Histamine" column found in the Tracking tab. The daily food scores come from the Food scores columns there.</div>;
   }

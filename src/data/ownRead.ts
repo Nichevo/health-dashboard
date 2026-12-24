@@ -2,13 +2,15 @@
 //
 // The first time, a device reads all rows of the tabs the app uses. After that
 // it keeps them and only asks for the rows that were saved since, so a refresh
-// is one short request (server/changes.ts). The sheet still leads: for now this
-// is only held against it (ownCheck.ts).
+// is one short request (server/changes.ts). While the sheet leads, this is only
+// held against it (ownCheck.ts). When the database does, ownSheet.ts uses it.
 
 import { call, readDatabase, tidyRow, type Row } from './database';
 import { SETTINGS_TAB, parseSettings } from './settings';
 import { allRanges, sizeOf, snapshotOf, tabCopies, type Snapshot } from './snapshot';
 import { TRACKING_TAB } from './tracking';
+import { databaseLeads, heard } from './leads';
+import type { InSheet, Leads } from '../../server/leads';
 
 /** Where it's kept on this device. */
 export const OWN_KEY = 'hd.own';
@@ -23,9 +25,14 @@ export interface OwnCopy {
   rows: Map<string, unknown[][]>;
   /** Which part of those tabs is here, such as 'Plan'!A1:Z120. */
   ranges: Map<string, string>;
+  /** How far the sheet is, once the database leads. */
+  inSheet?: InSheet | null;
 }
 
-interface Changes { mark: string; more: boolean; over?: boolean; tabs: string[]; rows: Record<string, [row: number, cells: Row | null][]> }
+/** A part of a tab, such as Plan and 'Plan'!A1:Z120. */
+export interface TabPart { name: string; range: string }
+
+interface Changes { leads?: Leads; inSheet?: InSheet | null; mark: string; more: boolean; over?: boolean; tabs: string[]; rows: Record<string, [row: number, cells: Row | null][]> }
 
 /** A tab's rows with some of them changed. Only the part that's in `range` is kept. */
 export function withRows(rows: unknown[][], changed: Iterable<[row: number, cells: Row | null]>, range: string): unknown[][] {
@@ -45,12 +52,13 @@ export async function follow(copy: OwnCopy): Promise<number> {
   let asked = 0;
   for (let more = true; more;) {
     const now = await call<Changes>('changes', { mark: copy.mark, tabs: [...copy.rows.keys()] });
+    heard(now.leads);
     if (now.over) copy.rows.clear();
     for (const [name, changed] of Object.entries(now.rows)) {
       copy.rows.set(name, withRows(copy.rows.get(name)!, changed, copy.ranges.get(name)!));
       asked += changed.length;
     }
-    ({ mark: copy.mark, tabs: copy.tabs, more } = now);
+    ({ mark: copy.mark, tabs: copy.tabs, inSheet: copy.inSheet, more } = now);
   }
   return asked;
 }
@@ -59,12 +67,12 @@ export async function follow(copy: OwnCopy): Promise<number> {
 const AT_ONCE = 4;
 
 /** Reads these parts of tabs whole, and says how many rows that took. `after` hears it each time a tab is in. */
-export async function readTabs(copy: OwnCopy, parts: { name: string; range: string }[], after: (rows: number) => Promise<void> = async () => {}): Promise<number> {
+export async function readTabs(copy: OwnCopy, parts: TabPart[], after: (rows: number) => Promise<void> = async () => {}): Promise<number> {
   const next = parts.values();
   let asked = 0;
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (const { name, range } of next) {
-      const all = await readDatabase(name);
+      const all = await readDatabase(name, { everyday: databaseLeads() });
       copy.rows.set(name, withRows([], all, range));
       copy.ranges.set(name, range);
       asked += all.size;
@@ -74,8 +82,18 @@ export async function readTabs(copy: OwnCopy, parts: { name: string; range: stri
   return asked;
 }
 
-/** Whether as much of a tab is here as the app needs. */
-export const isHere = (copy: OwnCopy, part: { name: string; range: string }) => copy.rows.has(part.name) && copy.ranges.get(part.name) === part.range;
+/** Whether at least this part of a tab is here. */
+export function isHere(copy: OwnCopy, { name, range }: TabPart): boolean {
+  if (!copy.rows.has(name)) return false;
+  const [have, want] = [sizeOf(copy.ranges.get(name)!), sizeOf(range)];
+  return have.columns >= want.columns && have.lastRow >= want.lastRow;
+}
+
+/** That part's rows. When no more than that is here, it's the very list. */
+function rowsOf(copy: OwnCopy, { name, range }: TabPart): unknown[][] {
+  const rows = copy.rows.get(name)!;
+  return copy.ranges.get(name) === range ? rows : withRows([], rows.map((r, i) => [i + 1, r as Row]), range);
+}
 
 /** The copy that a snapshot was made from. */
 export const copyOf = (s: Snapshot | undefined): OwnCopy => {
@@ -88,27 +106,27 @@ const HEADINGS = 5;
 /** The first time, what's there is kept after every so many rows, so closing the app half way isn't starting again. */
 const KEEP_AFTER = 15_000;
 
-/**
- * What the database has now, and how many rows had to be asked for. `prev` is
- * what this device got from it last time, or what `keep` was given when it
- * didn't get to the end.
- */
-export async function readOwn(prev: Snapshot | undefined, keep: (s: Snapshot) => Promise<void>): Promise<{ snapshot: Snapshot; asked: number }> {
-  const started = Date.now();
-  const copy = copyOf(prev);
-  const snapshot = (): Snapshot => {
-    const at = Date.now();
-    return snapshotOf(copy.rows, {
-      loadedAt: at,
-      header: (copy.rows.get(TRACKING_TAB) ?? []).slice(0, HEADINGS),
-      tabs: copy.tabs,
-      lastRead: { kind: prev?.own ? 'quick' : 'full', ms: at - started, bytes: 0, at },
-      own: { mark: copy.mark, ranges: Object.fromEntries([...copy.ranges].filter(([name]) => copy.rows.has(name))) },
-    });
-  };
-  /** The tabs that aren't here yet, or not as much of them as the app reads now. */
+/** The parts of tabs that the app shows, by the tab names in Settings. */
+const partsShown = (copy: OwnCopy) => allRanges(parseSettings(copy.rows.get(SETTINGS_TAB) ?? []).tabs, copy.tabs);
+
+/** A copy as the app shows it. `kind` and `started` say how the read that made it went. */
+export function shownOf(copy: OwnCopy, kind: 'full' | 'quick', started: number): Snapshot {
+  const parts = partsShown(copy).filter((p) => isHere(copy, p));
+  const at = Date.now();
+  return snapshotOf(new Map(parts.map((p) => [p.name, rowsOf(copy, p)])), {
+    loadedAt: at,
+    header: (copy.rows.get(TRACKING_TAB) ?? []).slice(0, HEADINGS),
+    tabs: copy.tabs,
+    lastRead: { kind, ms: at - started, bytes: 0, at },
+    own: { mark: copy.mark, ranges: Object.fromEntries(parts.map((p) => [p.name, p.range])) },
+  });
+}
+
+/** Brings a copy up to date, with everything in it that the app shows, and says how many rows had to be asked for. `keep` hears it now and then when that's a lot. */
+export async function complete(copy: OwnCopy, keep: () => Promise<void>): Promise<number> {
+  /** What isn't here yet, or not as much of it as the app reads now. */
   const missing = () => {
-    const all = allRanges(parseSettings(copy.rows.get(SETTINGS_TAB) ?? []).tabs, copy.tabs).filter((p) => !isHere(copy, p));
+    const all = partsShown(copy).filter((p) => !isHere(copy, p));
     // Which tabs there are is in Settings, so that one goes first.
     return all.some((p) => p.name === SETTINGS_TAB) ? all.filter((p) => p.name === SETTINGS_TAB) : all;
   };
@@ -117,16 +135,28 @@ export async function readOwn(prev: Snapshot | undefined, keep: (s: Snapshot) =>
     since += rows;
     if (since < KEEP_AFTER) return;
     since = 0;
-    await keep(snapshot());
+    await keep();
   };
-
   let asked = await follow(copy);
   for (let parts = missing(); parts.length; parts = missing()) {
     asked += await readTabs(copy, parts, kept);
     // What was saved while they were being read.
     asked += await follow(copy);
   }
-  const now = snapshot();
-  await keep(now);
-  return { snapshot: now, asked };
+  return asked;
+}
+
+/**
+ * What the database has now, and how many rows had to be asked for. `prev` is
+ * what this device got from it last time, or what `keep` was given when it
+ * didn't get to the end.
+ */
+export async function readOwn(prev: Snapshot | undefined, keep: (s: Snapshot) => Promise<void>): Promise<{ snapshot: Snapshot; asked: number }> {
+  const started = Date.now();
+  const copy = copyOf(prev);
+  const shown = () => shownOf(copy, prev?.own ? 'quick' : 'full', started);
+  const asked = await complete(copy, () => keep(shown()));
+  const snapshot = shown();
+  await keep(snapshot);
+  return { snapshot, asked };
 }

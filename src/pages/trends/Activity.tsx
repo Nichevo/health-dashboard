@@ -17,7 +17,7 @@ export function ActivityTopic() {
   const [weekBack, setWeekBack] = useState(0);
   const range = useChartRange('6M');
   const [cal, setCal] = useCalendarView('walking');
-  if (!model) return <div class="card muted">Your sheet hasn't loaded yet.</div>;
+  if (!model) return <div class="card muted">Your data hasn't loaded yet.</div>;
   if (!model.oura.days.length && !model.oura.workouts.length) return <NoOura />;
   const s = model.settings;
   const lv = activityTargets(model.exercise, s);

@@ -66,8 +66,8 @@ export interface FoodScores {
   tidiedAt: { row: number; column: number };
 }
 
-/** Reads the Food scores tab. Null when it isn't laid out as expected. */
-export function readFoodScores(tab: string, rows: Rows): FoodScores | null {
+/** Reads the Food scores tab. Null when it isn't laid out as expected. `days` are the ones in Tracking, oldest first. */
+export function readFoodScores(tab: string, rows: Rows, days: number[] = []): FoodScores | null {
   const order = [...rows.keys()].sort((a, b) => a - b);
   const find = (label: RegExp) => order.find((n) => label.test(text(rows.get(n)![0])));
   const at = (n: number | undefined, column: number): Cell => (n == null || column < 0 ? '' : rows.get(n)?.[column] ?? '');
@@ -88,10 +88,14 @@ export function readFoodScores(tab: string, rows: Rows): FoodScores | null {
   const fromNote = threeOf(heads, 'notes raw ', noteDate);
 
   const logDay = (n: number) => dayIn(at(n, logDate));
-  const noteDay = (n: number) => dayIn(at(n, noteDate));
   const below = order.filter((n) => n > top);
   const logRows = below.filter((n) => logDay(n) != null);
-  const noteRows = below.filter((n) => noteDay(n) != null);
+  // The notes' days are Tracking's own, from the first one here on. So a new day there is one here too.
+  const first = top + 1;
+  const start = days.indexOf(dayIn(at(first, noteDate)) ?? NaN);
+  const listed = start < 0 ? [] : days.slice(start);
+  const noteDay = (n: number) => listed[n - first] ?? null;
+  const noteRows = listed.map((_, i) => first + i);
   const logOn = new Map([...logRows].reverse().map((n) => [logDay(n)!, n]));
   const noteOn = new Map([...noteRows].reverse().map((n) => [noteDay(n)!, n]));
 
@@ -147,6 +151,7 @@ export function readFoodScores(tab: string, rows: Rows): FoodScores | null {
       return n == null ? [] : kinds.map((kind) => ({ tab, name: text(at(n, 0)), column: settings[kind], rows: [n], work: () => work(kind) }));
     };
     return [
+      ...under(noteDate, noteRows.slice(1), noteDay, (day) => day),
       ...(words ? under(tidied, noteRows, noteDay, (day) => words.reduce((t, [re, put]) => t.replace(re, put), String(note(day)).toLowerCase())) : []),
       ...KINDS.flatMap((kind) => under(fromNote[kind], noteRows, noteDay, (day, n) => (note(day) === '' ? '' : points(String(at(n, tidied)), day, kind)))),
       ...KINDS.flatMap((kind) => under(beside[kind], logRows, logDay, (day) => noted(day, kind) ?? '')),
@@ -163,6 +168,6 @@ export function readFoodScores(tab: string, rows: Rows): FoodScores | null {
     source: (day) => (logged(day) ? 'FatSecret' : noted(day, 0) != null ? 'Meal notes' : ''),
     score,
     sums,
-    tidiedAt: { row: top + 1, column: noteDate },
+    tidiedAt: { row: first, column: noteDate },
   };
 }

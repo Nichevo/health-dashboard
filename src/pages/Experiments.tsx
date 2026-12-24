@@ -121,7 +121,7 @@ export function ExperimentDetail({ id }: { id: string }) {
   const reads = useMemo(() => (model && e ? readExperiment(e, prepare(model.testByDate, today, e.outcomes, model.settings.raw), today) : []), [model, e, today]);
   const [busy, setBusy] = useState(false);
   if (!model) return null;
-  if (!e) return <div class="page"><a href="#/tests?experiments">‹ Experiments</a><div class="card muted">That experiment isn't in your sheet.</div></div>;
+  if (!e) return <div class="page"><a href="#/tests?experiments">‹ Experiments</a><div class="card muted">That experiment isn't there any more.</div></div>;
   const p = progress(e, model.byDate, today);
   const setStatus = async (status: string) => {
     setBusy(true);
@@ -241,7 +241,7 @@ export function ExperimentNew() {
       </div>
       <label class="field">Name (optional)<input value={f.name} onInput={set('name')} placeholder="e.g. Magnesium and sleep" /></label>
       <button class="btn primary block" type="button" disabled={busy || !f.source || !f.out1} onClick={save}>{busy ? 'Saving…' : 'Start experiment'}</button>
-      <div class="small muted">Saved to an Experiments tab in your sheet. It shows on Today only, no phone alerts.</div>
+      <div class="small muted">Saved in the Experiments tab. It shows on Today only, no phone alerts.</div>
     </div>
   );
 }

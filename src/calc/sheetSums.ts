@@ -18,6 +18,9 @@ import { dayIn, known, number, rounded, same, text, total, type Sum } from './su
 // columns, which aren't used, and Kg Target, a plan that is only copied down.
 // Those keep what they have.
 
+/** Goes up when a rule below gives other answers, so that an app that hasn't been updated leaves those alone (data/ownSums.ts). */
+export const SUMS_VERSION = 1;
+
 /** The rows of some tabs, by tab name. */
 export type Tabs = Map<string, Rows>;
 type SumSettings = Pick<Settings, 'columns' | 'journeyStart' | 'tabs'>;
@@ -204,7 +207,7 @@ export function sheetSums(tabs: Tabs, settings: SumSettings, words?: NoteWords):
   if (!tracking?.size) return [];
   const { foodScores, glucose, plan } = settings.tabs;
   const d = byDay(tracking, settings);
-  const food = readFoodScores(foodScores, tabs.get(foodScores) ?? new Map());
+  const food = readFoodScores(foodScores, tabs.get(foodScores) ?? new Map(), d.rows.map(d.dayOf));
   return [
     ...calendarSums(d),
     ...weightSums(d, settings.journeyStart),
@@ -219,7 +222,7 @@ export function sheetSums(tabs: Tabs, settings: SumSettings, words?: NoteWords):
 export interface OtherAnswer { tab: string; name: string; column: number; row: number; cell: string; day: IsoDate | null; sheet: Cell; app: Cell }
 
 /** The same, but for what a computer loses in the last digits. */
-const agree = (a: Cell, b: Cell) => a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a)));
+export const agree = (a: Cell, b: Cell) => a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a)));
 
 /** Holds one sum's answers against the sheet's. Each starts from what the sheet has, so a cell changed by hand doesn't upset the ones after it. */
 export function compareSum(tabs: Tabs, s: Sum): OtherAnswer[] {

@@ -1,51 +1,60 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useApp } from '../state';
-import { AllowanceUsed, LoginEnded, NotSetUp, allowanceResets, readOverview, resetTime, stillToCopy, type Overview, type Step, type TabResult, type TabState } from '../data/database';
+import { LoginEnded, NotSetUp, readOverview, resetTime, stillToCopy, yourTabs, type Overview, type TabResult, type TabState } from '../data/database';
 import { compare, compareSums, comparisons } from '../data/databaseSync';
 import { checkOwnRead } from '../data/ownCheck';
+import { databaseLeads, goBy } from '../data/leads';
 import { tabCopies } from '../data/snapshot';
 import { dayShare } from '../calc/status';
 import { formatShort } from '../data/dates';
-import { BackupsCard, Differences, Progress, PutBackCard, num, rowsOf, when } from './DatabaseBackups';
+import { BackupsCard, PutBackCard } from './DatabaseBackups';
 import { CheckCard, DevicesCard, SumsCard } from './DatabaseCheck';
+import { SheetCard, TakeOverCard } from './DatabaseLead';
+import { Differences, Working, num, rowsOf, said, tabsOf, useWork, when } from './databaseParts';
 import { BULK, FREE, type Usage } from '../../server/limits';
 
-// Settings › Your own database: whether it keeps up with the sheet, copying the
-// sheet into it by hand, its backups, and how much of the free plan it uses.
-// The sheet stays the master.
+// Settings › Your own database. While the sheet leads: whether the database
+// keeps up with it, copying the sheet into it by hand, and what it takes before
+// the database can take over. After that: whether the sheet follows. And always
+// its backups, and how much of the free plan it uses.
 
 const share = (n: number, of: number) => (n > 0 && n / of < 0.01 ? 'under 1%' : `${Math.round((n / of) * 100)}%`);
-/** When the free allowance starts again, e.g. "1:00 pm on Thursday". */
-const resetsOn = () => `${resetTime()} on ${allowanceResets().toLocaleDateString('en-NZ', { weekday: 'long' })}`;
 const used = (u: Usage) => `${num(u.written)} rows written (${share(u.written, FREE.written)} of the free ${num(FREE.written)}) and ${num(u.read)} read (${share(u.read, FREE.read)} of ${num(FREE.read)})`;
 
+/** Copying from the sheet, and comparing with it, for useWork. */
+const COPY = 'copy';
+
 export function DatabasePage() {
-  const { config, model, signedIn, toast } = useApp();
+  const { config, model, signedIn, refresh, toast } = useApp();
   const [state, setState] = useState<Overview>();
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<string>();
   const [loginEnded, setLoginEnded] = useState(false);
-  const [notice, setNotice] = useState<string>();
-  const [unfinished, setUnfinished] = useState<string>();
   const [waiting, setWaiting] = useState<string[]>();
-  const [step, setStep] = useState<Step>();
   const [results, setResults] = useState<TabResult[]>([]);
-  const stop = useRef<AbortController>();
   const alive = useRef(true);
+  const id = config.healthSheetId;
 
-  const failed = (e: unknown) => {
+  /** Shows what is wrong with the page as a whole. False when it isn't about that. */
+  const failed = (e: unknown): boolean => {
     if (e instanceof NotSetUp) setMissing(true);
     else if (e instanceof LoginEnded) setLoginEnded(true);
-    else setError(e instanceof Error ? e.message : String(e));
+    else return false;
+    return true;
   };
+  const work = useWork(failed);
   /** True once the database answers. */
   const load = async (): Promise<boolean> => {
     try {
       const s = await readOverview();
-      if (alive.current) { setState(s); setMissing(false); }
+      if (!alive.current) return true;
+      setState(s);
+      setMissing(false);
+      // The switch was made on another device, so this one goes along.
+      if ((s.leads === 'database') !== databaseLeads()) { goBy(s.leads); void refresh(); }
       return true;
     } catch (e) {
-      if (alive.current) failed(e);
+      if (alive.current && !failed(e)) setError(said(e));
       return false;
     }
   };
@@ -58,54 +67,39 @@ export function DatabasePage() {
     // The daily one may finish while this page is open.
     const ended = () => void load();
     comparisons.addEventListener('end', ended);
-    return () => { alive.current = false; stop.current?.abort(); comparisons.removeEventListener('end', ended); };
+    return () => { alive.current = false; comparisons.removeEventListener('end', ended); };
   }, []);
 
+  const own = state ? state.leads === 'database' : databaseLeads();
   // Tabs that no copy has reached yet. Without this the list below would look complete when it isn't.
   useEffect(() => {
-    if (!state || !signedIn || !config.healthSheetId) return;
-    stillToCopy(config.healthSheetId, state.tabs).then((names) => { if (alive.current) setWaiting(names); }, () => {});
-  }, [state, signedIn, config.healthSheetId]);
+    if (!state || own || !signedIn || !id) return;
+    stillToCopy(id, state.tabs).then((names) => { if (alive.current) setWaiting(names); }, () => {});
+  }, [state, own, signedIn, id]);
 
-  const go = async (copy: boolean) => {
-    if (!config.healthSheetId) return;
-    const ctl = new AbortController();
-    stop.current = ctl;
+  const go = (copy: boolean) => void work.start(COPY, copy ? 'Copy and check' : 'Check only', async ({ signal, onStep }) => {
+    if (!id) return '';
     setError(undefined);
-    setNotice(undefined);
-    setUnfinished(undefined);
     setResults([]);
-    setStep({ tab: '', index: 0, of: 1, doing: 'reading' });
-    try {
-      const all = await compare(config.healthSheetId, model && tabCopies(model.snapshot), {
-        copy,
-        signal: ctl.signal,
-        onStep: (s) => { if (alive.current) setStep(s); },
-        onResult: (r) => { if (alive.current) setResults((rs) => [...rs, r]); },
-      });
-      const off = all.filter((r) => r.differences || r.empty).length;
-      setNotice(off ? `${num(all.length - off)} of ${num(all.length)} tabs match. The others are listed below.` : `All ${num(all.length)} tabs match the sheet, cell by cell.`);
-      // Their cards say how these went, and on which day. What can't be done now is done tomorrow.
-      const copies = model && tabCopies(model.snapshot);
-      if (copies) await compareSums(config.healthSheetId, copies).catch(() => {});
-      if (copies && copy) await checkOwnRead(config.healthSheetId, copies).then(load, () => {});
-    } catch (e) {
-      if (!alive.current) return;
-      if (ctl.signal.aborted) setNotice('Stopped. The next copy carries on from here.');
-      else if (e instanceof AllowanceUsed) setUnfinished(`It reached today's share of the free allowance. Press ${copy ? 'Copy and check' : 'Check only'} again after ${resetsOn()}.${copy ? ' It carries on from here.' : ''}`);
-      else failed(e);
-    } finally {
-      if (alive.current) setStep(undefined);
-    }
-  };
+    const copies = model && tabCopies(model.snapshot);
+    const all = await compare(id, copies, { copy, signal, onStep, onResult: (r) => setResults((rs) => [...rs, r]) });
+    onStep({ tab: '', index: 1, of: 1, doing: 'checking' });
+    // Their cards say how these went, and on which day. What can't be done now is done tomorrow.
+    if (copies) await compareSums(id, copies).catch(() => {});
+    if (copies && copy) await checkOwnRead(id, copies).then(load, () => {});
+    const off = all.filter((r) => r.differences || r.empty).length;
+    return off ? `${num(all.length - off)} of ${tabsOf(all.length)} match. The others are listed below.` : `All ${tabsOf(all.length)} match the sheet, cell by cell.`;
+  });
 
-  const busy = !!step;
+  const tabs = yourTabs(state?.tabs ?? []);
   return (
     <div class="page" style={{ maxWidth: '720px' }}>
       <a href="#/setup" style={{ fontWeight: 600, minHeight: '44px', display: 'flex', alignItems: 'center' }}>‹ Settings</a>
       <div>
         <h1>Your own database</h1>
-        <p class="muted" style={{ margin: 0 }}>Being tested. Your Google Sheet is still the master: keep entering and fixing things as you do now. Nothing here changes the sheet.</p>
+        <p class="muted" style={{ margin: 0 }}>{own
+          ? 'Everything you enter is saved here, and the dashboard reads it from here. Your Google Sheet is kept up to date from it.'
+          : 'Being tested. Your Google Sheet is still the master: keep entering and fixing things as you do now. Nothing here changes the sheet.'}</p>
       </div>
 
       {loginEnded && (
@@ -118,36 +112,32 @@ export function DatabasePage() {
 
       {missing ? <SetUp onAgain={again} /> : (
         <>
-          {state?.sheet && state.sheet !== config.healthSheetId && (
+          {!own && state?.sheet && state.sheet !== id && (
             <div class="alert" role="status"><b>This is a copy of another sheet</b><p>So nothing goes into it by itself from this device. Copy and check replaces it with the sheet you have connected here.</p></div>
           )}
-          {state && state.tabs.length > 0 && <CheckCard state={state} waiting={waiting} />}
-          {state?.sums && <SumsCard sums={state.sums} />}
-          {!!state?.devices?.length && <DevicesCard devices={state.devices} />}
-          <div class="card stack">
-            <h2>Copy from the sheet</h2>
-            <div class="small muted">Copies every tab, then reads it all back and compares each cell. Only rows that changed since last time are sent. The first copy is the big one and may need a second day. After that it happens by itself once a day, and this does it now.</div>
-            {step ? (
-              <>
-                <Progress step={step} />
-                <button class="btn" onClick={() => stop.current?.abort()}>Stop</button>
-                <div class="small muted">Keep this page open. If it's interrupted, the next copy carries on from there.</div>
-              </>
-            ) : (
-              <div class="row" style={{ flexWrap: 'wrap' }}>
-                <button class="btn primary" onClick={() => go(true)} disabled={!signedIn || !state}>Copy and check</button>
-                <button class="btn" onClick={() => go(false)} disabled={!signedIn || !state?.tabs.length}>Check only</button>
-              </div>
-            )}
-            {!signedIn && <div class="small muted">Sign in to Google first, so the app can read the sheet.</div>}
-            {notice && <div class="small" role="status" style={{ fontWeight: 600 }}>{notice}</div>}
-            {unfinished && <div class="alert" role="status"><b>Not finished yet</b><p>{unfinished}</p></div>}
-          </div>
+          {state && own && <SheetCard state={state} work={work} onChange={load} />}
+          {state && !own && tabs.length > 0 && <TakeOverCard state={state} waiting={waiting} work={work} onChange={load} />}
+          {state && !own && tabs.length > 0 && <CheckCard state={state} waiting={waiting} />}
+          {!own && state?.sums && <SumsCard sums={state.sums} />}
+          {!own && !!state?.devices?.length && <DevicesCard devices={state.devices} />}
+          {!own && (
+            <div class="card stack">
+              <h2>Copy from the sheet</h2>
+              <div class="small muted">Copies every tab, then reads it all back and compares each cell. Only rows that changed since last time are sent. The first copy is the big one and may need a second day. After that it happens by itself once a day, and this does it now.</div>
+              <Working work={work} by={COPY} note="If it's interrupted, the next copy carries on from there.">
+                <div class="row wrap">
+                  <button class="btn primary" onClick={() => go(true)} disabled={!!work.on || !signedIn || !state}>Copy and check</button>
+                  <button class="btn" onClick={() => go(false)} disabled={!!work.on || !signedIn || !tabs.length}>Check only</button>
+                </div>
+                {!signedIn && <div class="small muted">Sign in to Google first, so the app can read the sheet.</div>}
+              </Working>
+            </div>
+          )}
 
-          {results.some((r) => r.differences || r.empty) && <Differences results={results} from="sheet" />}
-          {state && <Tabs tabs={state.tabs} waiting={waiting ?? []} busy={busy} />}
+          {!own && results.some((r) => r.differences || r.empty) && <Differences results={results} from="sheet" />}
+          {state && <Tabs tabs={tabs} waiting={own ? [] : waiting ?? []} busy={!!work.on} />}
           {state && <BackupsCard state={state} onChange={load} />}
-          {state && state.tabs.length > 0 && <PutBackCard />}
+          {tabs.length > 0 && <PutBackCard />}
           {state && <Allowance state={state} />}
         </>
       )}
@@ -172,7 +162,7 @@ function Tabs({ tabs, waiting, busy }: { tabs: TabState[]; waiting: string[]; bu
   if (!tabs.length) return busy ? null : <div class="card muted">Nothing has been copied yet.</div>;
   return (
     <div class="card">
-      <div class="card-title"><h2>In the database</h2><span class="small muted">{rowsOf(tabs.reduce((n, t) => n + t.rows, 0))} in {tabs.length} {tabs.length === 1 ? 'tab' : 'tabs'}</span></div>
+      <div class="card-title"><h2>In the database</h2><span class="small muted">{rowsOf(tabs.reduce((n, t) => n + t.rows, 0))} in {tabsOf(tabs.length)}</span></div>
       {waiting.length > 0 && (
         <div class="status-row">
           <div class="grow">
@@ -217,7 +207,7 @@ export function DatabaseLink() {
     <a class="card between" href="#/setup/database" style={{ color: 'inherit' }}>
       <div>
         <h2 style={{ margin: 0 }}>Your own database</h2>
-        <div class="small muted">Being tested. Keeps up with your sheet by itself, with a daily check</div>
+        <div class="small muted">{databaseLeads() ? 'Where everything is saved. Your sheet is kept up to date from it' : 'Being tested. Keeps up with your sheet by itself, with a daily check'}</div>
       </div>
       <span aria-hidden="true">›</span>
     </a>

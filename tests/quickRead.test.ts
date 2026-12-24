@@ -16,6 +16,7 @@ vi.mock('../src/google/auth', () => ({
   getToken: async () => 'tok',
   dropToken: () => {},
   NeedsSignIn: class extends Error {},
+  CantReach: class extends Error {},
 }));
 
 const ID = 'sheet-id-00000000000000000000';
