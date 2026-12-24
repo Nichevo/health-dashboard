@@ -1,4 +1,4 @@
-import { addDays, daysBetween, formatShort, type IsoDate } from '../data/dates';
+import { addDays, daysBetween, formatShort, todayIso, type IsoDate } from '../data/dates';
 import type { DayRow } from '../data/tracking';
 import type { Model } from '../data/store';
 import { isDone, type RoadmapItem } from '../data/roadmap';
@@ -10,6 +10,7 @@ import type { SumsCheck } from '../../server/database';
 import type { FeedNote } from '../../server/feed';
 import type { Leads } from '../../server/leads';
 import type { DayCheck, Overview } from '../../server/overview';
+import type { PhoneNote } from '../../server/phone';
 import { BULK, FREE, type Usage } from '../../server/limits';
 
 // The Status page: what needs updating, what's missing, and what's planned.
@@ -166,6 +167,26 @@ export function feedRows(h: FeedNote | null, today: IsoDate): StatusRow[] {
   return [{
     key: 'healthsync', label: 'Oura and FatSecret', href: '#/setup/database', how: 'healthsync on your computer · every morning that it is on',
     level: failed ? 'late' : h.how === 'warning' || age > FEED_DAYS ? 'due' : 'ok', value: failed ? 'Failed' : ran, sub: said.filter(Boolean).join(' · ') || undefined,
+  }];
+}
+
+/** Days that the Android app can go without asking: it does so every quarter of an hour, but a phone can be off. */
+const PHONE_DAYS = 3;
+
+/** How the Android app is doing, once it has its key. While your sheet leads, it looks once a day whether both would show the same. */
+export function phoneStands({ seen, check }: PhoneNote, today: IsoDate, own: boolean): 'quiet' | 'off' | 'fine' {
+  if (!seen || daysBetween(todayIso(new Date(seen.at)), today) > PHONE_DAYS) return 'quiet';
+  return !own && check?.off.length ? 'off' : 'fine';
+}
+
+/** The widgets, tiles and reminders on your phone, once those come here themselves. */
+export function phoneRows(p: PhoneNote | null, leads: Leads, today: IsoDate): StatusRow[] {
+  if (!p?.seen) return [];
+  const how = phoneStands(p, today, leads === 'database');
+  const last = formatShort(todayIso(new Date(p.seen.at)));
+  return [{
+    key: 'phone', label: 'Widgets on your phone', href: '#/setup/database', how: 'Android app · asks your database all day',
+    level: how === 'fine' ? 'ok' : 'due', value: how === 'quiet' ? 'Not heard from' : how === 'off' ? 'Not the same' : 'Fine', sub: how === 'quiet' ? `last ${last}` : how === 'off' ? `${p.check!.off.join(', ')} · ${formatShort(p.check!.day)}` : undefined,
   }];
 }
 

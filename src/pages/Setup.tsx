@@ -16,6 +16,7 @@ import { waitingCount } from '../data/store';
 import { useEdits } from './useEdits';
 import { BackupCard } from './Backup';
 import { DatabaseLink } from './Database';
+import { ConnectAndroid } from './DatabasePhone';
 
 export function SetupPage() {
   const app = useApp();
@@ -137,12 +138,7 @@ export function SetupPage() {
         <div class="card stack">
           <h2>This device</h2>
           <div class="small muted">Install: in Chrome on Android choose "Add to Home screen"; on iPad use Share › Add to Home Screen.</div>
-          {/android/i.test(navigator.userAgent) && (
-            <div class="stack" style={{ gap: '6px' }}>
-              <a class="btn primary" href={androidConnectLink(config.healthSheetId)}>Connect Android app</a>
-              <div class="small muted">For the home-screen widgets and pull-down tiles. Install the Health Android app first; this sends it your dashboard's address and sheet, nothing else.</div>
-            </div>
-          )}
+          <ConnectAndroid />
           {unsent > 0 && (
             <div class="alert" role="alert">
               <b>{unsent} {unsent === 1 ? 'entry hasn\'t' : 'entries haven\'t'} reached your {own ? 'database' : 'sheet'} yet</b>
@@ -156,12 +152,6 @@ export function SetupPage() {
       )}
     </div>
   );
-}
-
-/** Opens the Android app's setup with this dashboard's address and sheet (never typed, never built into the app). */
-export function androidConnectLink(sheetId: string): string {
-  const q = `host=${encodeURIComponent(location.host)}&sheet=${encodeURIComponent(sheetId)}`;
-  return `intent://connect?${q}#Intent;scheme=healthdash;package=app.healthdash;end`;
 }
 
 /** Signing in to Google and picking the sheet: what a device needs while your sheet leads. */
