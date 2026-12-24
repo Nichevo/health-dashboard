@@ -5,7 +5,8 @@ import { cellKey, isUndone, overlayOf, sameCell, undoOf, type CellEdit, type Cha
 import { bmiOf, dailyColumns, fractionAt, isBlank, readTyped, sayCell, showCell, valueOf, type DailyColumn, type Raw, type Typed } from '../data/dailyNumbers';
 import { addDays, daysBetween, formatWithDay, todayIso, type IsoDate } from '../data/dates';
 import { parseDateList } from '../data/settings';
-import { readFrom, type Model } from '../data/store';
+import { readFrom } from '../data/snapshot';
+import type { Model } from '../data/store';
 import { show } from '../data/tables';
 import { TRACKING_TAB } from '../data/tracking';
 import type { Saved } from './DataCell';

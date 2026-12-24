@@ -4,7 +4,8 @@ import type { Raw } from '../src/data/dailyNumbers';
 import { addDays, formatWithDay, isoToSerial, todayIso } from '../src/data/dates';
 import type { Goal } from '../src/data/incoming';
 import { parseSettings } from '../src/data/settings';
-import { buildModel, type Snapshot } from '../src/data/store';
+import type { Snapshot } from '../src/data/snapshot';
+import { buildModel } from '../src/data/store';
 import type { Line } from '../src/pages/useTable';
 import { fakeGoogle } from './google';
 

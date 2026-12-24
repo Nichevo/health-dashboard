@@ -6,7 +6,7 @@ import { todayIso } from '../data/dates';
 import { ROADMAP_COLUMNS } from '../data/roadmap';
 import { loginEnds } from '../google/auth';
 import { backupState } from '../data/dropbox';
-import { backupRow, buildStatus, databaseBackupRow, databaseMatchRow, databaseRows, loginRows, type Level, type StatusRow } from '../calc/status';
+import { backupRow, buildStatus, databaseBackupRow, databaseMatchRow, databaseRows, loginRows, sumsRows, type Level, type StatusRow } from '../calc/status';
 
 const LEVEL_LABEL: Record<Level, string> = { ok: 'Fine', due: 'Due', late: 'Behind', info: 'Note' };
 
@@ -103,7 +103,7 @@ function DatabaseUse() {
     readOverview().then(
       async (o) => {
         const waiting = signedIn && config.healthSheetId ? await stillToCopy(config.healthSheetId, o.tabs).catch(() => []) : [];
-        show([databaseMatchRow(o.checks, todayIso(), waiting.length), databaseBackupRow(o.backups, todayIso()), ...databaseRows(o, new Date(), resetTime())]);
+        show([databaseMatchRow(o.checks, todayIso(), waiting.length), ...sumsRows(o.sums), databaseBackupRow(o.backups, todayIso()), ...databaseRows(o, new Date(), resetTime())]);
       },
       (e) => { if (e instanceof AllowanceUsed) show(databaseRows('used up', new Date(), resetTime())); },
     );

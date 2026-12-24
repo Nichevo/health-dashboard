@@ -63,6 +63,7 @@ export interface Settings {
     foodDaily: string;
     foodEntries: string;
     foodFeed: string;
+    foodScores: string;
     portions: string;
     drinks: string;
     plan: string;
@@ -236,6 +237,7 @@ export function parseSettings(rows: unknown[][]): Settings {
       foodDaily: raw['tab.fatsecret_daily'] || 'FatSecret Daily',
       foodEntries: raw['tab.fatsecret_entries'] || 'FatSecret Entries',
       foodFeed: raw['tab.food_feed'] || 'Dashboard feed',
+      foodScores: raw['tab.food_scores'] || 'Food scores',
       portions: raw['tab.portions'] || 'Portion feed',
       drinks: raw['tab.drinks'] || 'My Water',
       plan: raw['tab.plan'] || 'Plan',

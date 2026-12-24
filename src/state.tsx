@@ -7,10 +7,12 @@ import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local
 import { todayIso } from './data/dates';
 import { backUpDatabaseIfDue } from './data/databaseBackup';
 import { compareIfDue, sendChanges } from './data/databaseSync';
+import { tabCopies } from './data/snapshot';
+import { checkOwnReadIfDue } from './data/ownCheck';
 import { addChange, allChanges, sendCells, waitingChanges, type Change } from './data/cells';
 import { backUpIfDue, disconnectDropbox, finishDropbox } from './data/dropbox';
 import {
-  addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, saveReview as storeSaveReview, saveExperiment as storeSaveExperiment, addLabs as storeAddLabs, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox, sheetUnchanged, tabCopies,
+  addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, saveReview as storeSaveReview, saveExperiment as storeSaveExperiment, addLabs as storeAddLabs, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox, sheetUnchanged,
   pendingEntries, saveEntry, saveSettings as storeSaveSettings, type Model,
   flushFastOps, pendingFastOps, saveFast as storeSaveFast, saveFastOp, withPendingFasts, type FastOp,
   flushSleepOps, pendingSleepOps, saveSleepOp, withPendingSleep, saveSleepTap as storeSaveSleepTap, type SleepOp,
@@ -763,7 +765,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     void finishDropbox().then((said) => { if (said) { toast(said); setDropbox((n) => n + 1); } });
   }, []);
   // Once a day, a few seconds after the sheet has loaded so it doesn't slow the opening down: the backups of the
-  // sheet and of your own database, and then the comparison of the two, which takes the longest.
+  // sheet and of your own database, and then the comparisons of the two, which take the longest.
   useEffect(() => {
     const id = config.healthSheetId;
     if (!id || !model || loading) return;
@@ -771,7 +773,10 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       if (!navigator.onLine) return;
       if (isSignedIn()) void backUpIfDue(id);
       await backUpDatabaseIfDue();
-      if (isSignedIn()) await compareIfDue(id, tabCopies(model.snapshot));
+      if (!isSignedIn()) return;
+      const copies = tabCopies(model.snapshot);
+      await compareIfDue(id, copies);
+      await checkOwnReadIfDue(id, copies);
     }, 5000);
     return () => clearTimeout(t);
   }, [config.healthSheetId, model, loading, dropbox]);

@@ -6,7 +6,7 @@ import { bpPage } from './bp';
 import { firstMonths, fromHistory } from './journeys';
 import { retestsDue } from './testKinds';
 import type { Backups } from '../../server/backup';
-import type { DayCheck } from '../../server/database';
+import type { DayCheck, SumsCheck } from '../../server/database';
 import { BULK, FREE, type Usage } from '../../server/limits';
 
 // The Status page: what needs updating, what's missing, and what's planned.
@@ -128,6 +128,11 @@ export function databaseMatchRow(checks: DayCheck[], today: IsoDate, waiting = 0
   if (k.missed == null) return { ...base, level: 'info', value: 'Copied', sub: `${ago} · compared from tomorrow` };
   return { ...base, level: 'ok', value: 'Match', sub: k.days ? `${ago} · nothing missed in ${plural(k.days, 'day')}` : ago };
 }
+
+/** Columns with formulas in the sheet that the app doesn't get the same for. Only there when that is so. */
+export const sumsRows = (s: SumsCheck | null): StatusRow[] => (s?.other
+  ? [{ key: 'sums', label: 'What your sheet works out', href: '#/setup/database', how: "The app works it out too · your sheet's answers are used", level: 'due', value: `${plural(s.other, 'cell')} differ${s.other === 1 ? 's' : ''}`, sub: `on ${formatShort(s.day)}` }]
+  : []);
 
 /** The daily backup of your own database. It isn't urgent, so it only speaks up after a week without one. */
 export function databaseBackupRow(c: Backups, today: IsoDate): StatusRow {

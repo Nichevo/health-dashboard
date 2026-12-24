@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isoToSerial } from '../src/data/dates';
-import type { Snapshot } from '../src/data/store';
+import type { Snapshot } from '../src/data/snapshot';
 import { fakeGoogle, type Google } from './google';
 
 // Made-up rows only. A column of your own goes to the far right of a tab, and

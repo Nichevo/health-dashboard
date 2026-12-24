@@ -39,11 +39,11 @@ describe('the front door', () => {
   it('writes only the rows that changed', async () => {
     const { door, d1 } = await world();
     const save = async (body: object) => ((await (await door('save', { tab: 'Log', ...body })).json()) as { usage: { written: number } }).usage.written;
-    // Three rows and the count itself.
-    expect(await save({ rows: [[1, null, ['Date', 'Kg']], [2, '2026-01-05', [46027, 80.1]], [3, null, ["it's", true, '', 'é “x”']]] })).toBe(4);
+    // Three rows, the line in the log and the count itself.
+    expect(await save({ rows: [[1, null, ['Date', 'Kg']], [2, '2026-01-05', [46027, 80.1]], [3, null, ["it's", true, '', 'é “x”']]] })).toBe(5);
     expect(d1.sql('SELECT cells FROM sheet_rows WHERE row_no = 3')).toEqual([{ cells: '["it\'s",true,"","é “x”"]' }]);
     // One the same, one changed, one removed, one that was never there.
-    expect(await save({ rows: [[1, null, ['Date', 'Kg']], [2, '2026-01-05', [46027, 79.9]]], gone: [3, 99] })).toBe(4 + 3);
+    expect(await save({ rows: [[1, null, ['Date', 'Kg']], [2, '2026-01-05', [46027, 79.9]]], gone: [3, 99] })).toBe(5 + 4);
     expect(d1.sql('SELECT row_no, day, cells FROM sheet_rows')).toEqual([{ row_no: 1, day: null, cells: '["Date","Kg"]' }, { row_no: 2, day: '2026-01-05', cells: '[46027,79.9]' }]);
   });
 
@@ -66,7 +66,7 @@ describe('the front door', () => {
     const { door } = await world();
     await door('save', { tab: 'Log', rows: [[1, null, ['a']], [2, null, ['b']]] });
     expect(await (await door('note', { tab: 'Log', position: 0, copied: true, differences: 0 })).json()).toMatchObject({ tab: { name: 'Log', rows: 2, differences: 0 } });
-    expect(await (await door('overview', {})).json()).toMatchObject({ usage: { read: 3, written: 5 } });
+    expect(await (await door('overview', {})).json()).toMatchObject({ usage: { read: 3, written: 6 } });
   });
 
   it('finds saved rows by their number instead of going through the whole tab', async () => {

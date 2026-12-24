@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { addDays, isoToSerial, todayIso, type IsoDate } from '../src/data/dates';
 import type { Change } from '../src/data/cells';
-import { buildModel, type Snapshot } from '../src/data/store';
+import type { Snapshot } from '../src/data/snapshot';
+import { buildModel } from '../src/data/store';
 
 // Made-up rows only. What the Data page shows for each day, and the changes
 // its buttons make: the hook runs as a plain function here.

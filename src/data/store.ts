@@ -22,10 +22,12 @@ import { rowDate, todayIso } from './dates';
 import { BLANK_LOG_ROW, SUPP_LIST_COLUMNS, SUPP_LOG_COLUMNS, parseSuppList, parseSuppLog, settingToRow, takeToRow, type SuppSetting, type SuppTake } from './supplements';
 import { buildSuppItems, keyOf, parseSlots, type SuppItem } from '../calc/supplements';
 import { BOTTLE_COLUMNS, bottleToRows, parseBottles, type Bottle } from './bottles';
-import { columnLetter, columnNumber } from './headers';
+import { columnLetter } from './headers';
 import { SYNC_KEY, noteChanges } from './databaseSync';
 import { CELLS_KEY, noteSavedRows, waitingChanges } from './cells';
 import { TABLES_KEY, forgetTabs } from './tableRows';
+import { forgetEntered } from './entered';
+import { OWN_KEY } from './ownRead';
 import { EX_LOG_COLUMNS, LEVEL_COLUMNS, exLogToRow, levelToRow, parseExLog, parseLevels, type ExLogRow } from './exercise';
 import { buildExercise, type ExerciseModel } from '../calc/exerciseModel';
 import type { LevelChange } from '../calc/levels';
@@ -38,64 +40,12 @@ import { addDays } from './dates';
 import { TESTS_TAB, TEST_COLUMNS, parseTests, testToRow, type TestDef } from './tests';
 import { FINDINGS_TAB, FINDING_COLUMNS, findingToRow, parseFindings, type FindingRecord } from './findings';
 import { TRACKING_TAB, parseTracking, readDate, resolveColumns, type DayRow, type ResolvedColumns } from './tracking';
+import { allRanges, extraRanges, readFrom, rowsByTab, snapshotOf, tabCopies, type Snapshot } from './snapshot';
 import { planLogWrite, type LogEntry, type WritePlan } from './write';
 
 // Loads everything the app shows in one round of requests, caches it on the
 // device (IndexedDB) so the app opens instantly and works offline, and queues
 // Log entries made offline until they can be written.
-
-export interface Snapshot {
-  loadedAt: number;
-  header: unknown[][];
-  tracking: unknown[][];
-  trackingFirstRow: number;
-  settingsRows: unknown[][];
-  testsRows: unknown[][];
-  /** Oura sync tabs and the optional History tab; empty when the tab is missing. */
-  ouraDailyRows?: unknown[][];
-  ouraWorkoutRows?: unknown[][];
-  historyRows?: unknown[][];
-  /** The optional Roadmap tab: what's planned. */
-  roadmapRows?: unknown[][];
-  /** Food tabs (Phase 3); empty when the tab is missing. FatSecret Entries is loaded separately. */
-  foodDailyRows?: unknown[][];
-  foodFeedRows?: unknown[][];
-  portionRows?: unknown[][];
-  drinkRows?: unknown[][];
-  planRows?: unknown[][];
-  /** Optional Life events and Ottai Glucose tabs. */
-  lifeEventRows?: unknown[][];
-  glucoseRows?: unknown[][];
-  /** The optional Fasts tab: one row per fast. */
-  fastRows?: unknown[][];
-  /** The optional Sleep times tab: bed and wake-up taps. */
-  sleepRows?: unknown[][];
-  /** The optional Findings tab: groups and archive state for automatic findings. */
-  findingRows?: unknown[][];
-  /** The app's Supplement list and Supplement log tabs. */
-  suppListRows?: unknown[][];
-  suppLogRows?: unknown[][];
-  /** The app's Supplement bottles tab (one row per ingredient). */
-  bottleRows?: unknown[][];
-  /** The app's Reviews (Sunday review) and Labs (blood tests) tabs. */
-  reviewRows?: unknown[][];
-  labRows?: unknown[][];
-  /** The app's Check-ins and Experiments tabs. */
-  checkinRows?: unknown[][];
-  experimentRows?: unknown[][];
-  /** The app's Exercise levels and Exercise log tabs. */
-  levelRows?: unknown[][];
-  exLogRows?: unknown[][];
-  tabs: string[];
-  /** When the tab list was last read from Google (it is reused for 10 minutes). */
-  tabsReadAt?: number;
-  /** When every row of every tab was last read (once a day; other refreshes read recent rows). */
-  fullReadAt?: number;
-  /** The spreadsheet's Drive modified time when this copy was read. */
-  modifiedTime?: string;
-  /** How the read that made this copy went. */
-  lastRead?: ReadStats;
-}
 
 export interface OuraModel {
   days: OuraDay[];
@@ -534,22 +484,8 @@ export async function ensureAppTabs(sheetId: string, existing?: string[]): Promi
   return writes.length ? sheetTitles(sheetId) : tabs;
 }
 
-/** Everything a refresh reads: the three tabs the app can't do without, then the others. */
-function allRanges(names: ReturnType<typeof parseSettings>['tabs'], tabs: string[]): { name: string; range: string }[] {
-  const range = (name: string, cells: string) => ({ name, range: `${tab(name)}!${cells}` });
-  return [range(TRACKING_TAB, 'A1:ZZ'), range(SETTINGS_TAB, 'A1:C'), range(TESTS_TAB, 'A1:Z'), ...extraRanges(names, tabs)];
-}
-
-/** The extra tabs a refresh reads, by the tab names in Settings, with narrow ranges where it helps. */
-function extraRanges(names: ReturnType<typeof parseSettings>['tabs'], tabs: string[]): { name: string; range: string }[] {
-  const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments, names.exerciseLevels, names.exerciseLog];
-  // Narrow ranges for the food tabs keep the download small. The others are read with room for columns you add.
-  const width: Record<string, string> = { [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.plan]: 'A1:Z120' };
-  return [...new Set(extra.filter((t) => tabs.includes(t)))].map((t) => ({ name: t, range: `${tab(t)}!${width[t] ?? 'A1:AZ'}` }));
-}
-
 /** The long, dated tabs a quick refresh reads only the recent end of. Small tabs are always read whole. */
-function longTabs(names: ReturnType<typeof parseSettings>['tabs']): Set<string> {
+function longTabs(names: Settings['tabs']): Set<string> {
   return new Set([TRACKING_TAB, names.ouraDaily, names.ouraWorkouts, names.history, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.fasts, names.suppLog, names.sleepTimes, names.checkins, names.exerciseLog]);
 }
 
@@ -573,55 +509,6 @@ export function recentStart(rows: unknown[][], since: IsoDate, writtenRow?: numb
 
 /** The local day a time falls on, to read everything again once a day. */
 const localDay = (t: number) => todayIso(new Date(t));
-
-/** How a refresh went: whole sheet or recent rows only, how long it took and how much came down. */
-export interface ReadStats {
-  kind: 'full' | 'quick';
-  ms: number;
-  /** Characters downloaded (about the same as bytes). */
-  bytes: number;
-  at: number;
-}
-
-/** When the read that made a copy started: anything saved after that may not be in it. */
-export const readFrom = (s: Snapshot) => (s.lastRead ? s.lastRead.at - s.lastRead.ms : s.loadedAt);
-
-/** The snapshot's row lists by tab name. */
-function rowsByTab(s: Snapshot, names: ReturnType<typeof parseSettings>['tabs']): Map<string, unknown[][]> {
-  const pairs: [string, unknown[][] | undefined][] = [
-    [TRACKING_TAB, s.tracking], [SETTINGS_TAB, s.settingsRows], [TESTS_TAB, s.testsRows], [FINDINGS_TAB, s.findingRows],
-    [names.ouraDaily, s.ouraDailyRows], [names.ouraWorkouts, s.ouraWorkoutRows], [names.history, s.historyRows], [names.roadmap, s.roadmapRows],
-    [names.foodDaily, s.foodDailyRows], [names.foodFeed, s.foodFeedRows], [names.portions, s.portionRows], [names.drinks, s.drinkRows], [names.plan, s.planRows],
-    [names.lifeEvents, s.lifeEventRows], [names.glucose, s.glucoseRows], [names.fasts, s.fastRows], [names.sleepTimes, s.sleepRows],
-    [names.suppList, s.suppListRows], [names.suppLog, s.suppLogRows], [names.suppBottles, s.bottleRows], [names.reviews, s.reviewRows], [names.labs, s.labRows],
-    [names.checkins, s.checkinRows], [names.experiments, s.experimentRows], [names.exerciseLevels, s.levelRows], [names.exerciseLog, s.exLogRows],
-  ];
-  return new Map(pairs.filter((p): p is [string, unknown[][]] => !!p[1]));
-}
-
-/** What a copy on this device holds of one tab: its rows from the first on, and how much of the tab was read. */
-export interface TabCopy {
-  rows: unknown[][];
-  columns: number;
-  lastRow: number;
-}
-
-/** Every tab a copy holds, by name. */
-export function tabCopies(s: Snapshot): Map<string, TabCopy> {
-  const names = parseSettings(s.settingsRows).tabs;
-  const rows = rowsByTab(s, names);
-  return new Map(allRanges(names, s.tabs).map(({ name, range }) => {
-    const [, letters, last] = range.match(/:([A-Z]+)(\d*)$/)!;
-    return [name, { rows: rows.get(name) ?? [], columns: columnNumber(letters), lastRow: Number(last) || Infinity }];
-  }));
-}
-
-/** A tab's rows, when this copy has all of it. */
-export function wholeTab(s: Snapshot, name: string): unknown[][] | undefined {
-  const c = tabCopies(s).get(name);
-  // Filled up to the last column that was read, there may be more.
-  return c && c.lastRow === Infinity && c.rows.every((r) => (r?.length ?? 0) < c.columns) ? c.rows : undefined;
-}
 
 /**
  * Downloads everything the app shows. Usually two requests: the Tracking
@@ -708,53 +595,22 @@ async function readSome(sheetId: string, prev: Snapshot | undefined, tabs: strin
     }
     byName.set(p.name, [...old.slice(0, p.from), ...rest]);
   }
-  const settings = byName.get(SETTINGS_TAB) ?? [];
-  const names = parseSettings(settings).tabs;
-  const wanted = extraRanges(names, tabs);
-  const missing = wanted.filter((w) => !guessed.some((g) => g.name === w.name));
+  const names = parseSettings(byName.get(SETTINGS_TAB) ?? []).tabs;
+  const missing = extraRanges(names, tabs).filter((w) => !guessed.some((g) => g.name === w.name));
   const missingGot = missing.length ? await batchGet(sheetId, missing.map((m) => m.range)) : [];
   missing.forEach((m, i) => byName.set(m.name, missingGot[i]?.values ?? []));
-  const present = wanted.map((w) => w.name);
-  const rowsOf = (t: string) => (present.includes(t) ? byName.get(t) ?? [] : []);
   const modifiedTime = await modified;
   clearWritten(written);
   const now = Date.now();
-  const snapshot: Snapshot = {
+  const snapshot = snapshotOf(byName, {
     loadedAt: now,
     header: header.values ?? [],
-    tracking: byName.get(TRACKING_TAB) ?? [],
-    trackingFirstRow: 1,
-    settingsRows: settings,
-    testsRows: byName.get(TESTS_TAB) ?? [],
-    ouraDailyRows: rowsOf(names.ouraDaily),
-    ouraWorkoutRows: rowsOf(names.ouraWorkouts),
-    historyRows: rowsOf(names.history),
-    roadmapRows: rowsOf(names.roadmap),
-    foodDailyRows: rowsOf(names.foodDaily),
-    foodFeedRows: rowsOf(names.foodFeed),
-    portionRows: rowsOf(names.portions),
-    drinkRows: rowsOf(names.drinks),
-    planRows: rowsOf(names.plan),
-    lifeEventRows: rowsOf(names.lifeEvents),
-    glucoseRows: rowsOf(names.glucose),
-    findingRows: rowsOf(FINDINGS_TAB),
-    fastRows: rowsOf(names.fasts),
-    sleepRows: rowsOf(names.sleepTimes),
-    suppListRows: rowsOf(names.suppList),
-    suppLogRows: rowsOf(names.suppLog),
-    bottleRows: rowsOf(names.suppBottles),
-    reviewRows: rowsOf(names.reviews),
-    labRows: rowsOf(names.labs),
-    checkinRows: rowsOf(names.checkins),
-    experimentRows: rowsOf(names.experiments),
-    levelRows: rowsOf(names.exerciseLevels),
-    exLogRows: rowsOf(names.exerciseLog),
     tabs,
     tabsReadAt,
     fullReadAt: full ? now : prev?.fullReadAt,
     modifiedTime,
     lastRead: { kind: full ? 'full' : 'quick', ms: now - started, bytes: readSoFar() - bytes0, at: now },
-  };
+  });
   // Your own database gets what changed since the last copy: noted before that copy is replaced, so nothing slips
   // through. If it fails, the daily comparison finds it. It must never stop the sheet itself from loading.
   try {
@@ -811,8 +667,9 @@ export async function cachedSnapshot(): Promise<Snapshot | undefined> {
 /** Removes everything of yours kept on this device, entries still waiting to be sent included. */
 export async function clearCache(): Promise<void> {
   forgetTabs();
+  forgetEntered();
   await Promise.all(
-    [CACHE_KEY, OUTBOX_KEY, ENTRIES_KEY, FAST_OUTBOX_KEY, SLEEP_OUTBOX_KEY, SUPP_OUTBOX_KEY, DRINK_OUTBOX_KEY, CHECKIN_OUTBOX_KEY, CELLS_KEY, READINGS_KEY, FINDINGS_KEY, SYNC_KEY, TABLES_KEY].map((k) => del(k)),
+    [CACHE_KEY, OUTBOX_KEY, ENTRIES_KEY, FAST_OUTBOX_KEY, SLEEP_OUTBOX_KEY, SUPP_OUTBOX_KEY, DRINK_OUTBOX_KEY, CHECKIN_OUTBOX_KEY, CELLS_KEY, READINGS_KEY, FINDINGS_KEY, SYNC_KEY, TABLES_KEY, OWN_KEY].map((k) => del(k)),
   ).catch(() => {});
 }
 

@@ -75,12 +75,19 @@ export function fakeGoogle(tabs: Record<string, unknown[][]>): Google {
     const u = new URL(url);
     if (url.includes('/drive/v3/files/')) return json({ modifiedTime: 'm1' });
     const answer = (body: unknown) => { if (g.loseAnswer) { g.loseAnswer = false; throw new TypeError('Failed to fetch'); } return json(body); };
+    const cut = (range: string) => { const { rows, r0, r1, c0, c1 } = place(range); return Array.from(rows.slice(r0 - 1, r1), (r) => Array.from(r ?? []).slice(c0, c1)); };
+    const plain = (rows: unknown[][], formulas = false) => rows.map((r) => r.map((x) => (isWorked(x) ? (formulas ? x.f ?? x.v : x.v) : x ?? '')));
+    /** The cells after a save, when they're asked for. A range that names only its first cell is as large as what went in. */
+    const updated = (range: string, values: unknown[][], asked: unknown) => ({
+      updatedRange: range,
+      ...(asked ? { updatedData: { range, values: plain(cut(range.includes(':') ? range : range.replace(/!([A-Z]+)(\d+)$/, (_, c, r) => `!${c}${r}:${letters(num(c) - 2 + Math.max(...values.map((v) => v.length)))}${Number(r) + values.length - 1}`))) } } : {}),
+    });
     if (u.pathname.endsWith('values:batchUpdate')) {
-      const { data } = JSON.parse(String(init!.body)) as { data: { range: string; values: unknown[][] }[] };
+      const { data, includeValuesInResponse } = JSON.parse(String(init!.body)) as { data: { range: string; values: unknown[][] }[]; includeValuesInResponse?: boolean };
       if (data.some((d) => d.values.flat().includes(66.6))) return no('Invalid value');
       for (const d of data) write(d.range, d.values);
       g.sent.push(data);
-      return answer({});
+      return answer({ responses: data.map((d) => updated(d.range, d.values, includeValuesInResponse)) });
     }
     if (u.pathname.endsWith(':batchUpdate')) {
       for (const r of (JSON.parse(String(init!.body)) as { requests: TabRequest[] }).requests) {
@@ -107,17 +114,17 @@ export function fakeGoogle(tabs: Record<string, unknown[][]>): Google {
       const letter = range.match(/!([A-Z]+)/)![1];
       write(`'${name}'!${letter}${last + 1}`, values);
       g.sent.push([{ range: `${range} +`, values }]);
-      return answer({ updates: { updatedRange: `'${name}'!${letter}${last + 1}:${letter}${last + values.length}` } });
+      const right = letters(num(letter) - 2 + Math.max(...values.map((v) => v.length)));
+      return answer({ updates: updated(`'${name}'!${letter}${last + 1}:${right}${last + values.length}`, values, u.searchParams.get('includeValuesInResponse')) });
     }
     const ranges = u.searchParams.getAll('ranges');
     if (!ranges.length) return json({ sheets: Object.keys(tabs).map((title, i) => ({ properties: { sheetId: i + 1, title, gridProperties: { rowCount: room(tabs[title]), columnCount: columnsOf(title) } } })) });
     g.asked.push(ranges);
     const bad = ranges.find((r) => !place(r).rows || place(r).r0 > room(place(r).rows));
     if (bad) return no(place(bad).rows ? `Range (${bad}) exceeds grid limits. Max rows: ${room(place(bad).rows)}` : `Unable to parse range: ${bad}`);
-    const cut = (range: string) => { const { rows, r0, r1, c0, c1 } = place(range); return Array.from(rows.slice(r0 - 1, r1), (r) => Array.from(r ?? []).slice(c0, c1)); };
     if (u.pathname.endsWith('values:batchGet')) {
       const formulas = u.searchParams.get('valueRenderOption') === 'FORMULA';
-      return json({ valueRanges: ranges.map((range) => ({ range, values: cut(range).map((r) => r.map((x) => (isWorked(x) ? (formulas ? x.f ?? x.v : x.v) : x ?? ''))) })) });
+      return json({ valueRanges: ranges.map((range) => ({ range, values: plain(cut(range), formulas) })) });
     }
     const value = (v: unknown) => (typeof v === 'number' ? { numberValue: v } : typeof v === 'boolean' ? { boolValue: v } : { stringValue: String(v) });
     return json({ sheets: [{ data: ranges.map((range) => ({ rowData: cut(range).map((r) => ({ values: r.map((x) => (isWorked(x)
