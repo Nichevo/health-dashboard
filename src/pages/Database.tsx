@@ -8,7 +8,7 @@ import { tabCopies } from '../data/snapshot';
 import { dayShare } from '../calc/status';
 import { formatShort } from '../data/dates';
 import { BackupsCard, PutBackCard } from './DatabaseBackups';
-import { CheckCard, DevicesCard, FeedCard, SumsCard } from './DatabaseCheck';
+import { CheckCard, ConnectFeedCard, DevicesCard, FeedCard, SumsCard } from './DatabaseCheck';
 import { SheetCard, TakeOverCard } from './DatabaseLead';
 import { Differences, Working, num, rowsOf, said, tabsOf, useWork, when } from './databaseParts';
 import { BULK, FREE, type Usage } from '../../server/limits';
@@ -120,7 +120,7 @@ export function DatabasePage() {
           {state && !own && tabs.length > 0 && <CheckCard state={state} waiting={waiting} />}
           {!own && state?.sums && <SumsCard sums={state.sums} />}
           {!own && !!state?.devices?.length && <DevicesCard devices={state.devices} />}
-          {state?.healthsync && <FeedCard feed={state.healthsync} own={own} />}
+          {state?.healthsync ? <FeedCard feed={state.healthsync} own={own} /> : tabs.length > 0 && <ConnectFeedCard />}
           {!own && (
             <div class="card stack">
               <h2>Copy from the sheet</h2>

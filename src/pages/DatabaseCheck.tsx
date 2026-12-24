@@ -115,6 +115,28 @@ export function DevicesCard({ devices }: { devices: DeviceCheck[] }) {
   );
 }
 
+/** What to do once, so that healthsync can put its rows in here. Its key is a service token of Cloudflare Access. */
+export function ConnectFeedCard() {
+  return (
+    <div class="card stack">
+      <div class="card-title">
+        <h2>Oura and FatSecret</h2>
+        <span class="status-pill">Not connected</span>
+      </div>
+      <div class="small">healthsync, the program on your computer that fetches these every morning, only fills your sheet so far. Connect it once and it fills both. It gets a key of its own, which opens nothing but the tabs that it fills.</div>
+      <details>
+        <summary class="small">Connect it, on that computer</summary>
+        <ol class="small" style={{ margin: 0, paddingLeft: '20px' }}>
+          <li>Open <a href="https://one.dash.cloudflare.com/?to=/:account/access/service-auth/service-tokens" target="_blank" rel="noreferrer">Service Tokens in Cloudflare</a> (Zero Trust, Access controls, Service credentials) and choose <b>Create Service Token</b>. Name it <b>healthsync</b> and generate it. Leave that page open, because it shows the secret only once.</li>
+          <li>In another tab, open <b>Applications</b> under Access controls and edit this dashboard. Add a new policy: name it <b>healthsync</b>, with the action <b>Service Auth</b>, and Include, Service Token, healthsync. Save the policy, then the application. Leave the policy for yourself as it is.</li>
+          <li>In the folder of healthsync, double-click <b>update.bat</b> and then <b>connect_database.bat</b>.</li>
+          <li>That asks for the address of your dashboard, which is <code>{location.origin}</code>, and for the Client ID and Client Secret of step 1.</li>
+        </ol>
+      </details>
+    </div>
+  );
+}
+
 /** How the last run of healthsync went, and whether what it had sent before was still the same here. */
 export function FeedCard({ feed: { at, how, notes, before, since, waiting }, own }: { feed: FeedNote; own: boolean }) {
   const other = before?.other ?? 0;
