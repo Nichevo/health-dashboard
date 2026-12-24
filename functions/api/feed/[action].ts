@@ -1,18 +1,18 @@
 import { admitKey } from '../../../server/access';
 import { changesSince } from '../../../server/changes';
 import { readRows, usedToday } from '../../../server/database';
-import { HEADERS, MAX_ROWS, areEdits, areExamples, areTexts, atTheDoor, badRequest, isCount, isDay, isRowNo, isText, isToday, isWord, json, usedUp, type Body, type Knock } from '../../../server/door';
+import { HEADERS, MAX_ROWS, areEdits, areExamples, areTexts, atTheDoor, badRequest, isCount, isDay, isLeads, isRowNo, isText, isToday, isWord, json, otherKey, usedUp, type Body, type Knock } from '../../../server/door';
 import { edit } from '../../../server/edit';
 import { FEED_TABS, FOOD_CELLS, noteRun, putFood, type FeedRun, type FoodDay } from '../../../server/feed';
-import type { Leads } from '../../../server/leads';
 import { BULK } from '../../../server/limits';
+import { phoneShows, phoneWith } from '../../../server/phone';
 
 // Cloudflare Pages Function: the front door for healthsync, the program that
 // fetches Oura and FatSecret (server/feed.ts).
 //
 // - It comes in with a key of its own, a Cloudflare service token, which Access
 //   checks before a request gets here. That key opens this door only, and your
-//   login doesn't open it.
+//   login doesn't open it, nor does the key of your phone.
 // - It gets at the tabs that healthsync fills in. Of the others it only learns
 //   the names.
 // - `leads` is which of the two it takes to be the real one. When that's wrong
@@ -23,9 +23,8 @@ import { BULK } from '../../../server/limits';
 // POST /api/feed/read   { tab, after, limit }            -> { rows: [[row, cells]], more }
 // POST /api/feed/edit   { id, leads, edits }             -> { added } (server/edit.ts)
 // POST /api/feed/food   { id, leads, days, onlyEmpty }   -> { same, changed, kept, without }
-// POST /api/feed/run    { day, how, notes, before, waiting } -> { healthsync }
+// POST /api/feed/run    { day, how, notes, before, waiting } -> { healthsync, phone: whether your phone shows it }
 
-const isLeads = (v: unknown): v is Leads => v === 'sheet' || v === 'database';
 const isMine = (tab: unknown) => FEED_TABS.includes(tab as string);
 /** Days in one save: as many as a month has, and each is a few cells. */
 const MAX_DAYS = 31;
@@ -37,7 +36,8 @@ const isRun = (v: Body) => {
     && (v.before === null || (isCount(rows) && isCount(other) && areExamples(examples, ['tab', 'cell', 'column'], ['sent', 'database'])));
 };
 
-export const onRequestPost = (knock: Knock): Promise<Response> => atTheDoor(knock, admitKey, async (db, action, body, tab) => {
+export const onRequestPost = (knock: Knock): Promise<Response> => atTheDoor(knock, admitKey, async (db, action, body, tab, key) => {
+  if (await phoneWith(db, key)) return otherKey();
   const { id, leads, mark, tabs, edits, days } = body;
   if (action === 'changes') {
     if (!isText(mark) || !areTexts(tabs) || !tabs.every(isMine)) return badRequest();
@@ -60,7 +60,7 @@ export const onRequestPost = (knock: Knock): Promise<Response> => atTheDoor(knoc
   if (action === 'run') {
     if (!isRun(body)) return badRequest();
     const { day, how, notes, before, waiting } = body as unknown as FeedRun;
-    return json({ healthsync: await noteRun(db, { day, how, notes, before, waiting }) });
+    return json({ healthsync: await noteRun(db, { day, how, notes, before, waiting }, key), phone: await phoneShows(db) });
   }
   return undefined;
 });

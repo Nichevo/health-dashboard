@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { asStored, enteredSoFar, noteEntered } from '../src/data/entered';
+import { enteredSoFar, noteEntered } from '../src/data/entered';
+import { asStored } from '../src/data/typed';
 import { isoToSerial } from '../src/data/dates';
 import { deviceId, deviceName } from '../src/data/device';
 import { fakeGoogle } from './google';

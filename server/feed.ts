@@ -91,18 +91,18 @@ interface FeedLook { rows: number; other: number; examples: FeedCell[] }
 /** Its own value, and the one here. */
 export type FeedCell = Omit<MissedCell, 'sheet'> & { tab: string; sent: string | number | boolean };
 
-/** The last run and when that ended, the last look with its day, and the first day since when everything was as it had sent it. */
-export interface FeedNote extends Omit<FeedRun, 'before'> { before: (FeedLook & { day: string }) | null; at: string; since: string | null }
+/** The last run and when that ended, the last look with its day, and the first day since when everything was as it had sent it. `key` is the id of the key it came in with. */
+export interface FeedNote extends Omit<FeedRun, 'before'> { before: (FeedLook & { day: string }) | null; at: string; since: string | null; key?: string }
 
 export const FEED = 'healthsync';
 
 /** Notes how a run went. */
-export async function noteRun(db: D1, run: FeedRun): Promise<FeedNote> {
+export async function noteRun(db: D1, run: FeedRun, key: string): Promise<FeedNote> {
   const had = await db.prepare(`SELECT value FROM facts WHERE name = ?1`).bind(FEED).all<{ value: string }>();
   const last = JSON.parse(had.results[0]?.value ?? 'null') as FeedNote | null;
   // A run that couldn't look says nothing about it.
   const before = run.before ? { ...run.before, day: run.day } : last?.before ?? null;
-  const now: FeedNote = { ...run, before, at: new Date().toISOString(), since: !before || before.other ? null : last?.since ?? run.day };
+  const now: FeedNote = { ...run, before, key, at: new Date().toISOString(), since: !before || before.other ? null : last?.since ?? run.day };
   const done = await db.prepare(`INSERT INTO facts (name, value) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET value = excluded.value`).bind(FEED, JSON.stringify(now)).all();
   await addUse(db, [had, done]);
   return now;
