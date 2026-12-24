@@ -14,6 +14,7 @@ vi.mock('../src/google/auth', () => ({
   getToken: async () => 'tok',
   dropToken: () => {},
   NeedsSignIn: class extends Error {},
+  CantReach: class extends Error {},
 }));
 
 let TABS: string[] = [];
@@ -26,6 +27,8 @@ function fakeApi(opts: { busy?: number } = {}) {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     // Drive's "last changed" check is a separate quota; only Sheets requests are counted.
     if (url.includes('/drive/v3/files/')) return json({ modifiedTime: '2026-11-23T00:00:00Z' });
+    // There's no database here to ask whether that leads.
+    if (url.startsWith('/api/')) return json({}, 404);
     urls.push(url);
     if (busy > 0) {
       busy--;

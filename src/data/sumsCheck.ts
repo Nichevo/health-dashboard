@@ -2,7 +2,7 @@ import { compareSum, sheetSums, sumTabs, type OtherAnswer, type Tabs } from '../
 import { noteWords, readFoodScores, type NoteWords } from '../calc/foodScores';
 import type { Sum } from '../calc/sum';
 import { batchGet, sheetTitles, tab as quoted } from '../google/sheets';
-import { call, tidyRow, type Rows } from './database';
+import { byNumber, call } from './database';
 import { daysBetween, todayIso } from './dates';
 import { columnLetter } from './headers';
 import { SETTINGS_TAB, parseSettings, type Settings } from './settings';
@@ -12,9 +12,6 @@ import type { SumsCheck, SumsFound } from '../../server/database';
 // Holds what the app works out itself (calc/sheetSums.ts) against what the
 // sheet's own formulas give, once a day. The database can only take over once
 // these are the same. The sheet's answers are the ones used until then.
-
-/** A tab's rows by number, as the database has them. */
-const byNumber = (rows: unknown[][]): Rows => new Map(rows.flatMap((r, i) => { const row = tidyRow(r); return row.length ? [[i + 1, row]] : []; }));
 
 /** The words the sheet tidies in a meal note, from the formula that does it. */
 async function wordsOf(sheet: string, tabs: Tabs, { foodScores }: Settings['tabs']): Promise<NoteWords | undefined> {

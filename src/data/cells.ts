@@ -16,7 +16,8 @@
 // everything in it is still as you saw it.
 
 import { get, update } from 'idb-keyval';
-import { SheetsError, append, batchGet, batchUpdateValues, noteWritten, ownCells, rowFromRange, tab, type OwnCell } from '../google/sheets';
+import { SheetsError, noteWritten, rowFromRange, tab, type OwnCell } from '../google/sheets';
+import { append, batchGet, batchUpdateValues, ownCells } from './source';
 import { isBlank, isFraction, type Raw } from './dailyNumbers';
 import { stretches } from './databaseSync';
 import { formatWithDay, serialToIso, type IsoDate } from './dates';

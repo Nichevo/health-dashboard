@@ -1,5 +1,6 @@
 import { get, update } from 'idb-keyval';
-import { SheetsError, batchGet, ownCells, tab, type OwnCell } from '../google/sheets';
+import { SheetsError, tab, type OwnCell } from '../google/sheets';
+import { batchGet, ownCells } from './source';
 import { isBlank } from './dailyNumbers';
 import { columnLetter } from './headers';
 import type { Format } from './tables';

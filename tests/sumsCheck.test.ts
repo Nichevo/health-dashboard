@@ -60,7 +60,7 @@ async function start(change?: (tabs: Record<string, unknown[][]>) => void) {
   const { checkSums } = await import('../src/data/sumsCheck');
   const { readOverview } = await import('../src/data/database');
   const copies = tabCopies(await store.fetchSnapshot(ID, { full: true }));
-  g.asked.length = 0;
+  g.asked.length = calls.length = 0;
   return { g, calls, check: () => checkSums(ID, copies), kept: async () => (await readOverview()).sums };
 }
 const cell = (v: unknown, f?: string): Worked => ({ v, f });

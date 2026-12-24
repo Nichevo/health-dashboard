@@ -17,6 +17,8 @@ export function typedIn(v: unknown): unknown {
   if (typeof v !== 'string') return v ?? '';
   if (v.startsWith("'")) return v.slice(1);
   if (/^-?[\d.]+%$/.test(v)) return Number((parseFloat(v) / 100).toFixed(10));
+  if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);
+  if (/^(true|false)$/i.test(v)) return v.toLowerCase() === 'true';
   const m = v.match(/^(?:(\d{4}-\d{2}-\d{2}))?(?:(?:^| )(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
   if (v && m) return (m[1] ? isoToSerial(m[1]) : 0) + (m[2] ? (Number(m[2]) * 3600 + Number(m[3]) * 60 + Number(m[4] ?? 0)) / 86400 : 0);
   return v;
@@ -69,6 +71,8 @@ export function fakeGoogle(tabs: Record<string, unknown[][]>): Google {
   };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (g.down) throw new TypeError('Failed to fetch');
+    // No database here.
+    if (url.startsWith('/api/')) return new Response('', { status: 404 });
     const now = g.meanwhile;
     g.meanwhile = undefined;
     await now?.();

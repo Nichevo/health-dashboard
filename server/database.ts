@@ -57,6 +57,8 @@ const SCHEMA = [
   // A line per save: which rows it was about. Devices ask what changed since the last line they have seen (server/changes.ts).
   // was: what the cells that changed held before, when the save knows. Rows that come from the sheet are written as they are, so those don't.
   `CREATE TABLE IF NOT EXISTS log (no INTEGER PRIMARY KEY, at TEXT NOT NULL, tab TEXT NOT NULL, rows TEXT NOT NULL, was TEXT)`,
+  // Saves made in the last days and their answers, so that one that is sent twice isn't done twice (server/edit.ts).
+  `CREATE TABLE IF NOT EXISTS edits (id TEXT PRIMARY KEY, at TEXT NOT NULL, answer TEXT NOT NULL) WITHOUT ROWID`,
   // The first version kept old rows here. Nothing uses them any more.
   `DROP TABLE IF EXISTS changes`,
 ];
@@ -206,11 +208,12 @@ function together(day: string, tabs: Record<string, Found>): DayCheck {
 /**
  * A page of a tab's rows as JSON text: {"rows":[[row, [cells]], …],"more":…}.
  * The cells are already JSON, so they are passed on without being read, which
- * keeps the request inside the free plan's computing time.
+ * keeps the request inside the free plan's computing time. With `from` it's only
+ * the first row, for its headings, and the rows about that day or a later one.
  */
-export async function readRows(db: D1, tab: string, after: number, limit: number): Promise<string> {
-  const got = await db.prepare(`SELECT row_no, cells FROM sheet_rows WHERE tab = ?1 AND row_no > ?2 ORDER BY row_no LIMIT ?3`)
-    .bind(tab, after, limit).all<{ row_no: number; cells: string }>();
+export async function readRows(db: D1, tab: string, after: number, limit: number, from: string | null = null): Promise<string> {
+  const got = await db.prepare(`SELECT row_no, cells FROM sheet_rows WHERE tab = ?1 AND row_no > ?2${from ? ' AND (day >= ?4 OR row_no = 1)' : ''} ORDER BY row_no LIMIT ?3`)
+    .bind(tab, after, limit, ...(from ? [from] : [])).all<{ row_no: number; cells: string }>();
   await countRead(db, got);
   return `{"rows":[${got.results.map((r) => `[${r.row_no},${r.cells}]`).join(',')}],"more":${got.results.length === limit}}`;
 }
@@ -221,15 +224,8 @@ const KEEP_LINES = 5_000;
 /** A row to save: its number, the date it is about, and its cells. */
 export type RowIn = [row: number, day: string | null, cells: (string | number | boolean)[]];
 
-/**
- * Saves rows and removes the ones in `gone`, all or nothing. A row that is
- * already the same isn't written again.
- *
- * What a row held before isn't kept: these are copies of the sheet, which has
- * its own history. Formulas there change a few hundred rows a day, so keeping
- * every old version here would fill the free plan's storage in a few years.
- */
-export async function saveRows(db: D1, tab: string, rows: RowIn[], gone: number[]): Promise<Usage> {
+/** Writes rows and removes the ones in `gone`. A row that is already the same isn't written again. */
+export function rowStatements(db: D1, tab: string, rows: RowIn[], gone: number[]): D1Statement[] {
   const work: D1Statement[] = [];
   if (rows.length) {
     work.push(db.prepare(
@@ -242,11 +238,23 @@ export async function saveRows(db: D1, tab: string, rows: RowIn[], gone: number[
   if (gone.length) {
     work.push(db.prepare(`DELETE FROM sheet_rows WHERE tab = ?1 AND row_no IN (SELECT value FROM json_each(?2))`).bind(tab, JSON.stringify(gone)));
   }
-  work.push(
-    db.prepare(`INSERT INTO log (at, tab, rows) VALUES (?1, ?2, ?3)`).bind(new Date().toISOString(), tab, JSON.stringify([...rows.map((r) => r[0]), ...gone])),
-    db.prepare(`DELETE FROM log WHERE no <= (SELECT MAX(no) FROM log) - ?1`).bind(KEEP_LINES),
-  );
-  return addUse(db, await db.batch(work));
+  return work;
+}
+
+/** The next line of the log, or exactly line `no`: that fails when another save has taken it. */
+export const logLine = (db: D1, tab: string, rows: number[], no: number | null = null): D1Statement =>
+  db.prepare(`INSERT INTO log (no, at, tab, rows) VALUES (?1, ?2, ?3, ?4)`).bind(no, new Date().toISOString(), tab, JSON.stringify(rows));
+export const trimLog = (db: D1): D1Statement => db.prepare(`DELETE FROM log WHERE no <= (SELECT MAX(no) FROM log) - ?1`).bind(KEEP_LINES);
+
+/**
+ * Saves rows of a tab as they are in the sheet, all or nothing.
+ *
+ * What a row held before isn't kept: these are copies of the sheet, which has
+ * its own history. Formulas there change a few hundred rows a day, so keeping
+ * every old version here would fill the free plan's storage in a few years.
+ */
+export async function saveRows(db: D1, tab: string, rows: RowIn[], gone: number[]): Promise<Usage> {
+  return addUse(db, await db.batch([...rowStatements(db, tab, rows, gone), logLine(db, tab, [...rows.map((r) => r[0]), ...gone]), trimLog(db)]));
 }
 
 export interface TabNote {

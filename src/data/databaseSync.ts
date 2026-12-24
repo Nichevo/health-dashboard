@@ -17,6 +17,7 @@ import { SheetsError, batchGet, tab as quoted } from '../google/sheets';
 import { AllowanceUsed, FRESH_MS, NotSetUp, allowanceResets, inTurn, readOverview, run, sameRow, sendRows, tidyRow, type Cell, type Compared, type Overview, type Row, type Rows, type Step, type TabResult, type TabState } from './database';
 import { daysBetween, rowDate, todayIso, type IsoDate } from './dates';
 import { columnLetter } from './headers';
+import { databaseLeads } from './leads';
 import type { TabCopy } from './snapshot';
 import { checkSums } from './sumsCheck';
 import type { Found, MissedCell } from '../../server/database';
@@ -122,7 +123,7 @@ let pausedUntil = 0;
 const holds = (o: Overview, sheet: string) => o.tabs.length > 0 && (o.sheet ?? sheet) === sheet;
 
 async function send(sheet: string): Promise<void> {
-  if (none || Date.now() < pausedUntil) return;
+  if (none || Date.now() < pausedUntil || databaseLeads()) return;
   const noted = await get<Noted>(SYNC_KEY);
   const tabs = Object.entries(noted?.sheet === sheet ? noted.unsent : {}).map(([name, rows]) => ({ name, rows: Object.keys(rows).map(Number) })).filter((t) => t.rows.length);
   if (!tabs.length) return;

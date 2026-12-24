@@ -1,3 +1,4 @@
+import { APP_TAB } from './appTab';
 import { columnNumber } from './headers';
 import { FINDINGS_TAB } from './findings';
 import { SETTINGS_TAB, parseSettings, type Settings } from './settings';
@@ -8,6 +9,9 @@ import { tab } from '../google/sheets';
 // What the app keeps of your sheet on this device: which tabs, which part of
 // each, and where their rows go. data/store.ts reads it from the sheet and
 // data/ownRead.ts from your own database; the rest of the app can't tell which.
+
+/** Where it's kept on this device (IndexedDB). */
+export const SNAPSHOT_KEY = 'hd.snapshot';
 
 export interface Snapshot {
   loadedAt: number;
@@ -51,12 +55,14 @@ export interface Snapshot {
   /** The app's Exercise levels and Exercise log tabs. */
   levelRows?: unknown[][];
   exLogRows?: unknown[][];
+  /** Only from your own database: what the app keeps there for itself (data/appTab.ts). */
+  appRows?: unknown[][];
   tabs: string[];
   /** When the tab list was last read from Google (it is reused for 10 minutes). */
   tabsReadAt?: number;
   /** When every row of every tab was last read (once a day; other refreshes read recent rows). */
   fullReadAt?: number;
-  /** The spreadsheet's Drive modified time when this copy was read. */
+  /** The spreadsheet's Drive modified time when this copy was read, or the last change in the database. */
   modifiedTime?: string;
   /** How the read that made this copy went. */
   lastRead?: ReadStats;
@@ -84,7 +90,7 @@ export function allRanges(names: Settings['tabs'], tabs: string[]): { name: stri
 
 /** The extra tabs a refresh reads, by the tab names in Settings, with narrow ranges where it helps. */
 export function extraRanges(names: Settings['tabs'], tabs: string[]): { name: string; range: string }[] {
-  const extra = [FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments, names.exerciseLevels, names.exerciseLog];
+  const extra = [APP_TAB, FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.checkins, names.experiments, names.exerciseLevels, names.exerciseLog];
   // Narrow ranges for the food tabs keep the download small. The others are read with room for columns you add.
   const width: Record<string, string> = { [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.plan]: 'A1:Z120' };
   return [...new Set(extra.filter((t) => tabs.includes(t)))].map((t) => ({ name: t, range: `${tab(t)}!${width[t] ?? 'A1:AZ'}` }));
@@ -98,6 +104,7 @@ const PLACES: [keyof Snapshot, (names: Settings['tabs']) => string][] = [
   ['lifeEventRows', (n) => n.lifeEvents], ['glucoseRows', (n) => n.glucose], ['fastRows', (n) => n.fasts], ['sleepRows', (n) => n.sleepTimes],
   ['suppListRows', (n) => n.suppList], ['suppLogRows', (n) => n.suppLog], ['bottleRows', (n) => n.suppBottles], ['reviewRows', (n) => n.reviews], ['labRows', (n) => n.labs],
   ['checkinRows', (n) => n.checkins], ['experimentRows', (n) => n.experiments], ['levelRows', (n) => n.exerciseLevels], ['exLogRows', (n) => n.exerciseLog],
+  ['appRows', () => APP_TAB],
 ];
 
 /** The snapshot's row lists by tab name. */

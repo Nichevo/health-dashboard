@@ -1,7 +1,9 @@
 import { createContext, type ComponentChildren } from 'preact';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { SheetsTimeout, addColumn, isQuotaError, type NewColumn } from './google/sheets';
-import { CantReach, NeedsSignIn, clearTouched, getToken, isSignedIn, quietSignIn, signOut as gSignOut, staysSignedIn, warmUp } from './google/auth';
+import { SheetsTimeout, isQuotaError, type NewColumn } from './google/sheets';
+import { CantReach, NeedsSignIn, clearTouched, signOut as gSignOut } from './google/auth';
+import { LeadChanged, databaseLeads } from './data/leads';
+import { addColumn, isSignedIn, quietSignIn, sheetOfOwn, signIn as signInFirst, staysSignedIn, warmUp } from './data/source';
 import { dropAfterLogin, keepForAfterLogin, takeAfterLogin, type KeptSave } from './data/afterLogin';
 import { loadLocalConfig, saveLocalConfig, type LocalConfig } from './data/local';
 import { todayIso } from './data/dates';
@@ -129,8 +131,8 @@ export function useApp(): AppCtx {
   return c;
 }
 
-/** No connection, no answer, no sign-in or "too busy": nothing else would get through either. */
-const stopsAll = (e: unknown) => e instanceof NeedsSignIn || e instanceof CantReach || e instanceof SheetsTimeout || e instanceof TypeError || isQuotaError(e);
+/** No connection, no answer, no sign-in, "too busy" or another place to save to: nothing else would get through either. */
+const stopsAll = (e: unknown) => e instanceof LeadChanged || e instanceof NeedsSignIn || e instanceof CantReach || e instanceof SheetsTimeout || e instanceof TypeError || isQuotaError(e);
 
 /** Day log entries, check-ins and changed cells waiting on this device, for the banner. */
 const countPending = async () => (await pendingEntries()).length + (await pendingCheckIns()).length + (await waitingChanges()).length;
@@ -184,9 +186,17 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     setConfigState(c);
   };
 
+  /** A device without a sheet needs setting up, but not once your own database leads: that knows which sheet goes with it. */
+  const findSheet = async () => {
+    const id = await sheetOfOwn();
+    if (id && !cfg.current.healthSheetId) setConfig({ ...cfg.current, healthSheetId: id });
+  };
+
   // When the last refresh ran (or was tried), and when to try again after Google said "too busy".
   const lastTry = useRef(0);
   const retryAt = useRef(0);
+  /** A reload to do right after the one that's running. */
+  const again = useRef<LoadHow | null>(null);
 
   /** A quiet sign-in check that also keeps the Sign in banner right. True when the sheet can be read. */
   const quiet = useCallback(async () => {
@@ -271,7 +281,9 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       }
       if (failed) throw failed;
     } catch (e) {
-      if (e instanceof NeedsSignIn) setSignedIn(false);
+      // The database took over, or the sheet did again: all of this once more, with that one.
+      if (e instanceof LeadChanged) again.current = { ...how, auto: false };
+      else if (e instanceof NeedsSignIn) setSignedIn(false);
       else if (isQuotaError(e)) {
         // Google's per-minute limit: keep showing the copy we have and try again shortly.
         setError(BUSY);
@@ -290,12 +302,11 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     }
   }, [toast]);
 
-  // One reload at a time. A reload asked for while one is running (another tap)
-  // runs once more afterwards, so queued taps are never sent twice.
   const inFlight = useRef<Promise<void> | null>(null);
-  const again = useRef<LoadHow | null>(null);
   const startedAt = useRef(0);
   const sendSoon = useRef<ReturnType<typeof setTimeout>>();
+  // One reload at a time. A reload asked for while one is running (another tap)
+  // runs once more afterwards, so queued taps are never sent twice.
   const load = useCallback((sheetId: string, how: LoadHow = {}): Promise<void> => {
     // Each request gives up after a minute, so a reload this old is stuck
     // (a phone put to sleep mid-download): start a fresh one instead of waiting on it.
@@ -342,6 +353,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       if (config.healthSheetId && navigator.onLine) {
         if (await quiet()) await load(config.healthSheetId);
       } else {
+        if (!config.healthSheetId && navigator.onLine) await findSheet();
         setSignedIn(staysSignedIn());
         if (!staysSignedIn()) warmUp();
       }
@@ -400,7 +412,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
    */
   const tapSignIn = async (save?: Omit<KeptSave, 'at'>) => {
     if (isSignedIn()) return;
-    await getToken(true, save && (() => keepForAfterLogin(save)));
+    await signInFirst(save && (() => keepForAfterLogin(save)));
     setSignedIn(true);
   };
 
@@ -503,10 +515,11 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     toast,
     signIn: async () => {
       try {
-        await getToken(true);
+        await signInFirst();
         setSignedIn(true);
         const id = cfg.current.healthSheetId;
         if (id) await load(id);
+        else await findSheet();
       } catch (e) {
         setError(message(e));
       }
@@ -530,7 +543,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       const id = cfg.current.healthSheetId;
       if (!id) return;
       if (!isSignedIn()) {
-        try { await getToken(true); setSignedIn(true); } catch (e) { setError(message(e)); return; }
+        try { await signInFirst(); setSignedIn(true); } catch (e) { setError(message(e)); return; }
       }
       await load(id);
     },
@@ -538,7 +551,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       const id = cfg.current.healthSheetId;
       if (!id) return;
       if (!isSignedIn()) {
-        try { await getToken(true); setSignedIn(true); } catch (e) { setError(message(e)); return; }
+        try { await signInFirst(); setSignedIn(true); } catch (e) { setError(message(e)); return; }
       }
       await load(id, { full: true });
     },
@@ -569,8 +582,8 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       if (!(await addColumn(config.healthSheetId, name, c))) throw new Error('Your sheet has got another column there in the meantime. Refresh, then add it again.');
       try { if (settings) await storeSaveSettings(config.healthSheetId, model, settings); } finally {
         clearTouched();
-        // Headings of long tabs only come along with everything.
-        await load(config.healthSheetId, { full: true });
+        // From the sheet, the headings of long tabs only come along with everything.
+        await load(config.healthSheetId, { full: !databaseLeads() });
       }
     },
     addTest: async (t) => {
@@ -771,9 +784,9 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     if (!id || !model || loading) return;
     const t = setTimeout(async () => {
       if (!navigator.onLine) return;
-      if (isSignedIn()) void backUpIfDue(id);
+      if (isSignedIn() && !databaseLeads()) void backUpIfDue(id);
       await backUpDatabaseIfDue();
-      if (!isSignedIn()) return;
+      if (!isSignedIn() || databaseLeads()) return;
       const copies = tabCopies(model.snapshot);
       await compareIfDue(id, copies);
       await checkOwnReadIfDue(id, copies);

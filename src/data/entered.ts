@@ -9,6 +9,7 @@ import type { DeviceFound } from '../../server/database';
 import type { Cell } from './database';
 import { isoToSerial, serialToIso } from './dates';
 import { columnLetter, columnNumber } from './headers';
+import type { Format } from './tables';
 
 const NUMBER = /^[+-]?((\d+|\d{1,3}(,\d{3})+)(\.\d*)?|\.\d+)(e[+-]?\d+)?%?$/i;
 const WHEN = /^(\d{4}-\d{2}-\d{2})?(?:(?:^| )(\d{1,2}):([0-5]\d)(?::([0-5]\d))?)?$/;
@@ -25,6 +26,14 @@ export function asStored(v: unknown): Cell {
   const day = date ? isoToSerial(date) : 0;
   if ((!date && !hours) || (date && serialToIso(day) !== date) || Number(hours ?? 0) > 23) return v;
   return day + (hours ? (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds ?? 0)) / 86_400 : 0);
+}
+
+/** How a cell shows what is entered this way: the sheet does that by itself in a cell without a format. */
+export function formatOf(v: unknown): Format | undefined {
+  if (typeof v !== 'string' || typeof asStored(v) !== 'number') return undefined;
+  const t = v.trim();
+  const [, date, time] = WHEN.exec(t) ?? [];
+  return t.endsWith('%') ? 'PERCENT' : date && time ? 'DATE_TIME' : date ? 'DATE' : time ? 'TIME' : undefined;
 }
 
 /** The same, but for what a computer loses in the last digits. */

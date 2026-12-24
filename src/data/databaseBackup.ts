@@ -85,7 +85,7 @@ export async function putBack(backup: BackupFile, { write, onStep, signal }: { w
     tell('checking');
     const columns = [...rows.values()].reduce((n, r) => Math.max(n, r.length), 1);
     const { database, diff, sent } = await inTurn(async (): Promise<Match> => {
-      const have = await readDatabase(name, columns, signal);
+      const have = await readDatabase(name, { columns, signal });
       const first = diffRows(rows, have);
       if (!write || !(first.changed.length + first.gone.length)) return { database: have, diff: first, sent: 0 };
       await call('restore', { tab: name }, signal);
