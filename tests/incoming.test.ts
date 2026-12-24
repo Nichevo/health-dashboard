@@ -104,7 +104,7 @@ describe('reading the rows', () => {
 
 describe('which rows go in', () => {
   const have: Raw[][] = [[D, at(8), 'Tea', 200, 'App'], [D, at(12), 'Water', 300, 'App']];
-  const add = (text: string) => rowsToAdd(rowsOf(text).rows, drinks.columns, (i) => have.map((r) => r[i]), TODAY);
+  const add = (text: string) => rowsToAdd(rowsOf(text).rows, drinks.columns, (i) => have.map((r) => r[i]));
 
   it('leaves out those that are there already and those without a date, the oldest first', () => {
     const got = add('Date,Time,Drink,Volume\n2026-03-04,08:00,Tea,200\n2026-03-03,09:00,Juice,150\n2026-03-03,07:00,Water,300\n2026-03-02,08:00,Tea,200\n,,Total,850');

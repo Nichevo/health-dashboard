@@ -184,7 +184,7 @@ export function RowForm({ t, line, from, close }: { t: TableNow; line?: Line; fr
   const [typed, setTyped] = useState<Map<number, string>>(new Map());
   const [bad, setBad] = useState<Map<number, string>>(new Map());
   const offered = useMemo(() => new Map(cols.filter((c) => c.kind === 'text').map((c) => {
-    const used = valuesIn(c, t.lines.map((l) => t.at(l, c.index)), t.today).filter((x) => x.text);
+    const used = valuesIn(c, t.lines.map((l) => t.at(l, c.index))).filter((x) => x.text);
     return [c.index, used.length <= MOST_OFFERED ? used.map((x) => x.text) : []];
   })), [t.lines]);
   const form = useRef<HTMLFormElement>(null);

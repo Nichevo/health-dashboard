@@ -53,7 +53,7 @@ export function rowsIn(t: TableNow, lines: string[][], to: (Goal | undefined)[],
     const { rows, bad } = readRows(lines, to, typed, t.today, from);
     const by = dateColumn({ columns: t.columns });
     if (by && !to.some((g) => g?.c === by)) return { ...nothing, read: rows, needs: `Choose which column goes to ${by.label}.` };
-    const add = rowsToAdd(rows, t.columns, (i) => t.lines.map((l) => t.at(l, i)), t.today);
+    const add = rowsToAdd(rows, t.columns, (i) => t.lines.map((l) => t.at(l, i)));
     if (add.twins) notes.push(`${rowsOf(add.twins)} ${add.twins === 1 ? 'is' : 'are'} in the table already, so ${add.twins === 1 ? 'it stays' : 'they stay'} out.`);
     if (add.dateless.length) notes.push(`${rowsOf(add.dateless.length)} without a date ${add.dateless.length === 1 ? 'stays' : 'stay'} out.`);
     if (add.rows.length > MOST_NEW) notes.push(`The first ${MOST_NEW.toLocaleString()} go in now. Do the same once more for the rest.`);
@@ -92,7 +92,7 @@ export function rowsIn(t: TableNow, lines: string[][], to: (Goal | undefined)[],
       const c = t.columns.find((x) => x.index === index)!;
       if (c === date || t.auto(line, c)) continue;
       const now = t.at(line, index);
-      if (show(c, now, t.today) === show(c, raw, t.today)) continue;
+      if (show(c, now) === show(c, raw)) continue;
       if (way === 'days' && !isBlank(now)) { differ++; if (!ask.replace) continue; }
       puts.push({ line, c, raw });
     }
@@ -233,7 +233,7 @@ function CheckRows({ t, block, pasted, close }: { t: TableNow; block: string[][]
                 {columns.map((j) => {
                   const c = to[j]?.c;
                   const v = c && r?.cells.get(c.index);
-                  return <td key={j} class={!c ? 'out' : wrong.has(`${i + from} ${c.index}`) ? 'bad' : undefined}>{c && !isBlank(v) ? show(c, v as Raw, t.today) : l[j]}</td>;
+                  return <td key={j} class={!c ? 'out' : wrong.has(`${i + from} ${c.index}`) ? 'bad' : undefined}>{c && !isBlank(v) ? show(c, v as Raw) : l[j]}</td>;
                 })}
               </tr>
             ))}

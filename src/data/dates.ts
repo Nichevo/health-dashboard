@@ -98,6 +98,9 @@ export function formatWithDay(iso: IsoDate): string {
   return `${DAYS[dow]} ${formatShort(iso)}`;
 }
 
+/** "Thu 17 Dec 2026", for lists that go back over the years. */
+export const formatWithYear = (iso: IsoDate) => `${formatWithDay(iso)} ${iso.slice(0, 4)}`;
+
 export function formatMonthYear(iso: IsoDate): string {
   const [y, m] = iso.split('-').map(Number);
   return `${MONTHS[m - 1]} ${y}`;

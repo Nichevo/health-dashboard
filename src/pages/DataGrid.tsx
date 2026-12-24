@@ -1,7 +1,7 @@
 import type { DailyColumn } from '../data/dailyNumbers';
-import { formatWithDay, type IsoDate } from '../data/dates';
-import { Grid, type GridColumn, type GridSource, type Paste } from './Grid';
-import { dayName, isGap, type Daily, type Put } from './useDaily';
+import { formatWithDay, formatWithYear, type IsoDate } from '../data/dates';
+import { dayWidth, Grid, type GridColumn, type GridSource, type Paste } from './Grid';
+import { isGap, type Daily, type Put } from './useDaily';
 
 // Your daily numbers for all days at once, newest first, like the sheet.
 
@@ -48,8 +48,8 @@ export function DataGrid({ d, ticked, onTick, onDay, onPasted, go }: {
   const s: GridSource = {
     cols: cols.map(column), count: days.length, order: `${days.length} ${days[0]}`, paste,
     key: (r) => { const x = days[r]; return isGap(x) ? x.from : x; },
-    name: (r) => dayName(at(r), d.today),
-    line: (r) => { const x = days[r]; return isGap(x) ? `No days from ${dayName(x.from, d.today)} to ${dayName(x.to, d.today)}` : undefined; },
+    name: (r) => formatWithYear(at(r)),
+    line: (r) => { const x = days[r]; return isGap(x) ? `No days from ${formatWithYear(x.from)} to ${formatWithYear(x.to)}` : undefined; },
     text: (r, c) => d.text(at(r), cols[c]),
     plain: (r, c) => { const t = d.text(at(r), cols[c]); return t && cols[c].kind === 'percent' ? `${t}%` : t; },
     cls: (r, c) => (d.flag(at(r))?.cells.includes(cols[c].key) ? 'odd' : d.lacks(at(r), cols[c]) ? 'bare' : undefined),
@@ -61,5 +61,5 @@ export function DataGrid({ d, ticked, onTick, onDay, onPasted, go }: {
   // The nearest day in the list. In a stretch without rows that's the line that says so.
   const near = go ? days.findIndex((x) => (isGap(x) ? x.from : x) <= go.day) : -1;
   const goTo = go && { r: near < 0 ? days.length - 1 : near, c: Math.max(0, cols.findIndex((c) => c.key === go.key)), n: go.n };
-  return <Grid s={s} label="Daily numbers" nameLabel="Day" nameWidth={window.innerWidth < 700 ? 128 : 152} ticked={new Set(ticked)} onTick={(r) => onTick(at(r))} onRow={(r) => { if (!isGap(days[r])) onDay(at(r)); }} go={goTo} />;
+  return <Grid s={s} label="Daily numbers" nameLabel="Day" nameWidth={dayWidth()} ticked={new Set(ticked)} onTick={(r) => onTick(at(r))} onRow={(r) => { if (!isGap(days[r])) onDay(at(r)); }} go={goTo} />;
 }

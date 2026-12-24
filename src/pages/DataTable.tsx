@@ -7,10 +7,9 @@ import { plain, sayFilter, sumUp, valueIn, type TableColumn } from '../data/tabl
 import { saveFile, toXlsx } from '../data/xlsx';
 import { StatusBar } from '../ui/StatusBar';
 import { ChangeBar, ChangesPanel } from './DataPanels';
-import { Grid, type Block, type GridColumn, type GridSource, type Paste } from './Grid';
+import { dayWidth, Grid, type Block, type GridColumn, type GridSource, type Paste } from './Grid';
 import { RowsPanel, type FromElsewhere } from './RowsPanel';
 import { ColumnsPanel, HeadMenu, RowForm, rowsOf } from './TablePanels';
-import { dayName } from './useDaily';
 import { useTable, type Line, type Put, type TableNow } from './useTable';
 
 // Any table of the sheet: to look through, put in order, filter, fix and add
@@ -94,7 +93,7 @@ export function DataTable({ model, id, pick }: { model: Model; id: string; pick:
   const source: GridSource = {
     cols: grid, count: t.shown.length, order: t.shown, paste,
     key: (r) => line(r).key,
-    name: (r) => (t.tracking ? dayName(line(r).day!, t.today) : t.nameOf(line(r))),
+    name: (r) => t.nameOf(line(r)),
     text: (r, c) => t.text(line(r), cols[c]),
     plain: (r, c) => plain(cols[c], t.at(line(r), cols[c].index)),
     auto: (r, c) => t.auto(line(r), cols[c]),
@@ -194,14 +193,14 @@ export function DataTable({ model, id, pick }: { model: Model; id: string; pick:
           {panel === 'copy' && one && <RowForm key={`copy ${one.key}`} t={t} from={one} close={none} />}
           {narrowed && (
             <div class="chips filter-chips">
-              {filtering.map(({ c, f }) => <button key={c.index} class="chip" aria-label={`Take away: ${sayFilter({ ...c, label: t.called(c) }, f, t.today)}`} onClick={() => t.setFilter(c, undefined)}>{sayFilter({ ...c, label: t.called(c) }, f, t.today)} ×</button>)}
+              {filtering.map(({ c, f }) => <button key={c.index} class="chip" aria-label={`Take away: ${sayFilter({ ...c, label: t.called(c) }, f)}`} onClick={() => t.setFilter(c, undefined)}>{sayFilter({ ...c, label: t.called(c) }, f)} ×</button>)}
               <span class="small muted">{t.shown.length.toLocaleString()} of {rowsOf(t.lines.length)}</span>
               <button class="link" onClick={t.clearFilters}>Show all rows</button>
             </div>
           )}
           <div class="card data-card">
             <Grid
-              s={source} label={t.table.title} nameLabel={t.tracking ? 'Day' : undefined} nameWidth={t.tracking ? (phone ? 128 : 152) : 40} fixed={fixed}
+              s={source} label={t.table.title} nameLabel={t.tracking ? 'Day' : undefined} nameWidth={t.tracking ? dayWidth() : 40} fixed={fixed}
               ticked={ticked} onTick={tick} onTickAll={t.tracking ? undefined : () => (ticked.size ? none() : setTicked(new Set(t.shown.map((l) => l.key))))}
               onHead={(c, at) => setMenu({ c: cols[c], at })} onBlock={setBlock} go={target}
               empty={narrowed ? 'Nothing matches.' : 'No rows yet.'}

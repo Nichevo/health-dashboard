@@ -2,10 +2,10 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Change, CellEdit } from '../data/cells';
 import { isBlank, readTyped, valueOf, type DailyColumn, type Raw } from '../data/dailyNumbers';
-import { addDays, formatWithDay, isIsoDate, type IsoDate } from '../data/dates';
+import { addDays, formatWithDay, formatWithYear, isIsoDate, type IsoDate } from '../data/dates';
 import { pastedDate } from '../data/pasted';
 import type { Pasted } from './DataGrid';
-import { dayName, inText, isGap, type Daily, type Put } from './useDaily';
+import { inText, isGap, type Daily, type Put } from './useDaily';
 
 // What the Data page opens above the numbers: moving or swapping days, looking
 // back at changes, and checking a pasted block before it's saved.
@@ -24,23 +24,22 @@ export function MovePanel({ d, kind, day, close }: { d: Daily; kind: 'move' | 's
   const [to, setTo] = useState<IsoDate>(() => (kind === 'move' && missed[0]) || near[0]);
   const [habits, setHabits] = useState(false);
   const full = !d.empty(to);
-  const name = (x: IsoDate) => dayName(x, d.today);
   const chips = [...new Set([...near, ...(kind === 'move' ? missed.slice(0, 3) : [])])].sort();
   const done = (ok: boolean) => close(ok ? to : undefined);
   return (
-    <Panel name={kind === 'move' ? `Move ${name(day)}` : `Swap ${name(day)}`}>
-      <b>{kind === 'move' ? `Move the numbers of ${name(day)} to` : `Swap ${name(day)} with`}</b>
+    <Panel name={kind === 'move' ? `Move ${formatWithYear(day)}` : `Swap ${formatWithYear(day)}`}>
+      <b>{kind === 'move' ? `Move the numbers of ${formatWithYear(day)} to` : `Swap ${formatWithYear(day)} with`}</b>
       <div class="chips">
-        {chips.map((x) => <button key={x} class="chip" aria-pressed={to === x ? 'true' : 'false'} onClick={() => setTo(x)}>{name(x)}{d.empty(x) ? ' · empty' : ''}</button>)}
+        {chips.map((x) => <button key={x} class="chip" aria-pressed={to === x ? 'true' : 'false'} onClick={() => setTo(x)}>{formatWithYear(x)}{d.empty(x) ? ' · empty' : ''}</button>)}
         <input type="date" aria-label="Another day" value={to} max={d.today} onChange={(e) => { const v = e.currentTarget.value; if (isIsoDate(v) && v <= d.today && v !== day) setTo(v); }} />
       </div>
-      <div class="small muted">{name(day)}: {d.inLine(day) || 'nothing'}<br />{name(to)}: {d.inLine(to) || 'nothing yet'}</div>
+      <div class="small muted">{formatWithYear(day)}: {d.inLine(day) || 'nothing'}<br />{formatWithYear(to)}: {d.inLine(to) || 'nothing yet'}</div>
       {d.cols.some((c) => !c.scale) && <label class="row small"><input type="checkbox" checked={habits} onChange={(e) => setHabits(e.currentTarget.checked)} /> Chores and comments too</label>}
       <div class="row wrap">
         {kind === 'swap' || full
           ? <button class="btn primary small-btn" onClick={() => done(d.swap(day, to, habits))}>Swap the two days</button>
-          : <button class="btn primary small-btn" onClick={() => done(d.move(day, to, habits))}>Move to {name(to)}</button>}
-        {kind === 'move' && full && <button class="btn small-btn" onClick={() => done(d.move(day, to, habits))}>Move and replace {name(to)}</button>}
+          : <button class="btn primary small-btn" onClick={() => done(d.move(day, to, habits))}>Move to {formatWithYear(to)}</button>}
+        {kind === 'move' && full && <button class="btn small-btn" onClick={() => done(d.move(day, to, habits))}>Move and replace {formatWithYear(to)}</button>}
         <button class="btn small-btn" onClick={() => close()}>Cancel</button>
       </div>
     </Panel>
@@ -117,7 +116,7 @@ export function FlagNote({ d, day }: { d: Daily; day: IsoDate }) {
   if (!f) return null;
   return (
     <div class="flag-note">
-      <span class="grow"><b>{dayName(day, d.today)}:</b> {f.say}</span>
+      <span class="grow"><b>{formatWithYear(day)}:</b> {f.say}</span>
       {f.fix && <button class="btn small-btn primary" onClick={() => d.fix(day, f)}>{f.fix.label}</button>}
       <button class="btn small-btn" onClick={() => d.itsRight(day)}>It's right</button>
     </div>
@@ -178,7 +177,7 @@ export function PastePanel({ d, pasted, close }: { d: Daily; pasted: Pasted; clo
       <div class="table-wrap">
         <table class="data">
           <thead><tr><th>Day</th>{used.map(({ col, j }) => <th key={j} class="num">{col.label}</th>)}</tr></thead>
-          <tbody>{lines.slice(0, 12).map((line, i) => <tr key={i} class={onDay(i) > d.today ? 'muted' : undefined}><td>{dayName(onDay(i), d.today)}</td>{used.map(({ j }) => <td key={j} class="num">{line[j]}</td>)}</tr>)}</tbody>
+          <tbody>{lines.slice(0, 12).map((line, i) => <tr key={i} class={onDay(i) > d.today ? 'muted' : undefined}><td>{formatWithYear(onDay(i))}</td>{used.map(({ j }) => <td key={j} class="num">{line[j]}</td>)}</tr>)}</tbody>
         </table>
       </div>
       {lines.length > 12 && <div class="small muted">and {lines.length - 12} more rows</div>}

@@ -105,7 +105,7 @@ describe('what a column holds', () => {
 
 describe('showing a cell', () => {
   it('writes days, times and percentages as you would', () => {
-    expect([show(col('date'), D, TODAY), show(col('date'), isoToSerial('2025-12-31'), TODAY), show(col('datetime'), D + at(21, 5), TODAY), show(col('time'), at(7, 5)), show(col('time'), at(26, 30))]).toEqual(['Mon 2 Mar', 'Wed 31 Dec 2025', 'Mon 2 Mar 21:05', '07:05', '26:30']);
+    expect([show(col('date'), D), show(col('date'), isoToSerial('2025-12-31')), show(col('datetime'), D + at(21, 5)), show(col('time'), at(7, 5)), show(col('time'), at(26, 30))]).toEqual(['Mon 2 Mar 2026', 'Wed 31 Dec 2025', 'Mon 2 Mar 2026 21:05', '07:05', '26:30']);
     expect([show(col('percent', { places: 3 }), 0.25), show(col('percent', { places: 3 }), 25.1), show(col('percent', { places: 3, even: true }), 0.25)]).toEqual(['25%', '25.1%', '25.0%']);
     expect([show(col('number'), null), show(col('number'), 'n/a'), show(col('text'), 'Tea')]).toEqual(['', 'n/a', 'Tea']);
   });
@@ -122,7 +122,7 @@ describe('showing a cell', () => {
 describe('reading what you type', () => {
   const typed = (c: TableColumn, t: string) => { const got = read(c, t, TODAY); return got.ok ? got.raw : got.why; };
   it('takes a date in many ways', () => {
-    expect(['2/3', '2.3.', '2 Mar', '2/3/26', '2026-03-02', 'Mon 2 Mar', 'today', 'yesterday'].map((t) => typed(col('date'), t))).toEqual([D, 'A takes a date, such as 17/12 or 17 Dec 2026.', D, D, D, D, D + 18, D + 17]);
+    expect(['2/3', '2.3.', '2 Mar', '2/3/26', '2026-03-02', 'Mon 2 Mar', 'Mon 2 Mar 2026', 'today', 'yesterday'].map((t) => typed(col('date'), t))).toEqual([D, 'A takes a date, such as 17/12 or 17 Dec 2026.', D, D, D, D, D, D + 18, D + 17]);
     // The last time it was that day.
     expect(typed(col('date'), '24/12')).toBe(isoToSerial('2025-12-24'));
   });
@@ -150,7 +150,7 @@ describe('sorting and filtering', () => {
   const t = drinks();
   const lines = DRINKS.slice(1);
   const cell = (l: unknown[], i: number) => (l[i] === '' ? null : l[i]) as Raw;
-  const list = (view: Partial<View>) => arrange(lines, cell, t.columns, { filters: new Map(), search: '', ...view }, TODAY).map((l) => `${Number(l[0]) - D} ${show(col('time'), l[1] as number)} ${l[2]}`);
+  const list = (view: Partial<View>) => arrange(lines, cell, t.columns, { filters: new Map(), search: '', ...view }).map((l) => `${Number(l[0]) - D} ${show(col('time'), l[1] as number)} ${l[2]}`);
   const only = (name: string, f: Filter) => list({ filters: new Map([[byName(t, name).index, f]]) });
 
   it('starts with the newest day, and the last drink of it', () => {
@@ -185,8 +185,8 @@ describe('sorting and filtering', () => {
   });
 
   it('says what a filter does', () => {
-    expect([sayFilter(byName(t, 'Drink'), { in: ['Tea', '', 'Juice', 'Water', 'Milk'] }), sayFilter(byName(t, 'Date'), { from: D, to: D + 1 }, TODAY), sayFilter(byName(t, 'Volume (ml)'), { from: 200 }), sayFilter(byName(t, 'Source'), { filled: false })]).toEqual([
-      'Drink: Tea, empty, Juice or 2 more', 'Date: 2 Mar to 3 Mar', 'Volume (ml): at least 200', 'Source: empty',
+    expect([sayFilter(byName(t, 'Drink'), { in: ['Tea', '', 'Juice', 'Water', 'Milk'] }), sayFilter(byName(t, 'Date'), { from: D, to: D + 1 }), sayFilter(byName(t, 'Volume (ml)'), { from: 200 }), sayFilter(byName(t, 'Source'), { filled: false })]).toEqual([
+      'Drink: Tea, empty, Juice or 2 more', 'Date: 2 Mar 2026 to 3 Mar 2026', 'Volume (ml): at least 200', 'Source: empty',
     ]);
   });
 
@@ -199,8 +199,8 @@ describe('sorting and filtering', () => {
 
 describe('what to call a row', () => {
   it('is its day, time and name', () => {
-    const name = (r: unknown[]) => rowName(drinks().columns, (i) => (r[i] ?? null) as Raw, TODAY);
-    expect([name(DRINKS[1]), name(['', '', 'Tea']), name(['', '', '', 200]), name([])]).toEqual(['Mon 2 Mar 08:00 Tea', 'Tea', '200', 'Empty row']);
+    const name = (r: unknown[]) => rowName(drinks().columns, (i) => (r[i] ?? null) as Raw);
+    expect([name(DRINKS[1]), name(['', '', 'Tea']), name(['', '', '', 200]), name([])]).toEqual(['Mon 2 Mar 2026 08:00 Tea', 'Tea', '200', 'Empty row']);
     expect(name(['', '', 'A very long name for a drink that nobody would ever type in full'])).toMatch(/^A very long name .{20,40}…$/);
   });
 });
