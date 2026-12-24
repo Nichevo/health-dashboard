@@ -7,7 +7,8 @@ import { keepStorage, world } from './world';
 
 // The same thing done twice: once with a made-up Google sheet, and once with
 // the dashboard's own database while that leads. What both hold after it has to
-// be the same, cell by cell.
+// be the same, cell by cell. So has the sheet that is kept up to date from the
+// database.
 
 export const ID = 'made-up-sheet';
 export type Tabs = Record<string, unknown[][]>;
@@ -22,6 +23,10 @@ export interface Side {
   model: () => Promise<Model>;
   /** Every tab as it is there. */
   tabs: () => Tabs;
+  /** Every tab as it is in the sheet, also when that doesn't lead. */
+  inSheet: () => Tabs;
+  /** Passes on to the sheet what was saved in the database. */
+  keep: () => Promise<string>;
   /** Requests to the dashboard's server so far. */
   calls: string[];
   google: Google;
@@ -55,9 +60,9 @@ export async function startSide(leads: Side['leads'], tabs: Tabs, idb: Map<strin
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => (/^\/api\/|\/cdn-cgi\//.test(String(url)) && !google.down ? site : toGoogle)(url, init));
   if (leads === 'database') {
     await fillDatabase(door, tabs);
-    d1.sql(`INSERT INTO facts VALUES ('leads', 'database')`);
-    // The sheet isn't looked at any more.
-    for (const name of Object.keys(tabs)) delete tabs[name];
+    await door('lead', { to: 'database' });
+    // The app's own tab is only in the database.
+    delete tabs._app;
   }
   const store = await import('../src/data/store');
   const model = async () => {
@@ -66,13 +71,15 @@ export async function startSide(leads: Side['leads'], tabs: Tabs, idb: Map<strin
     if (last && leads === 'sheet') idb.set('hd.snapshot', { ...last, tabsReadAt: 0 });
     return store.buildModel(await store.fetchSnapshot(ID));
   };
+  const inSheet = () => Object.fromEntries(Object.entries(tabs).map(([name, rows]) => [name, plain(rows)]));
   return {
-    leads, store, model, calls, google, door, sql: d1.sql, fail: d1.fail,
+    leads, store, model, calls, google, door, sql: d1.sql, fail: d1.fail, inSheet,
+    keep: async () => { await model(); return (await import('../src/data/keepSheet')).keepSheet(ID); },
     cells: await import('../src/data/cells'),
     source: await import('../src/data/source'),
     tableRows: await import('../src/data/tableRows'),
     tabs: () => {
-      if (leads === 'sheet') return Object.fromEntries(Object.entries(tabs).map(([name, rows]) => [name, plain(rows)]));
+      if (leads === 'sheet') return inSheet();
       const out: Tabs = Object.fromEntries((d1.sql('SELECT name FROM tabs ORDER BY position') as { name: string }[]).map((t) => [t.name, []]));
       for (const r of d1.sql('SELECT tab, row_no, cells FROM sheet_rows') as { tab: string; row_no: number; cells: string }[]) out[r.tab][r.row_no - 1] = JSON.parse(r.cells);
       return Object.fromEntries(Object.entries(out).map(([name, rows]) => [name, plain(rows)]));
@@ -90,13 +97,18 @@ export async function fillDatabase(door: Side['door'], tabs: Tabs): Promise<void
   }
 }
 
-/** Does it on both sides, and gives what each holds after it. */
-export async function twice(tabs: () => Tabs, idb: Map<string, unknown>, doIt: (s: Side) => Promise<unknown>): Promise<{ sheet: Tabs; database: Tabs }> {
-  const out = {} as { sheet: Tabs; database: Tabs };
-  for (const leads of ['sheet', 'database'] as const) {
-    const side = await startSide(leads, tabs(), idb);
-    await doIt(side);
-    out[leads] = side.tabs();
-  }
-  return out;
+/** What each side holds after the same was done to it, and the sheet that follows the database. `formats` is how the cells of the sheets show their numbers. */
+export interface Twice { sheet: Tabs; database: Tabs; kept: Tabs; formats: { sheet: Google['formats']; kept: Google['formats'] } }
+
+/** Does it on both sides. */
+export async function twice(tabs: () => Tabs, idb: Map<string, unknown>, doIt: (s: Side) => Promise<unknown>): Promise<Twice> {
+  const one = await startSide('sheet', tabs(), idb);
+  await doIt(one);
+  const sheet = one.tabs();
+  const two = await startSide('database', tabs(), idb);
+  await doIt(two);
+  if (two.google.asked.length || two.google.sent.length) throw new Error('With the database in the lead, nothing should go to the sheet or come from it.');
+  const database = two.tabs();
+  if ((await two.keep()) !== 'ok') throw new Error('The sheet has not been brought up to date.');
+  return { sheet, database, kept: two.inSheet(), formats: { sheet: one.google.formats, kept: two.google.formats } };
 }

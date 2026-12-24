@@ -9,7 +9,7 @@ import type { Model } from '../data/store';
 import { keptFacts, keptTab, readFacts, readTab, rowsToLookAt, worksOut, type TabFacts, type TabRead } from '../data/tableRows';
 import { arrange, asOf, findTables, headingRow, isFiltering, read, rowName, seenTable, show, sumUp, trackingTable, usualSort, valueIn, valuesIn, writtenWhole, type Filter, type Format, type Kind, type Sort, type TableColumn, type View } from '../data/tables';
 import { TRACKING_TAB } from '../data/tracking';
-import type { NewColumn } from '../google/sheets';
+import { PATTERNS, type NewColumn } from '../google/sheets';
 import type { Saved } from './DataCell';
 import { UNDO_MS } from './useDaily';
 
@@ -95,7 +95,7 @@ export const colName = (c: TableColumn) => `${c.group}/${c.name || c.letter}`;
 /** A column of your own. `daily` puts it with your daily numbers. */
 export interface NewField { name: string; kind: Kind; band: string; daily: boolean }
 /** How Google shows what's in it. The other kinds show the way you type them. */
-const FORMATS: Partial<Record<Kind, NewColumn['format']>> = { date: { type: 'DATE', pattern: 'yyyy-mm-dd' }, time: { type: 'TIME', pattern: 'hh:mm' }, percent: { type: 'PERCENT', pattern: '0.0%' } };
+const FORMATS: Partial<Record<Kind, NewColumn['format']>> = { date: { type: 'DATE', pattern: PATTERNS.DATE }, time: { type: 'TIME', pattern: PATTERNS.TIME }, percent: { type: 'PERCENT', pattern: PATTERNS.PERCENT } };
 /** What the daily page has boxes for. */
 export const DAILY_KINDS: Kind[] = ['number', 'percent', 'tick', 'text'];
 

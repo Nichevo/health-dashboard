@@ -10,7 +10,7 @@ import { SETTINGS_TAB, parseSettings } from './settings';
 import { allRanges, sizeOf, snapshotOf, tabCopies, type Snapshot } from './snapshot';
 import { TRACKING_TAB } from './tracking';
 import { databaseLeads, heard } from './leads';
-import type { Leads } from '../../server/leads';
+import type { InSheet, Leads } from '../../server/leads';
 
 /** Where it's kept on this device. */
 export const OWN_KEY = 'hd.own';
@@ -25,12 +25,14 @@ export interface OwnCopy {
   rows: Map<string, unknown[][]>;
   /** Which part of those tabs is here, such as 'Plan'!A1:Z120. */
   ranges: Map<string, string>;
+  /** How far the sheet is, once the database leads. */
+  inSheet?: InSheet | null;
 }
 
 /** A part of a tab, such as Plan and 'Plan'!A1:Z120. */
 export interface TabPart { name: string; range: string }
 
-interface Changes { leads?: Leads; mark: string; more: boolean; over?: boolean; tabs: string[]; rows: Record<string, [row: number, cells: Row | null][]> }
+interface Changes { leads?: Leads; inSheet?: InSheet | null; mark: string; more: boolean; over?: boolean; tabs: string[]; rows: Record<string, [row: number, cells: Row | null][]> }
 
 /** A tab's rows with some of them changed. Only the part that's in `range` is kept. */
 export function withRows(rows: unknown[][], changed: Iterable<[row: number, cells: Row | null]>, range: string): unknown[][] {
@@ -56,7 +58,7 @@ export async function follow(copy: OwnCopy): Promise<number> {
       copy.rows.set(name, withRows(copy.rows.get(name)!, changed, copy.ranges.get(name)!));
       asked += changed.length;
     }
-    ({ mark: copy.mark, tabs: copy.tabs, more } = now);
+    ({ mark: copy.mark, tabs: copy.tabs, inSheet: copy.inSheet, more } = now);
   }
   return asked;
 }

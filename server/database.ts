@@ -81,7 +81,7 @@ export async function addUse(db: D1, done: D1Result<unknown>[]): Promise<Usage> 
 /** Counting is a write, so it fails once the day's writes are used up. That mustn't stop a read. */
 const countRead = (db: D1, done: D1Result<unknown>) => addUse(db, [done]).catch(() => undefined);
 
-const utcDay = () => new Date().toISOString().slice(0, 10);
+export const utcDay = () => new Date().toISOString().slice(0, 10);
 
 /** What this database has used so far today. Costs one row read. */
 export async function usedToday(db: D1): Promise<Usage> {
@@ -153,57 +153,9 @@ export interface DeviceFound {
 /** The last time a device looked, and the first day since when it read the same as the sheet has. */
 export interface DeviceCheck extends DeviceFound { since: string | null }
 
-/** One day's comparison with the sheet, all tabs together. */
-export interface DayCheck { day: string; missed: number | null; cells: (MissedCell & { tab: string })[] }
-
-export interface Overview {
-  tabs: TabState[];
-  /** Used so far today. */
-  usage: Usage;
-  /** The last 30 days with any use, newest first. */
-  days: DayUsage[];
-  bytes: number;
-  /** Which sheet this is a copy of. Null when that was never noted. */
-  sheet: string | null;
-  /** The last 30 daily comparisons, newest first. */
-  checks: DayCheck[];
-  /** How the app's own sums did last time. Null when they were never compared. */
-  sums: SumsCheck | null;
-  /** Your devices, the last one to look first. */
-  devices: DeviceCheck[];
-}
-
 /** One line of `facts` per device. */
-const DEVICE = 'device ';
-const isDevice = `name >= '${DEVICE}' AND name < 'device!'`;
-
-export async function overview(db: D1): Promise<Overview> {
-  const [tabs, used, facts, checks] = await db.batch([
-    db.prepare(`SELECT name, row_count AS rows, copied_at AS copiedAt, checked_at AS checkedAt, differences FROM tabs ORDER BY position, name`),
-    db.prepare(`SELECT day, rows_read AS read, rows_written AS written FROM usage ORDER BY day DESC LIMIT 30`),
-    db.prepare(`SELECT name, value FROM facts WHERE name IN ('sheet', 'sums') OR (${isDevice})`),
-    db.prepare(`SELECT day, tabs FROM checks ORDER BY day DESC LIMIT 30`),
-  ]);
-  const days = used.results as unknown as DayUsage[];
-  const today = days.find((d) => d.day === utcDay());
-  const known = facts.results as { name: string; value: string }[];
-  const fact = (name: string) => known.find((f) => f.name === name)?.value;
-  return {
-    tabs: tabs.results as unknown as TabState[],
-    usage: { read: today?.read ?? 0, written: today?.written ?? 0 },
-    days,
-    bytes: tabs.meta.size_after ?? 0,
-    sheet: fact('sheet') ?? null,
-    checks: (checks.results as { day: string; tabs: string }[]).map((c) => together(c.day, JSON.parse(c.tabs) as Record<string, Found>)),
-    sums: JSON.parse(fact('sums') ?? 'null') as SumsCheck | null,
-    devices: known.filter((f) => f.name.startsWith(DEVICE)).map((f) => JSON.parse(f.value) as DeviceCheck).sort((a, b) => (a.day < b.day ? 1 : -1)),
-  };
-}
-
-function together(day: string, tabs: Record<string, Found>): DayCheck {
-  const told = Object.entries(tabs).flatMap(([tab, found]) => (found ? [{ tab, ...found }] : []));
-  return { day, missed: told.length ? told.reduce((n, t) => n + t.missed, 0) : null, cells: told.flatMap((t) => t.cells.map((c) => ({ tab: t.tab, ...c }))) };
-}
+export const DEVICE = 'device ';
+export const isDevice = `name >= '${DEVICE}' AND name < 'device!'`;
 
 /**
  * A page of a tab's rows as JSON text: {"rows":[[row, [cells]], …],"more":…}.
@@ -241,9 +193,12 @@ export function rowStatements(db: D1, tab: string, rows: RowIn[], gone: number[]
   return work;
 }
 
+/** What the cells of a save held before, by row number: [column, value] for each one that changed, or null for a row that wasn't there. */
+export type Was = Record<string, [column: number, value: string | number | boolean][] | null>;
+
 /** The next line of the log, or exactly line `no`: that fails when another save has taken it. */
-export const logLine = (db: D1, tab: string, rows: number[], no: number | null = null): D1Statement =>
-  db.prepare(`INSERT INTO log (no, at, tab, rows) VALUES (?1, ?2, ?3, ?4)`).bind(no, new Date().toISOString(), tab, JSON.stringify(rows));
+export const logLine = (db: D1, tab: string, rows: number[], no: number | null = null, was: Was | null = null): D1Statement =>
+  db.prepare(`INSERT INTO log (no, at, tab, rows, was) VALUES (?1, ?2, ?3, ?4, ?5)`).bind(no, new Date().toISOString(), tab, JSON.stringify(rows), was && JSON.stringify(was));
 export const trimLog = (db: D1): D1Statement => db.prepare(`DELETE FROM log WHERE no <= (SELECT MAX(no) FROM log) - ?1`).bind(KEEP_LINES);
 
 /**

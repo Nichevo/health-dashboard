@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addDays, isoToSerial, todayIso } from '../src/data/dates';
-import type { DayCheck } from '../server/database';
+import type { DayCheck } from '../server/overview';
 import { keepStorage, world, type Sheet } from './world';
 
 // Keeping the dashboard's own database level with the sheet: what changes in the

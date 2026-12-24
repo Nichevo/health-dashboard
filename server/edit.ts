@@ -11,7 +11,7 @@
 //   isn't written twice: it gets the answer of the first time.
 
 import { rowDate } from '../src/data/dates';
-import { addUse, logLine, rowStatements, trimLog, type D1, type D1Result, type D1Statement, type RowIn } from './database';
+import { addUse, logLine, rowStatements, trimLog, type D1, type D1Result, type D1Statement, type RowIn, type Was } from './database';
 import { OtherLeads, askLeads, leadsFrom } from './leads';
 
 type Cell = string | number | boolean;
@@ -49,6 +49,9 @@ function put(row: Cell[], first: number, cells: CellsIn): Cell[] {
   return tidy(out);
 }
 
+/** The cells that aren't the same any more, with what they held. */
+const changes = (before: Cell[], after: Cell[]) => Array.from({ length: Math.max(before.length, after.length) }, (_, i): [number, Cell] => [i, before[i] ?? '']).filter(([i, v]) => v !== (after[i] ?? ''));
+
 /** The last row of a tab with something in it, or in some of its columns: that takes looking through the whole tab. */
 const lastRow = (db: D1, e: Extract<Edit, { do: 'add' }>): D1Statement => (e.last == null
   ? db.prepare(`SELECT row_no FROM sheet_rows WHERE tab = ?1 ORDER BY row_no DESC LIMIT 1`).bind(e.tab)
@@ -83,10 +86,10 @@ async function tryOnce(db: D1, id: string, edits: Edit[]): Promise<Edited> {
   const got: D1Result[] = wanted.size ? await db.batch([...wanted].map(([tab, rows]) => db.prepare(
     `SELECT row_no, cells FROM sheet_rows WHERE tab = ?1 AND row_no IN (SELECT value FROM json_each(?2))`,
   ).bind(tab, JSON.stringify([...rows])))) : [];
-  const had = new Map([...wanted.keys()].map((tab, i) => [tab, new Map(got[i].results.map((r) => [Number(r.row_no), String(r.cells)]))]));
+  const had = new Map([...wanted.keys()].map((tab, i) => [tab, new Map(got[i].results.map((r) => [Number(r.row_no), JSON.parse(String(r.cells)) as Cell[]]))]));
 
   const now = new Map([...wanted.keys()].map((tab) => [tab, new Map<number, Cell[]>()]));
-  const holds = (tab: string, row: number): Cell[] => now.get(tab)!.get(row) ?? (JSON.parse(had.get(tab)!.get(row) ?? '[]') as Cell[]);
+  const holds = (tab: string, row: number): Cell[] => now.get(tab)!.get(row) ?? had.get(tab)!.get(row) ?? [];
   const added: number[] = [];
   for (const e of edits) {
     if (e.do === 'set') now.get(e.tab)!.set(e.row, put(holds(e.tab, e.row), e.first, e.cells));
@@ -105,16 +108,19 @@ async function tryOnce(db: D1, id: string, edits: Edit[]): Promise<Edited> {
     const stored = had.get(tab)!;
     const changed: RowIn[] = [];
     const gone: number[] = [];
+    const was: Was = {};
     let more = 0;
     for (const [row, cells] of rows) {
-      const text = JSON.stringify(cells);
-      if (text === (stored.get(row) ?? '[]')) continue;
+      const before = stored.get(row);
+      const others = changes(before ?? [], cells);
+      if (!others.length) continue;
       if (cells.length) changed.push([row, rowDate(cells), cells]);
       else gone.push(row);
-      more += cells.length ? (stored.has(row) ? 0 : 1) : -1;
+      was[row] = before ? others : null;
+      more += cells.length ? (before ? 0 : 1) : -1;
     }
     if (!changed.length && !gone.length) continue;
-    work.push(...rowStatements(db, tab, changed, gone), logLine(db, tab, [...changed.map((r) => r[0]), ...gone], ++no));
+    work.push(...rowStatements(db, tab, changed, gone), logLine(db, tab, [...changed.map((r) => r[0]), ...gone], ++no, was));
     if (more) work.push(db.prepare(`UPDATE tabs SET row_count = row_count + ?2 WHERE name = ?1`).bind(tab, more));
   }
   const answer: Edited = { added };

@@ -248,14 +248,14 @@ describe('reading', () => {
 });
 
 describe('changing places', () => {
-  const lead = (s: Side, who: Side['leads']) => s.sql(`INSERT INTO facts VALUES ('leads', '${who}') ON CONFLICT (name) DO UPDATE SET value = excluded.value`);
+  const lead = (s: Side, who: Side['leads']) => s.door('lead', { to: who });
 
   it('a device that worked with the sheet hears it at a refresh', async () => {
     const s = await start({}, 'sheet');
     await (await import('./twice')).fillDatabase(s.door, { ...madeUp(), Pantry: [['Food', 'Left'], ['Only here', 1]] });
     expect((await s.source.batchGet('x', ["'Pantry'!A:B"]))[0].values).toHaveLength(3);
     await s.model();
-    lead(s, 'database');
+    await lead(s, 'database');
     vi.setSystemTime(Date.now() + 2 * 60_000);
     await expect(s.model()).rejects.toThrow('Your own database has taken over from the sheet.');
     await s.model();
@@ -267,7 +267,7 @@ describe('changing places', () => {
     const s = await start({}, 'sheet');
     await (await import('./twice')).fillDatabase(s.door, madeUp());
     const m = await s.model();
-    lead(s, 'database');
+    await lead(s, 'database');
     vi.setSystemTime(Date.now() + 11 * 60_000);
     const before = s.tabs();
     await expect(s.store.saveEntry('x', m, entry(0, { weight: '74' }))).rejects.toThrow('Do this once more.');
@@ -280,7 +280,7 @@ describe('changing places', () => {
   it('a device hears it also when it can\'t get at Google any more', async () => {
     const s = await start({}, 'sheet');
     await (await import('./twice')).fillDatabase(s.door, madeUp());
-    lead(s, 'database');
+    await lead(s, 'database');
     const site = globalThis.fetch;
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => { if (String(url).includes('google')) throw new TypeError('Failed to fetch'); return site(url, init); });
     await expect(s.model()).rejects.toThrow('Your own database has taken over from the sheet.');
@@ -291,7 +291,7 @@ describe('changing places', () => {
     const s = await start({}, 'sheet');
     (await import('../src/google/auth')).dropToken();
     expect([await s.source.quietSignIn(), s.source.isSignedIn()]).toEqual(['needed', false]);
-    lead(s, 'database');
+    await lead(s, 'database');
     vi.setSystemTime(Date.now() + 2 * 60_000);
     expect([await s.source.quietSignIn(), s.source.isSignedIn()]).toEqual(['ok', true]);
   });
@@ -300,18 +300,18 @@ describe('changing places', () => {
     const s = await start({}, 'sheet');
     await s.door('note', { tab: 'Tracking', position: 0, rows: 0, copied: true, differences: 0, sheet: 'made-up-sheet' });
     expect([await s.source.sheetOfOwn(), localStorage.getItem('hd.leads')]).toEqual([undefined, null]);
-    lead(s, 'database');
+    await lead(s, 'database');
     expect([await s.source.sheetOfOwn(), localStorage.getItem('hd.leads')]).toEqual(['made-up-sheet', 'database']);
   });
 
   it('goes back to the sheet when that\'s what you chose', async () => {
     const s = await start();
     const m = await s.model();
-    lead(s, 'sheet');
+    await lead(s, 'sheet');
     await expect(s.store.saveEntry('x', m, entry(0, { weight: '74' }))).rejects.toThrow('Your sheet is the one that counts again.');
     expect(localStorage.getItem('hd.leads')).toBe('sheet');
-    // The tabs are gone from the made-up sheet, so asking for them shows where it looks.
-    await expect(s.model()).rejects.toThrow('The sheet has no "Tracking" tab.');
+    s.google.tabs.Tracking[10][1] = 71;
+    expect((await s.model()).byDate.get(day(1))?.f.weight).toBe(71);
   });
 
   it('carries on with the sheet when it can\'t ask, or when there\'s no database', async () => {

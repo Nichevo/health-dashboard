@@ -10,14 +10,14 @@
 import { del, get, set } from 'idb-keyval';
 import type { Edit, Edited } from '../../server/edit';
 import { SheetsError, tab as quoted, type NewColumn, type OwnCell, type Render, type ValueRange } from '../google/sheets';
-import { APP_TAB, parseAppTab } from './appTab';
-import { Refused, call, tidyRow, type Cell } from './database';
+import { APP_TAB, parseAppTab, type AppFacts } from './appTab';
+import { Refused, call, inPacks, tidyRow, type Cell } from './database';
 import { todayIso } from './dates';
 import { asStored, formatOf } from './entered';
 import { columnLetter, columnNumber } from './headers';
 import { LeadChanged } from './leads';
 import { OWN_KEY, complete, copyOf, follow, isHere, readTabs, shownOf, type OwnCopy } from './ownRead';
-import { workOut } from './ownSums';
+import { workOut, type WorkedOut } from './ownSums';
 import { SNAPSHOT_KEY, type Snapshot } from './snapshot';
 import type { Format } from './tables';
 import { TRACKING_TAB } from './tracking';
@@ -122,6 +122,12 @@ export async function ownCells(_id: string, ranges: string[]): Promise<OwnCell[]
 
 export const sheetTitles = (_id: string): Promise<string[]> => withCopy([], (copy) => [...copy.tabs]);
 
+/** What the app keeps for itself in the database, and which cells it works out. Only right after a refresh: that reads all it takes. */
+export const ownFacts = (): Promise<{ facts: AppFacts; has: WorkedOut['has'] }> => withCopy([], ({ rows }) => ({ facts: parseAppTab(rows.get(APP_TAB) ?? []), has: workOut(rows).has }));
+
+/** Whether there's something that the sheet hasn't got yet, as far as this device knows. */
+export const sheetIsBehind = (): boolean => !!own?.inSheet && own.inSheet.mark !== own.mark;
+
 /** The last change there is. Undefined when that can't be told now. */
 export const sheetModified = (_id: string): Promise<string | undefined> => withCopy([], (copy): string | undefined => copy.mark).catch(() => undefined);
 
@@ -131,22 +137,13 @@ export const sheetModified = (_id: string): Promise<string | undefined> => withC
 const PART_ROWS = 500;
 const PART_CHARS = 200_000;
 
-function inParts(edits: Edit[]): Edit[][] {
-  const out: Edit[][] = [];
-  let rows = Infinity;
-  let chars = 0;
-  for (const e of edits.flatMap((x): Edit[] => (x.do === 'add' ? Array.from({ length: Math.ceil(x.rows.length / PART_ROWS) }, (_, i) => ({ ...x, rows: x.rows.slice(i * PART_ROWS, (i + 1) * PART_ROWS) })) : [x]))) {
-    const [more, size] = [e.do === 'add' ? e.rows.length : 1, JSON.stringify(e).length];
-    if (rows + more > PART_ROWS || chars + size > PART_CHARS) { out.push([]); rows = 0; chars = 0; }
-    out[out.length - 1].push(e);
-    rows += more;
-    chars += size;
-  }
-  return out;
-}
+const inParts = (edits: Edit[]): Edit[][] => inPacks(
+  edits.flatMap((e): Edit[] => (e.do === 'add' ? Array.from({ length: Math.ceil(e.rows.length / PART_ROWS) }, (_, i) => ({ ...e, rows: e.rows.slice(i * PART_ROWS, (i + 1) * PART_ROWS) })) : [e])),
+  (e) => Math.max((e.do === 'add' ? e.rows.length : 1) / PART_ROWS, JSON.stringify(e).length / PART_CHARS), 1,
+);
 
 /** Saves it in the database. Gives the number of the first new row for each time rows are added. */
-async function save(edits: Edit[]): Promise<number[]> {
+export async function save(edits: Edit[]): Promise<number[]> {
   const added: number[] = [];
   for (const part of inParts(edits)) {
     try {

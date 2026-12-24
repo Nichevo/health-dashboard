@@ -257,13 +257,13 @@ export async function sheetTitles(id: string): Promise<string[]> {
   return r.sheets.map((s) => s.properties.title);
 }
 
-/** Every tab with its size, in the sheet's order. */
-export async function sheetSizes(id: string): Promise<{ title: string; rows: number; columns: number }[]> {
-  const r = await call<{ sheets: { properties: { title: string; gridProperties?: { rowCount?: number; columnCount?: number } } }[] }>(
-    `${BASE}/${encodeURIComponent(id)}?${q({ fields: 'sheets.properties(title,gridProperties(rowCount,columnCount))' })}`,
+/** Every tab with its size and its number at Google, in the sheet's order. */
+export async function sheetSizes(id: string): Promise<{ id: number; title: string; rows: number; columns: number }[]> {
+  const r = await call<{ sheets: { properties: TabProperties }[] }>(
+    `${BASE}/${encodeURIComponent(id)}?${q({ fields: 'sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))' })}`,
   );
   // Tabs that hold only a chart have no grid.
-  return r.sheets.map((s) => ({ title: s.properties.title, rows: s.properties.gridProperties?.rowCount ?? 0, columns: s.properties.gridProperties?.columnCount ?? 0 }));
+  return r.sheets.map((s) => ({ id: s.properties.sheetId, title: s.properties.title, rows: s.properties.gridProperties?.rowCount ?? 0, columns: s.properties.gridProperties?.columnCount ?? 0 }));
 }
 
 export async function addTab(id: string, title: string): Promise<void> {
@@ -292,6 +292,24 @@ export async function ensureColumns(id: string, title: string, columns: number, 
   if (haveC < columns) requests.push({ appendDimension: { sheetId: p.sheetId, dimension: 'COLUMNS', length: columns - haveC } });
   if (haveR < rows) requests.push({ appendDimension: { sheetId: p.sheetId, dimension: 'ROWS', length: rows - haveR } });
   if (requests.length) await change(id, requests);
+}
+
+/** Puts values in cells as they are: text stays text, also when it looks like a date or a number. null leaves a cell alone. */
+export async function putValues(id: string, data: { range: string; values: unknown[][] }[]): Promise<void> {
+  if (data.length) await call(`${BASE}/${encodeURIComponent(id)}/values:batchUpdate`, { method: 'POST', body: JSON.stringify({ valueInputOption: 'RAW', data }) });
+}
+
+/** How the app shows days, times and shares of 100 in cells it makes itself. */
+export const PATTERNS = { DATE: 'yyyy-mm-dd', TIME: 'hh:mm', DATE_TIME: 'yyyy-mm-dd hh:mm', PERCENT: '0.0%' } as const;
+
+/** How rows from–to of a tab (its number at Google) should look: as the row above them, or one column of them as a kind of number. */
+export type Look = { tab: number; from: number; to: number } & ({ column?: undefined } | { column: number; format: keyof typeof PATTERNS });
+
+export async function setLooks(id: string, looks: Look[]): Promise<void> {
+  const rows = (l: Look, from = l.from, to = l.to) => ({ sheetId: l.tab, startRowIndex: from - 1, endRowIndex: to });
+  if (looks.length) await change(id, looks.map((l) => (l.column === undefined
+    ? { copyPaste: { source: rows(l, l.from - 1, l.from - 1), destination: rows(l), pasteType: 'PASTE_FORMAT' } }
+    : { repeatCell: { range: { ...rows(l), startColumnIndex: l.column, endColumnIndex: l.column + 1 }, cell: { userEnteredFormat: { numberFormat: { type: l.format, pattern: PATTERNS[l.format] } } }, fields: 'userEnteredFormat.numberFormat' } })));
 }
 
 /** A new column to the right of everything on a tab. */

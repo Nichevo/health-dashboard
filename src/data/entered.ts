@@ -37,7 +37,7 @@ export function formatOf(v: unknown): Format | undefined {
 }
 
 /** The same, but for what a computer loses in the last digits. */
-const agree = (a: Cell, b: Cell) => a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a)));
+export const sameValue = (a: Cell, b: Cell) => a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a)));
 
 const KEY = 'hd.entered';
 const EXAMPLES = 5;
@@ -66,7 +66,7 @@ export function noteEntered(range: string, entered: unknown[][], now: unknown[][
     if (v == null) return;
     so.cells++;
     const [sheet, app] = [(now[r]?.[c] ?? '') as Cell, asStored(v)];
-    if (agree(sheet, app)) return;
+    if (sameValue(sheet, app)) return;
     so.other++;
     const cell = `${name.replace(/''/g, "'")} ${columnLetter(columnNumber(letters) - 1 + c)}${Number(row) + r}`;
     so.examples = [...so.examples.filter((e) => e.cell !== cell), { cell, typed: short(v), sheet: short(sheet), app: short(app) }].slice(-EXAMPLES);

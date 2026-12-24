@@ -1,10 +1,11 @@
 import { admit, type AccessEnv } from '../../../server/access';
 import { DropboxProblem, backupPart, readBackups, forgetDropbox, keepDropbox } from '../../../server/backup';
-import { changesSince } from '../../../server/changes';
-import { makeTables, noteDevice, noteRestore, noteSums, noteTab, overview, readRows, saveRows, usedToday, type D1, type DeviceFound, type Found, type RowIn, type SumsFound, type TabNote } from '../../../server/database';
+import { MAX_TABS, changesSince } from '../../../server/changes';
+import { makeTables, noteDevice, noteRestore, noteSums, noteTab, readRows, saveRows, usedToday, type D1, type DeviceFound, type Found, type RowIn, type SumsFound, type TabNote } from '../../../server/database';
 import { CannotEdit, edit, type Edit } from '../../../server/edit';
-import { OtherLeads, leadsAndSheet, whoLeads } from '../../../server/leads';
+import { OtherLeads, askLeads, leadsFrom, noteApart, noteInSheet, setLeads, sheetFrom, takeTurn, whoLeads, type ApartNote, type TabApart } from '../../../server/leads';
 import { BULK } from '../../../server/limits';
+import { overview } from '../../../server/overview';
 
 // Cloudflare Pages Function: the front door to the dashboard's own database.
 // Nothing else can reach the database.
@@ -24,7 +25,10 @@ import { BULK } from '../../../server/limits';
 // POST /api/data/overview                                            -> { tabs, usage, days, bytes, sheet, checks, sums, devices, backups }
 // POST /api/data/leads                                               -> { leads: 'sheet' or 'database', sheet }
 // POST /api/data/read   { tab, after, limit, from, everyday }        -> { rows: [[row, cells]], more }
-// POST /api/data/changes { mark, tabs }                              -> { mark, more, over, tabs, rows } (server/changes.ts)
+// POST /api/data/lead   { to: 'sheet' or 'database' }                -> {}
+// POST /api/data/insheet { by } or { by, mark, done, left }          -> { mark } or {} (server/leads.ts)
+// POST /api/data/apart  { compared, apart, daily }                   -> { apart } (server/leads.ts)
+// POST /api/data/changes { mark, tabs }                              -> { leads, inSheet, mark, more, over, tabs, rows, was } (server/changes.ts)
 // POST /api/data/save   { tab, rows, gone, leads }                   -> { usage }
 // POST /api/data/edit   { id, edits }                                -> { added } (server/edit.ts)
 // POST /api/data/note   { tab, position, rows, copied, differences,
@@ -43,7 +47,6 @@ interface Ctx { request: Request; env: Env; params: { action?: string | string[]
 const MAX_BODY = 1_500_000;
 const MAX_ROWS = 2_000;
 const MAX_CELLS = 1_000;
-const MAX_TABS = 45;
 /** Tabs in one save. Each takes a few questions to the database, and the free plan allows 50 per request. */
 const MAX_EDITED = 5;
 
@@ -59,6 +62,7 @@ const isToday = (v: unknown): v is string => typeof v === 'string' && isDay(v) &
 const isWord = (v: unknown): v is string => typeof v === 'string' && /^[\w.-]{8,2000}$/.test(v);
 const isShort = (v: unknown) => isCell(v) && String(v).length <= 200;
 const isText = (v: unknown): v is string => typeof v === 'string' && v.length <= 200;
+const areTexts = (v: unknown, most = 500): v is string[] => Array.isArray(v) && v.length <= most && v.every(isText);
 /** A few examples: `words` say where each one is, `values` are the cells. */
 const areExamples = (v: unknown, words: string[], values: string[]) => Array.isArray(v) && v.length <= 10
   && v.every((x: Record<string, unknown> | null) => !!x && words.every((k) => isText(x[k])) && values.every((k) => isShort(x[k])) && isDay(x.day ?? null));
@@ -75,6 +79,12 @@ const isDevice = (v: Record<string, unknown>) => {
   const entered = (v.entered ?? {}) as Record<string, unknown>;
   return isToday(v.day) && isWord(v.id) && [v.name, v.built].every(isText) && [v.rows, v.asked, v.other, entered.cells, entered.other].every(isCount)
     && areExamples(v.examples, ['tab', 'cell', 'column'], ['sheet', 'database']) && areExamples(entered.examples, ['cell'], ['typed', 'sheet', 'app']);
+};
+const areApart = (v: unknown): v is TabApart[] => Array.isArray(v) && v.length <= 200
+  && v.every((t: Record<string, unknown> | null) => !!t && isText(t.name) && [t.rows, t.more, t.less, t.other].every(isCount) && typeof t.missing === 'boolean' && areExamples(t.cells, ['cell', 'column'], ['sheet', 'database']));
+const isDaily = (v: unknown): v is ApartNote['daily'] => {
+  const { day, taken } = (v ?? {}) as Record<string, unknown>;
+  return v === null || (isToday(day) && areApart(taken));
 };
 const isCells = (v: unknown, first: number) => Array.isArray(v) && first + v.length <= MAX_CELLS && v.every((c) => c === null || isCell(c));
 const isEdit = (v: unknown): v is Edit => {
@@ -110,7 +120,27 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
       const [all, backups] = await Promise.all([overview(db), readBackups(db)]);
       return json({ ...all, backups });
     }
-    if (action === 'leads') return json(await leadsAndSheet(db));
+    if (action === 'leads') {
+      const { results } = await askLeads(db).all();
+      return json({ leads: leadsFrom(results), sheet: sheetFrom(results) });
+    }
+    if (action === 'lead') {
+      if (body.to !== 'sheet' && body.to !== 'database') return json({ error: 'bad_request' }, 400);
+      await setLeads(db, body.to);
+      return json({});
+    }
+    if (action === 'insheet') {
+      const { by, mark, done, left = [] } = body;
+      if (!isWord(by) || !(mark === undefined || isText(mark)) || !areTexts(left)) return json({ error: 'bad_request' }, 400);
+      if (mark === undefined) return json((await takeTurn(db, by)) ?? {});
+      await noteInSheet(db, by, mark, done === true, left);
+      return json({});
+    }
+    if (action === 'apart') {
+      const { compared, apart, daily } = body;
+      if (!areTexts(compared) || !areApart(apart) || !isDaily(daily)) return json({ error: 'bad_request' }, 400);
+      return json({ apart: await noteApart(db, { compared, apart, daily }) });
+    }
     if (action === 'read' && tab) {
       // What the app needs to show your data isn't held to the share that copies and checks may use.
       if (body.everyday !== true && (await usedToday(db)).read >= BULK.read) return json({ error: 'allowance' }, 429);
@@ -121,8 +151,9 @@ export async function onRequestPost({ request, env, params }: Ctx): Promise<Resp
     }
     if (action === 'changes') {
       // Only rows that were saved are read, so this isn't held to the share that copies and checks may use.
-      if (!isText(body.mark) || !Array.isArray(body.tabs) || body.tabs.length > MAX_TABS || !body.tabs.every(isText)) return json({ error: 'bad_request' }, 400);
-      return new Response(await changesSince(db, body.mark, body.tabs), { headers: HEADERS });
+      const { mark, tabs = null } = body;
+      if (!isText(mark) || !(tabs === null || areTexts(tabs, MAX_TABS))) return json({ error: 'bad_request' }, 400);
+      return new Response(await changesSince(db, mark, tabs), { headers: HEADERS });
     }
     if (action === 'save' && tab) {
       const rows = body.rows ?? [];

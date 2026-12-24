@@ -6,7 +6,8 @@
 import { get, set } from 'idb-keyval';
 import type { DeviceCheck, DeviceFound } from '../../server/database';
 import { call, sameRow, tidyRow, type Rows } from './database';
-import { MOST_CELLS, MOST_PARTS, RETRY_MS, cellsOff, changedRows, comparedOn, comparisons, readRows, stretches, type Part } from './databaseSync';
+import { MOST_CELLS, MOST_PARTS, cellsOff, changedRows, comparedOn, comparisons, readRows, stretches, type Part } from './databaseSync';
+import { onceADay } from './daily';
 import { deviceId, deviceName } from './device';
 import { todayIso, type IsoDate } from './dates';
 import { enteredSoFar } from './entered';
@@ -50,21 +51,13 @@ export async function checkOwnRead(sheet: string, copies: Map<string, TabCopy>, 
 }
 
 const DAY_KEY = 'hd.ownCheck';
-let running = false;
 
 /** Once a day, after the comparison: from then on the database has everything the sheet has. */
 export async function checkOwnReadIfDue(sheet: string, copies: Map<string, TabCopy>, day: IsoDate = todayIso()): Promise<void> {
-  let kept: { day?: IsoDate; triedAt?: number } = {};
-  try { kept = JSON.parse(localStorage.getItem(DAY_KEY) ?? '{}'); } catch { /* start again */ }
-  if (running || kept.day === day || comparedOn() !== day || (kept.triedAt && Date.now() - kept.triedAt < RETRY_MS)) return;
-  running = true;
-  let next: typeof kept = { triedAt: Date.now() };
-  try {
+  if (comparedOn() !== day) return;
+  await onceADay(DAY_KEY, day, async () => {
     await checkOwnRead(sheet, copies, day);
-    next = { day };
     comparisons.dispatchEvent(new Event('end'));
-  } catch { /* tried again later */ } finally {
-    running = false;
-    try { localStorage.setItem(DAY_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
-  }
+    return 'done';
+  });
 }

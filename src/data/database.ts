@@ -13,8 +13,9 @@ import { columnLetter } from './headers';
 import { rowDate, todayIso, type IsoDate } from './dates';
 import { databaseLeads, heard } from './leads';
 import type { Backups } from '../../server/backup';
-import type { Found, Overview as Tables, TabNote, TabState } from '../../server/database';
+import type { Found, TabNote, TabState } from '../../server/database';
 import type { Leads } from '../../server/leads';
+import type { Overview as Tables } from '../../server/overview';
 
 export type Cell = string | number | boolean;
 export type Row = Cell[];
@@ -126,6 +127,20 @@ export function inTurn<T>(work: () => Promise<T>): Promise<T> {
   turn = mine.catch(() => {});
   return mine;
 }
+
+/** Splits a list into parts: each up to this size, and up to this many things. */
+export function inPacks<T>(list: Iterable<T>, sizeOf: (x: T) => number, most: number, count = Infinity): T[][] {
+  const out: T[][] = [];
+  let size = Infinity;
+  for (const x of list) {
+    const more = sizeOf(x);
+    if (size + more > most || out[out.length - 1].length >= count) { out.push([]); size = 0; }
+    out[out.length - 1].push(x);
+    size += more;
+  }
+  return out;
+}
+
 /** How long rows read from the sheet may still be sent. The longest tab takes about a minute. */
 export const FRESH_MS = 5 * 60_000;
 
@@ -200,19 +215,10 @@ export async function stillToCopy(sheetId: string, tabs: TabState[]): Promise<st
 const TOGETHER_CELLS = 150_000;
 
 /** Puts small tabs that follow each other together, so going through the sheet takes few of the requests a minute that Google allows. */
-export function inGroups(tabs: SheetTab[]): SheetTab[][] {
-  const out: SheetTab[][] = [];
-  let cells = Infinity;
-  for (const t of tabs) {
-    cells += t.rows * t.columns;
-    if (cells > TOGETHER_CELLS) { out.push([]); cells = t.rows * t.columns; }
-    out[out.length - 1].push(t);
-  }
-  return out;
-}
+export const inGroups = (tabs: SheetTab[]): SheetTab[][] => inPacks(tabs, (t) => t.rows * t.columns, TOGETHER_CELLS);
 
 /** What the sheet has in some tabs: several in one request, or a long one a page at a time. */
-async function readSheet(sheetId: string, tabs: SheetTab[], signal?: AbortSignal): Promise<Map<string, Rows>> {
+export async function readSheet(sheetId: string, tabs: SheetTab[], signal?: AbortSignal): Promise<Map<string, Rows>> {
   const out = new Map(tabs.map((t): [string, Rows] => [t.title, new Map()]));
   const pages = tabs.flatMap((t) => Array.from({ length: Math.ceil(t.rows / SHEET_PAGE) }, (_, i) => ({ t, from: i * SHEET_PAGE + 1 })));
   for (const asked of tabs.length > 1 ? [pages] : pages.map((p) => [p])) {
@@ -259,18 +265,8 @@ const SEND_CHARS = 100_000;
 const SEND_ROWS = 500;
 
 /** Splits rows into requests. */
-export function batches(sheet: Rows, numbers: number[]): [number, string | null, Row][][] {
-  const out: [number, string | null, Row][][] = [];
-  let size = Infinity;
-  for (const n of numbers) {
-    const row = sheet.get(n)!;
-    const chars = JSON.stringify(row).length + 24;
-    if (size + chars > SEND_CHARS || out[out.length - 1].length >= SEND_ROWS) { out.push([]); size = 0; }
-    out[out.length - 1].push([n, rowDate(row), row]);
-    size += chars;
-  }
-  return out;
-}
+export const batches = (sheet: Rows, numbers: number[]): [number, string | null, Row][][] =>
+  inPacks(numbers.map((n): [number, string | null, Row] => [n, rowDate(sheet.get(n)!), sheet.get(n)!]), ([, , row]) => JSON.stringify(row).length + 24, SEND_CHARS, SEND_ROWS);
 
 export interface TabResult {
   name: string;

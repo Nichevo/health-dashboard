@@ -43,11 +43,12 @@ const madeUp = (): Tabs => ({
   Pantry: [['Food', 'Left', 'Bought'], ['Rice', 3, serial(9)], ['Oats', 1, serial(3)], ['Beans', 4, serial(1)]],
 });
 
-/** The same thing on both sides, which has to come out the same. The database's own tab isn't in the sheet. */
+/** The same thing on both sides, which has to come out the same, also in the sheet that follows the database. The database's own tab isn't in the sheet. */
 async function same(doIt: (s: Side) => Promise<unknown>, tabs: () => Tabs = madeUp): Promise<Tabs> {
-  const { sheet, database } = await twice(tabs, idb, doIt);
+  const { sheet, database, kept } = await twice(tabs, idb, doIt);
   const { _app: own, ...rest } = database;
   expect(rest).toEqual(sheet);
+  expect(kept).toEqual(sheet);
   return own ? { ...rest, _app: own } : rest;
 }
 /** Doing nothing gives the tabs as they were made. */

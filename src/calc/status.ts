@@ -6,7 +6,8 @@ import { bpPage } from './bp';
 import { firstMonths, fromHistory } from './journeys';
 import { retestsDue } from './testKinds';
 import type { Backups } from '../../server/backup';
-import type { DayCheck, SumsCheck } from '../../server/database';
+import type { SumsCheck } from '../../server/database';
+import type { DayCheck } from '../../server/overview';
 import { BULK, FREE, type Usage } from '../../server/limits';
 
 // The Status page: what needs updating, what's missing, and what's planned.

@@ -3,7 +3,8 @@ import { fakeGoogle, type Google, type Worked } from './google';
 import { keepStorage, world } from './world';
 import { fakeD1 } from './d1';
 import { addDays, isoToSerial, todayIso } from '../src/data/dates';
-import { makeTables, noteSums, overview, type SumsCheck } from '../server/database';
+import { makeTables, noteSums, type SumsCheck } from '../server/database';
+import { overview } from '../server/overview';
 
 // Once a day the app holds its own sums against the sheet's formulas. The sheet
 // here is made up, formulas included.
