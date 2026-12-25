@@ -3,7 +3,7 @@ import { useApp } from '../state';
 import { todayIso } from '../data/dates';
 import type { Model } from '../data/store';
 import { ALLERGY_SYMPTOMS, PART_LABEL, answerText, checkItemsFrom, itemsFor, parseWhen, partKey, partNow, tagsFrom, type CheckItem, type Part } from '../data/checkins';
-import { allergyLevel } from '../calc/allergy';
+import { withAnswers } from '../calc/checkin';
 import { keyOf } from '../calc/supplements';
 import { useTicks } from './Supplements';
 import { STOOL_TYPES, StoolPic } from '../ui/StoolPics';
@@ -11,13 +11,19 @@ import { STOOL_TYPES, StoolPic } from '../ui/StoolPics';
 // The check-in (wake up, mid-morning, midday, evening): every item optional, tap what you feel like and save.
 // Saved to the Check-ins tab; once saved the card folds to one line.
 
+/** The time now, as the check-in keeps it. */
+export const hmNow = () => {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
 const scale = (it: CheckItem) => {
   const out: number[] = [];
   for (let v = it.min; v <= it.max; v++) out.push(v);
   return out;
 };
 
-function ItemRow({ it, value, onPick }: { it: CheckItem; value: number | undefined; onPick: (v: number | undefined) => void }) {
+export function ItemRow({ it, value, onPick }: { it: CheckItem; value: number | undefined; onPick: (v: number | undefined) => void }) {
   if (it.key === 'stool') return <StoolRow it={it} value={value} onPick={onPick} />;
   if (it.words) {
     return (
@@ -90,7 +96,7 @@ function StoolRow({ it, value, onPick }: { it: CheckItem; value: number | undefi
 
 // Allergy, Mild or worse: what's going on (symptom chips) and an antihistamine
 // tick that goes to the supplements like any other tick.
-function AllergyExtras({ model, date, symptoms, setSymptoms }: { model: Model; date: string; symptoms: string[]; setSymptoms: (s: string[]) => void }) {
+export function AllergyExtras({ model, date, symptoms, setSymptoms }: { model: Model; date: string; symptoms: string[]; setSymptoms: (s: string[]) => void }) {
   const ticks = useTicks();
   const item = model.supps.items.find((i) => /antihist/i.test(i.name));
   const taken = !!item && (model.supps.log.some((t) => t.date === date && keyOf(t.name) === item.key) || !!(item.column && model.byDate.get(date)?.supps[item.column.name]));
@@ -136,7 +142,6 @@ export function CheckInForm({ model, date, part: part0, onSaved }: { model: Mode
   });
   const [tags, setTags] = useState<string[]>(saved?.tags ?? []);
   const [symptoms, setSymptoms] = useState<string[]>(saved?.symptoms ?? []);
-  const asksAllergy = items.some((it) => it.key === 'allergy');
   const [note, setNote] = useState(saved?.note ?? '');
   const [busy, setBusy] = useState(false);
   const offered = [...new Set([...tagsFrom(model.settings.checkinTags), ...tags])];
@@ -151,24 +156,12 @@ export function CheckInForm({ model, date, part: part0, onSaved }: { model: Mode
   const save = async () => {
     setBusy(true);
     try {
-      const now = new Date();
-      const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-      // Keep the other parts' answers; replace this part's.
-      const merged: Record<string, number> = { ...(saved?.values ?? {}) };
-      for (const it of items) delete merged[partKey(it.key, part)];
-      for (const [k, v] of Object.entries(values)) merged[partKey(k, part)] = v;
-      await saveCheckIn({
-        date,
-        time: part === 'morning' ? saved?.time || hm : saved?.time ?? '',
-        ...(part === 'mid_morning' ? { mmTime: saved?.mmTime || hm } : saved?.mmTime ? { mmTime: saved.mmTime } : {}),
-        ...(part === 'midday' ? { midTime: saved?.midTime || hm } : saved?.midTime ? { midTime: saved.midTime } : {}),
-        ...(part === 'evening' ? { eveTime: saved?.eveTime || hm } : saved?.eveTime ? { eveTime: saved.eveTime } : {}),
-        values: merged,
-        tags: withTags ? tags : saved?.tags ?? [],
-        // One list for the day: clear in the evening keeps the symptoms ticked in the morning.
-        symptoms: !asksAllergy ? saved?.symptoms ?? [] : (values.allergy ?? 0) > 0 ? symptoms : (allergyLevel({ values: merged }) ?? 0) > 0 ? saved?.symptoms ?? [] : [],
-        note: withTags ? note.trim() : saved?.note ?? '',
-      });
+      // This part's answers are replaced; the other parts keep theirs.
+      await saveCheckIn(withAnswers(saved, date, part, {
+        values: Object.fromEntries(items.map((it) => [it.key, values[it.key]])),
+        ...(withTags ? { tags, note: note.trim() } : {}),
+        ...((values.allergy ?? 0) > 0 ? { symptoms } : {}),
+      }, hmNow()));
       toast(`${PART_LABEL[part]} check-in saved`);
       onSaved?.();
     } catch (e) {

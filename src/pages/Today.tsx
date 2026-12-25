@@ -15,7 +15,8 @@ import { FastTodayCard } from './Fast';
 import { IconSettings } from '../ui/icons';
 import { GoalsCard } from './Goals';
 import { PlanTodayCard } from './Plan';
-import { BodySignalsCard, HeadsUpCard, LearnCard, TodoCard } from './TodayParts';
+import { BodySignalsCard, HeadsUpCard, LearnCard } from './TodayParts';
+import { TodoCard } from './TodoCard';
 
 // Today, in one order every day: heads-up (only when needed), the plan, one
 // To do list, the fast; then how you're doing, tests and findings, your week.

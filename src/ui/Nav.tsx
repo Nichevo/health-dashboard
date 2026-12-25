@@ -1,6 +1,7 @@
 import { useApp } from '../state';
 import { todayIso } from '../data/dates';
-import { doneCount, suppNow, todayTodo } from '../calc/today';
+import { todayList } from '../calc/todayList';
+import { todayView } from '../calc/supplements';
 import { RightNow } from '../pages/TodayParts';
 import { findingNews } from '../pages/useFindings';
 import { unseenNew } from '../pages/WhatsNew';
@@ -23,12 +24,12 @@ function useBadges(): Record<string, string> {
   const { model } = useApp();
   if (!model) return {};
   const today = todayIso();
-  const hour = new Date().getHours();
+  const now = new Date();
   const out: Record<string, string> = {};
-  const { done, total } = doneCount(todayTodo(model, today, hour));
-  if (total > done) out.today = `${total - done} left`;
-  const sn = suppNow(model, today, hour);
-  if (sn && sn.view.due) out.supplements = `${sn.view.done} of ${sn.view.due}`;
+  const { toEnter } = todayList(model, today, now.getHours() * 60 + now.getMinutes());
+  if (toEnter) out.today = `${toEnter} to enter`;
+  const v = todayView(model.supps.items, model.supps.log, model.byDate.get(today), today);
+  if (v.due) out.supplements = `${v.done} of ${v.due}`;
   const news = findingNews(model, today).length + unseenNew(today).length;
   if (news) out.insights = `${news} new`;
   return out;

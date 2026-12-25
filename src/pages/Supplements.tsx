@@ -4,7 +4,6 @@ import { takesReplaced, type Model, type SuppOp } from '../data/store';
 import { addDays, formatShort, todayIso, type IsoDate } from '../data/dates';
 import { Tile } from '../ui/Tile';
 import { STATUS_LABEL, fmtAmount, vsPlan, type SuppStatus, type SuppTake } from '../data/supplements';
-import { suppNow } from '../calc/today';
 import { bottlesFor, countsForSeveral, expiryState, forNames, splitTake, unitWord, type Bottle } from '../data/bottles';
 import { BottlesPage, NewBottlePage, leftIn } from './Bottles';
 import { RecentTakesCard } from './SuppRecent';
@@ -101,14 +100,14 @@ export function useTicks() {
     }
     await supp({ kind: 'untake', date: today, name: it.name, slot: others.length ? label : '' }, it.column && xOn(it) && !others.length ? { column: it.column.name, on: false } : undefined);
   });
-  /** Take all in a slot: a bottle that counts for several supplements ticks them together, so they aren't ticked twice. */
-  const takeAll = (rows: TodayRow[], slot: Slot) => {
+  /** Take all of these, each in its own slot: a bottle that counts for several supplements ticks them together, so they aren't ticked twice. */
+  const takeAll = (rows: TodayRow[]) => {
     const done = new Set<string>();
     for (const r of rows) {
       if (done.has(r.item.key)) continue;
       const b = model ? currentBottle(model, r.item) : null;
       for (const n of b ? forNames(b) : []) done.add(keyOf(n));
-      void takeUsual(r.item, slot);
+      void takeUsual(r.item, r.slot);
     }
   };
   return { take, takeBottle, takeUsual, takeAll, untake };
@@ -152,7 +151,7 @@ export function SuppTodayCard({ model }: { model: Model }) {
           <div key={slot} class="supp-slot">
             <div class="between">
               <span class="supp-slot-label">{SLOT_LABEL[slot]}</span>
-              {open.length > 1 && <button class="btn small-btn" onClick={() => takeAll(open, slot)}>Take all</button>}
+              {open.length > 1 && <button class="btn small-btn" onClick={() => takeAll(open)}>Take all</button>}
             </div>
             {rows.map((r) => <SuppRow key={r.item.key + slot} model={model} r={r} onToggle={() => (r.taken ? untake(r.item, r.xOnly ? null : slot) : takeUsual(r.item, slot))} onEdit={() => setEdit(r)} />)}
           </div>
@@ -188,39 +187,10 @@ export function SuppTodayCard({ model }: { model: Model }) {
   );
 }
 
-/** Inside Today's "To do" list: just the supplements for this time of day. */
-export function SuppNowList({ model, slot: only }: { model: Model; slot?: Slot }) {
-  const today = todayIso();
-  const { takeUsual, takeAll, untake } = useTicks();
-  const [edit, setEdit] = useState<TodayRow | null>(null);
-  const [extra, setExtra] = useState(false);
-  const sn = suppNow(model, today, new Date().getHours());
-  if (!sn) return null;
-  const slot = only ?? sn.slot;
-  const rows = slot ? sn.view.slots.find((x) => x.slot === slot)?.rows ?? [] : [];
-  const open = rows.filter((r) => !r.taken);
-  return (
-    <div class="supp-now">
-      {slot && (
-        <div class="between">
-          <span class="supp-slot-label">{SLOT_LABEL[slot]}</span>
-          {open.length > 1 && <button class="btn small-btn" onClick={() => takeAll(open, slot)}>Take all</button>}
-        </div>
-      )}
-      {slot && rows.map((r) => <SuppRow key={r.item.key + slot} model={model} r={r} onToggle={() => (r.taken ? untake(r.item, r.xOnly ? null : slot) : takeUsual(r.item, slot))} onEdit={() => setEdit(r)} />)}
-      {sn.view.warnings.map((w) => <div key={w} class="banner warn small">{w}</div>)}
-      {slot && <button type="button" class="btn small-btn extra-dose" onClick={() => setExtra(!extra)} aria-expanded={extra}>{extra ? 'Close' : '+ Extra dose of something'}</button>}
-      {extra && slot && <ExtraDose model={model} slot={slot} onDone={() => setExtra(false)} />}
-      <a class="small" href="#/supplements" style={{ fontWeight: 600, display: 'block', paddingTop: '8px' }}>All supplements, later and as needed ›</a>
-      {edit && <AmountSheet model={model} row={edit} onClose={() => setEdit(null)} />}
-    </div>
-  );
-}
-
 const SLOT_WORD: Record<Slot, string> = { am: 'AM', lunch: 'Lunch', bed: 'Bed', fasting: 'Fasting', any: '' };
 
 /** An extra dose of anything, at any time of day; optionally made part of your usual. */
-function ExtraDose({ model, slot: slot0, onDone }: { model: Model; slot: Slot; onDone: () => void }) {
+export function ExtraDose({ model, slot: slot0, onDone }: { model: Model; slot: Slot; onDone: () => void }) {
   const { saveSuppSettings, toast } = useApp();
   const { take } = useTicks();
   const items = model.supps.items.filter((i) => i.status !== 'paused' && !(i.viaBottle && i.status !== 'taking'));
@@ -314,7 +284,7 @@ function SuppRow({ model, r, onToggle, onEdit }: { model: Model; r: TodayRow; on
   }
 }
 
-function AmountSheet({ model, row, onClose }: { model: Model; row: TodayRow; onClose: () => void }) {
+export function AmountSheet({ model, row, onClose }: { model: Model; row: TodayRow; onClose: () => void }) {
   const { saveSuppSettings, toast } = useApp();
   const { take, takeBottle, untake } = useTicks();
   const it = row.item;
