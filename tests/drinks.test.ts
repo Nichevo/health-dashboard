@@ -5,7 +5,7 @@ import { buildModel, drinkBackfill, withPendingDrinks } from '../src/data/store'
 import { balanceOf, caffeineLeft, caffeineOf, drinkRow, drinkRules, paceShare, parseAmounts, parseButtons, stdDrinksOf, sizesFor, suggestDrinks, groupOfDrink } from '../src/data/drinks';
 import { parseDrinks } from '../src/data/food';
 import { mergeDrinks, parseWaterExport } from '../src/data/drinkImport';
-import { todayTodo } from '../src/calc/today';
+import { todayList } from '../src/calc/todayList';
 import { drinkTrend } from '../src/calc/drinks';
 import { drinksByDay } from '../src/calc/food';
 import { habits, withDrinks } from '../src/calc/journeys';
@@ -106,10 +106,10 @@ describe('the drinks tab', () => {
   it('adds a Drinks row to To do, ticked once the goal is reached', () => {
     const today = addDays(START, 2);
     const m = model([OLD_HEAD, [today, '08:00', 'Water', '2000', '2000'], [today, '09:00', 'Coffee', '500', '400']], [['drink_goal_l', '2.5']]);
-    const row = todayTodo(m, today, 10, 600).find((i) => i.key === 'drinks')!;
-    expect(row.label).toBe('Drinks 2.5 L of 2.5 L');
-    expect(row.done).toBe(true);
-    expect(row.detail).toContain('caffeine 200 mg');
+    const row = todayList(m, today, 600).entered.find((i) => i.key === 'drinks')!;
+    expect(row.title).toBe('Drinks 2.5 L of 2.5 L');
+    expect(row.link?.done).toBe(true);
+    expect(row.link?.detail).toContain('caffeine 200 mg');
   });
 });
 

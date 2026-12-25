@@ -621,22 +621,33 @@ ul.plan-lines li { display: grid; grid-template-columns: 28px minmax(0, 1fr); ga
 .heads-up a > span:last-child { color: var(--warn-ink); }
 .heads-up.compact { padding: 10px 12px; gap: 4px; border-radius: 12px; font-size: 13px; }
 .plan-tag.ex { background: var(--ink); color: var(--card); }
-.todo .todo-bar { height: 6px; border-radius: 3px; background: var(--grid); overflow: hidden; margin: 8px 0 2px; }
-.todo .todo-bar > div { height: 100%; background: var(--good); border-radius: 3px; }
 .todo-list > li { border-top: 1px solid var(--grid); }
-.todo-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 52px; }
-.todo-text { min-width: 0; padding: 6px 0; }
+.todo-row { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; padding: 10px 0; }
+.todo-main { min-width: 0; }
+.todo-main > .between, .todo-main.between { gap: 8px; min-height: 24px; }
 .todo-label { font-weight: 600; }
 .todo-dot { width: 22px; height: 22px; border-radius: 11px; box-sizing: border-box; border: 2px solid var(--input-line); display: flex; align-items: center; justify-content: center; color: #fff; flex: none; }
 .todo-dot.on { background: var(--good); border-color: var(--good); }
-.todo-open { background: var(--bg); border-radius: 12px; padding: 10px 12px; margin: 0 0 10px; }
-.todo-group { margin-top: 8px; }
-.todo-group-label { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 4px 0; }
+.todo-open { background: var(--bg); border-radius: 12px; padding: 10px 12px; margin: 10px 0 0; }
+.todo-main .small-btn { flex: none; white-space: nowrap; margin: -6px 0; }
+.todo-open .check-scale.words .chip { font-size: 12px; padding: 0 2px; }
+.todo-open .small-btn { margin: 0; }
+.todo-pills { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 7px; }
+.todo-pill { min-height: 44px; max-width: 100%; padding: 0 13px; border: 1.5px dashed var(--input-line); border-radius: 22px; background: var(--card); color: var(--ink); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.todo-pill .plus { color: var(--accent); font-weight: 700; }
+.todo-pill .muted { font-size: 13px; }
+.todo-pill.on { border: 1.5px solid transparent; background: var(--good-soft); }
+.todo-pill.on strong { color: var(--good); }
+.todo-pill.open { border: 1.5px solid var(--accent); }
+.todo-nums { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.todo-nums .field { flex: 1 1 70px; }
+.todo-group-label { font-size: 12px; font-weight: 700; color: var(--muted); padding: 12px 0 6px; }
 .todo-group-label.now { color: var(--accent); }
-.todo-fold { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; align-items: center; width: 100%; min-height: 44px; padding: 4px 0; border: 0; border-top: 1px solid var(--grid); background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; }
-.todo-later .todo-label { color: var(--muted); }
-.todo-later .todo-dot { border-style: dashed; }
-.extra-dose { margin-top: 8px; }
+.todo-folds { margin-top: 8px; }
+.todo-fold { display: flex; justify-content: space-between; gap: 10px; align-items: center; width: 100%; min-height: 46px; padding: 6px 0; border: 0; border-top: 1px solid var(--grid); background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.todo-show { color: var(--accent); font-weight: 600; }
+.todo-foot { border-top: 1px solid var(--grid); padding-top: 8px; }
+.todo-foot .btn { padding-left: 0; }
 .extra-box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-top: 8px; }
 .btn.small-btn.soft { background: transparent; border-color: transparent; color: var(--muted); }
 .tiles.three { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
@@ -666,12 +677,17 @@ ul.plan-lines li { display: grid; grid-template-columns: 28px minmax(0, 1fr); ga
 .right-now-label { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 0 6px; }
 .nav .right-now a { min-height: 0; padding: 0; width: auto; font-size: 13px; font-weight: 500; color: inherit; flex-direction: initial; }
 .rn-box { background: var(--bg); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.todo.compact { font-size: 13px; }
+.todo.compact .todo-row { grid-template-columns: 18px minmax(0, 1fr); gap: 8px; }
+.todo.compact .todo-dot { width: 18px; height: 18px; }
+.todo.compact .todo-pills { gap: 6px; }
+.todo.compact .todo-pill { min-height: 34px; padding: 0 10px; font-size: 13px; }
+.todo.compact .todo-pill .muted { font-size: 12px; }
+.nav .right-now .todo-main > a:not(.btn) { display: block; }
+.todo.compact .check-scale.words { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.todo.compact .todo-open { background: var(--card); margin-left: -26px; }
 .nav .right-now a.rn-box { padding: 10px 12px; display: flex; flex-direction: column; align-items: stretch; }
 .nav .right-now a.rn-box.between { flex-direction: row; align-items: center; justify-content: space-between; }
-.nav .right-now a.rn-row { display: flex; align-items: center; gap: 8px; min-height: 34px; font-size: 13px; }
-.rn-row .todo-dot { width: 18px; height: 18px; }
-.rn-group { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); padding: 8px 0 0; }
-.nav .right-now a.rn-later { opacity: .7; }
 .nav .nav-now { flex: none; }
 .nav .right-now .heads-up a { display: flex; justify-content: space-between; }
 

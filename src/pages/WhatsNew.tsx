@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'todo-learns',
+    date: '2026-12-26',
+    title: 'To do today shows your values and learns your times',
+    text: 'Every answer, number and supplement shows on the list itself, and what isn\'t entered yet is a dashed button you fill in right there. It asks around the time you usually enter something, going by your last four weeks. What comes later, or what you only do some days, is folded away at the bottom.',
+    href: '#/today',
+    link: 'Open Today',
+  },
+  {
     id: 'phone-key',
     date: '2026-12-24',
     title: 'The widgets on your phone can use your own database',

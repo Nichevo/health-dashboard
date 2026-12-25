@@ -1,44 +1,85 @@
 // Made-up sample data only. Never put real values here.
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { addDays } from '../src/data/dates';
-import { buildModel } from '../src/data/store';
-import { doneCount, headsUp, todayTodo } from '../src/calc/today';
-import { HEADER_ROWS, dataRow } from './fixtures';
+import { buildModel, buildSupps, type Model } from '../src/data/store';
+import type { CheckIn } from '../src/data/checkins';
+import type { SuppSetting, SuppTake } from '../src/data/supplements';
+import { headsUp } from '../src/calc/today';
+import { todayList, type ListRow, type TodayList } from '../src/calc/todayList';
+import { clock, learnUsual, minutesOf, usualText } from '../src/calc/usual';
+import { withAnswers } from '../src/calc/checkin';
 import { buildStatus } from '../src/calc/status';
 import type { TestDef } from '../src/data/tests';
+import { HEADER_ROWS, dataRow } from './fixtures';
 
 const START = '2030-01-01'; // a Tuesday
+const at = (h: number, m = 0) => h * 60 + m;
 
-function model() {
+function model(days = 10, missing = (i: number) => i >= 3 && i <= 5): Model {
   const rows = [];
-  for (let i = 0; i < 10; i++) {
-    const d = addDays(START, i);
-    rows.push(dataRow(d, { kg: i >= 3 && i <= 5 ? undefined : 100 - i * 0.1 }));
-  }
+  for (let i = 0; i < days; i++) rows.push(dataRow(addDays(START, i), { kg: missing(i) ? undefined : 100 - i * 0.1 }));
   return buildModel({
     loadedAt: 0, header: HEADER_ROWS, tracking: [...HEADER_ROWS, ...rows], trackingFirstRow: 1,
     settingsRows: [], testsRows: [], tabs: ['Tracking', 'Settings', 'Tests'],
   });
 }
 
+const all = (l: TodayList) => [...l.now, ...l.entered, ...l.later, ...l.some];
+const keys = (rows: ListRow[]) => rows.map((r) => r.key);
+const names = (r?: ListRow) => r?.items.map((i) => i.name) ?? [];
+const row = (rows: ListRow[], key: string) => rows.find((r) => r.key === key);
+
+describe('learning when things are usually entered', () => {
+  const today = addDays(START, 28);
+  const times = (list: string[]) => list.map((time, i) => ({ date: addDays(START, i), time }));
+
+  it('reads clock times and the day fractions a sheet can hold', () => {
+    expect([minutesOf('9:05'), minutesOf('21:30'), minutesOf('0.5'), minutesOf(''), minutesOf(undefined), minutesOf('soon')]).toEqual([545, 1290, 720, null, null, null]);
+  });
+
+  it('uses the fixed time until there are five days to go by', () => {
+    expect(learnUsual(times(['12:00', '12:10', '12:20', '12:30']), today, 60)).toEqual({ from: 60, to: 60, learned: false });
+    expect(learnUsual(times(['12:00', '12:10', '12:20', '12:30', '12:40']), today, 60)).toEqual({ from: 720, to: 780, learned: true });
+  });
+
+  it('leaves out a stray early or late day, and counts the first time each day', () => {
+    const t = times(['05:00', ...Array(18).fill('09:10'), '23:00']);
+    expect(learnUsual([...t, { date: addDays(START, 3), time: '18:00' }], today, 0)).toEqual({ from: 540, to: 570, learned: true });
+  });
+
+  it('counts just after midnight as late the evening before, and ignores today and older days', () => {
+    expect(learnUsual(times(Array(10).fill('00:20')), today, 0)).toEqual({ from: 1320, to: 1470, learned: true });
+    expect(learnUsual([{ date: today, time: '03:00' }, ...Array.from({ length: 9 }, (_, i) => ({ date: addDays(START, -1 - i), time: '03:00' }))], today, 7).learned).toBe(false);
+  });
+
+  it('says it in plain words', () => {
+    expect([clock(0), clock(720), clock(510), clock(1470)]).toEqual(['midnight', '12 pm', '8:30 am', '12:30 am']);
+    expect(usualText({ from: 540, to: 900, learned: true })).toBe('any time from 9 am to 3 pm');
+    expect(usualText({ from: 360, to: 480, learned: true })).toBe('usually 6 am to 8 am');
+    expect(usualText({ from: 540, to: 570, learned: true })).toBe('usually about 9 am');
+    expect(usualText({ from: 540, to: 540, learned: false })).toBe('');
+  });
+});
+
 describe('Today: one To do list', () => {
-  it('ticks the weigh-in when today has one, and says how long since the last when not', () => {
+  it("shows today's weight once it's in, and asks for it until then", () => {
     const m = model();
-    const done = todayTodo(m, addDays(START, 9), 8).find((i) => i.key === 'weight')!;
-    expect(done.done).toBe(true);
-    expect(done.detail).toBe('99.1 kg');
-    // The sheet has the scale's other numbers too, so it opens where all of them are typed.
-    expect(done.href).toBe(`#/data/${addDays(START, 9)}`);
-    const missing = todayTodo(m, addDays(START, 5), 8).find((i) => i.key === 'weight')!;
-    expect(missing.done).toBe(false);
-    expect(missing.detail).toBe('Last 3 days ago');
+    const done = row(todayList(m, addDays(START, 9), at(8)).entered, 'measures')!;
+    expect(done.items.find((i) => i.name === 'Weight')?.value).toBe('99.1 kg');
+    const open = row(todayList(m, addDays(START, 5), at(8)).now, 'measures')!;
+    expect(open.items.find((i) => i.name === 'Weight')?.value).toBeNull();
+    // Saved a moment ago, before the fresh copy of the sheet is in.
+    const held = todayList(m, addDays(START, 5), at(8), { weight: 98.76 });
+    expect(row(held.entered, 'measures')?.items[0].value).toBe('98.8 kg');
+    expect(held.toEnter).toBe(todayList(m, addDays(START, 5), at(8)).toEnter - 1);
   });
 
   it('shows each thing once: no weigh-in row from the Status list as well', () => {
-    const keys = todayTodo(model(), addDays(START, 5), 8).map((i) => i.key);
-    expect(keys.filter((k) => k === 'weight' || k === 'status-weight')).toEqual(['weight']);
-    expect(new Set(keys).size).toBe(keys.length);
-    expect(keys[0]).toBe('checkin-morning');
+    const l = todayList(model(), addDays(START, 5), at(8));
+    expect(keys(all(l))).not.toContain('status-weight');
+    const ids = all(l).flatMap((r) => r.items.map((i) => i.id));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(l.now[0].key).toBe('checkin-morning');
   });
 
   it('keeps tests and retests off the To do list (daily data collection only)', () => {
@@ -52,40 +93,127 @@ describe('Today: one To do list', () => {
     const status = buildStatus(m, today).updates.map((u) => u.key);
     expect(status).toContain('test-T1');
     expect(status).toContain('retest-T2');
-    const keys = todayTodo(m, today, 8).map((i) => i.key);
-    expect(keys.some((k) => /^status-(re)?test-/.test(k))).toBe(false);
+    expect(keys(all(todayList(m, today, at(8)))).some((k) => /^status-(re)?test-/.test(k))).toBe(false);
   });
 
-  it('adds Going to bed in the evening without counting it', () => {
+  it('adds going to bed in the evening without counting it', () => {
     const m = model();
-    const day = todayTodo(m, addDays(START, 9), 8);
-    const eve = todayTodo(m, addDays(START, 9), 20);
-    expect(day.some((i) => i.key === 'bed')).toBe(false);
-    expect(eve.find((i) => i.key === 'bed')?.uncounted).toBe(true);
-    expect(doneCount(eve).total).toBe(doneCount(day).total);
-  });
-
-  it('has a check-in row for each part of the day, later ones greyed until their time', () => {
-    const m = model();
-    const morning = todayTodo(m, addDays(START, 9), 8).filter((i) => i.action === 'checkin');
-    expect(morning.map((i) => i.key)).toEqual(['checkin-morning', 'checkin-mid_morning', 'checkin-midday', 'checkin-evening']);
-    expect(morning.map((i) => i.label)).toEqual(['Wake up check-in', 'Mid-morning check-in', 'Midday check-in', 'Evening check-in']);
-    expect(morning.map((i) => i.later)).toEqual([undefined, 'from 09:00', 'from 11:00', 'from 17:00']);
-    expect(morning.map((i) => i.when)).toEqual(['morning', 'morning', 'day', 'evening']);
-    const evening = todayTodo(m, addDays(START, 9), 19).filter((i) => i.action === 'checkin');
-    expect(evening.every((i) => !i.later)).toBe(true);
+    const l = todayList(m, addDays(START, 9), at(20));
+    expect(keys(all(todayList(m, addDays(START, 9), at(8))))).not.toContain('bed');
+    expect(keys(l.now)).toContain('bed');
+    expect(l.toEnter).toBe(l.now.flatMap((r) => r.items).filter((i) => i.value == null && !i.optional).length);
   });
 
   it('adds the Sunday review row on Sunday and Monday only', () => {
-    const m = model();
-    expect(todayTodo(m, '2030-01-06', 9).some((i) => i.key === 'review')).toBe(true); // Sunday
-    expect(todayTodo(m, '2030-01-07', 9).some((i) => i.key === 'review')).toBe(true); // Monday
-    expect(todayTodo(m, '2030-01-08', 9).some((i) => i.key === 'review')).toBe(false);
+    const has = (d: string) => keys(all(todayList(model(), d, at(9)))).includes('review');
+    expect([has('2030-01-06'), has('2030-01-07'), has('2030-01-08')]).toEqual([true, true, false]);
   });
 
   it('heads-up only lists things that need a look (here: the sample sheet is missing columns)', () => {
     const h = headsUp(model(), addDays(START, 9));
     expect(h.map((x) => x.key)).toEqual(['columns']);
     expect(h[0].text).toMatch(/couldn't be matched/);
+  });
+});
+
+describe('Today: check-in questions', () => {
+  const today = addDays(START, 20);
+  const past = (o: Partial<CheckIn>, n = 20): CheckIn[] => Array.from({ length: n }, (_, i) => ({ date: addDays(START, i), time: '', values: {}, tags: [], note: '', row: i + 2, ...o }));
+
+  it('asks each part from its fixed hour until your own times are known', () => {
+    const l = todayList(model(), addDays(START, 9), at(8));
+    expect(keys(l.now)).toContain('checkin-morning');
+    expect(l.later.filter((r) => r.part).map((r) => [r.key, r.note])).toEqual([['checkin-mid_morning', 'from 9 am'], ['checkin-midday', 'from 11 am'], ['checkin-evening', 'from 5 pm']]);
+    expect(todayList(model(), addDays(START, 9), at(19)).later.filter((r) => r.part)).toEqual([]);
+  });
+
+  it('then asks around when you usually answer, latest first at night', () => {
+    const m = model(21);
+    m.checkins = past({ values: { stool_midday: 4, energy_evening: 3 }, midTime: '14:10', eveTime: '0.9' });
+    expect(row(todayList(m, today, at(12)).later, 'checkin-midday')?.note).toBe('usually about 2 pm');
+    expect(keys(todayList(m, today, at(14)).now)).toContain('checkin-midday');
+    expect(keys(todayList(m, today, at(18)).now)).not.toContain('checkin-evening');
+    expect(todayList(m, today, at(21, 30)).now[0].key).toBe('checkin-evening');
+  });
+
+  it('shows what is answered next to what is not, and moves the row down once it is all in', () => {
+    const m = model(21);
+    m.checkins = [{ date: today, time: '07:00', values: { mood: 4 }, tags: [], note: '', row: 2 }];
+    const r = row(todayList(m, today, at(8)).now, 'checkin-morning')!;
+    expect(r.items.map((i) => [i.name, i.value])).toEqual([['Mood', '4'], ['Sleep felt', null]]);
+    expect(r.note).toBe('1 of 2 entered');
+    m.checkins[0].values.sleep_felt = 3;
+    const l = todayList(m, today, at(8));
+    expect(keys(l.now)).not.toContain('checkin-morning');
+    expect(keys(l.entered)).toContain('checkin-morning');
+  });
+
+  it('never counts day tags or the note as missing', () => {
+    const l = todayList(model(21), today, at(19));
+    const r = row(l.now, 'checkin-evening')!;
+    expect(r.items.filter((i) => i.optional).map((i) => i.name)).toEqual(['Day tags', 'Note']);
+    expect(l.toEnter).toBe(l.now.flatMap((x) => x.items).filter((i) => i.value == null && !i.optional).length);
+  });
+
+  it('one new answer leaves the rest of the day alone', () => {
+    const had: CheckIn = { date: today, time: '07:00', mmTime: '10:00', values: { mood: 4, allergy_mid_morning: 2 }, tags: ['Travel'], symptoms: ['Sneezing'], note: 'made up', row: 5 };
+    expect(withAnswers(had, today, 'evening', { values: { allergy: 0 } }, '21:15')).toEqual({
+      date: today, time: '07:00', mmTime: '10:00', eveTime: '21:15', values: { mood: 4, allergy_mid_morning: 2, allergy_evening: 0 }, tags: ['Travel'], symptoms: ['Sneezing'], note: 'made up',
+    });
+    const cleared = withAnswers(had, today, 'mid_morning', { values: { allergy: undefined } }, '11:00');
+    expect([cleared.values, cleared.mmTime, cleared.symptoms]).toEqual([{ mood: 4 }, '10:00', []]);
+  });
+});
+
+describe('Today: supplements', () => {
+  const today = addDays(START, 28);
+  // Days taken stop at the real today, so the clock goes to the sample day.
+  beforeAll(() => { vi.useFakeTimers({ now: new Date(`${today}T12:00:00`) }); });
+  afterAll(() => { vi.useRealTimers(); });
+  const setting = (name: string, o: Partial<SuppSetting> = {}): SuppSetting => ({ name, status: 'taking', usual: 1, unit: 'tablet', pill: null, howOften: 'Daily', timing: 'AM', changedOn: null, note: '', row: 2, ...o });
+  const take = (date: string, time: string, name: string, slot = 'Morning'): SuppTake => ({ date, time, name, amount: 1, unit: 'tablet', pills: null, slot, vsPlan: '', source: 'App', note: '', row: 2 });
+  function supps(list: SuppSetting[], log: SuppTake[]): Model {
+    const m = model(29, () => false);
+    return { ...m, supps: buildSupps(m, list, log, []) };
+  }
+  const daily = (name: string, time: string, every = 1, slot = 'Morning') => Array.from({ length: 28 }, (_, i) => i).filter((i) => i % every === 0).map((i) => take(addDays(START, i), time, name, slot));
+
+  it('asks when you usually take it, whatever its time of day on the plan', () => {
+    const m = supps([setting('Alpha'), setting('Beta')], [...daily('Alpha', '13:05'), ...daily('Beta', '08:10')]);
+    const l = todayList(m, today, at(9));
+    expect(names(row(l.now, 'supps'))).toEqual(['Beta']);
+    expect(names(row(l.later, 'supps'))).toEqual(['Alpha']);
+    expect(row(l.later, 'supps')?.note).toBe('usually about 1 pm');
+  });
+
+  it('folds away what you take on less than half the days, and shows it once taken', () => {
+    const list = [setting('Alpha'), setting('Beta')];
+    const log = [...daily('Alpha', '08:00'), ...daily('Beta', '08:00', 3)];
+    const l = todayList(supps(list, log), today, at(9));
+    expect([names(row(l.now, 'supps')), names(row(l.some, 'supps'))]).toEqual([['Alpha'], ['Beta']]);
+    const after = todayList(supps(list, [...log, take(today, '08:30', 'Beta')]), today, at(9));
+    expect(row(after.now, 'supps')?.items.map((i) => [i.name, i.value])).toEqual([['Alpha', null], ['Beta', '8:30 am']]);
+    expect(row(after.some, 'supps')).toBeUndefined();
+  });
+
+  it('keeps one that is only due every three days, or just started, on the list', () => {
+    const m = supps([setting('Alpha', { howOften: 'Every 3 days' }), setting('Gamma', { changedOn: addDays(today, -2) })], daily('Alpha', '08:00', 3).slice(0, -1));
+    expect(names(row(todayList(m, today, at(12)).now, 'supps'))).toEqual(['Alpha', 'Gamma']);
+  });
+
+  it('asks for an as-needed one you take most days, and shows every time it was taken', () => {
+    const list = [setting('Delta', { status: 'needed' }), setting('Omega', { status: 'needed' }), setting('Never', { status: 'needed' })];
+    const log = [...daily('Delta', '09:00', 1, 'Any time'), ...daily('Omega', '09:00', 7, 'Any time')];
+    const l = todayList(supps(list, log), today, at(10));
+    expect([names(row(l.now, 'supps')), names(row(l.some, 'supps'))]).toEqual([['Delta'], ['Omega']]);
+    const twice = todayList(supps(list, [...log, take(today, '12:17', 'Delta', 'Any time'), take(today, '17:22', 'Delta', 'Any time')]), today, at(18));
+    expect(row(twice.entered, 'supps')?.items[0].value).toBe('12:17 pm, 5:22 pm');
+  });
+
+  it('asks morning and bed doses of the same supplement separately', () => {
+    const m = supps([setting('Alpha', { timing: 'AM, Bed' })], [take(today, '08:00', 'Alpha')]);
+    const l = todayList(m, today, at(9));
+    expect(row(l.entered, 'supps')?.items.map((i) => [i.name, i.value])).toEqual([['Alpha (morning)', '8 am']]);
+    expect(names(row(l.later, 'supps'))).toEqual(['Alpha (bed)']);
   });
 });
