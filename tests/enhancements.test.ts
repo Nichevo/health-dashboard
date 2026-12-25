@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addDays } from '../src/data/dates';
 import { bodySignals } from '../src/calc/bodySignals';
-import { dailyLoad, groupLoads, groupShares, weeklyLoad } from '../src/calc/trainingLoad';
+import { dailyLoad, groupLoads, groupShares, walkLoad, weeklyLoad } from '../src/calc/trainingLoad';
 import { backupRow, loginRows } from '../src/calc/status';
+import { walkDays } from '../src/calc/exerciseModel';
 import { MOVES } from '../src/calc/exercises';
 import type { OuraDay } from '../src/data/oura';
 
@@ -54,6 +55,18 @@ describe('training load', () => {
     const w = weeklyLoad(l, 'Chest', TODAY, 6);
     expect(w[w.length - 1].week).toBe('2033-06-13');
     expect(w.reduce((a, x) => a + x.v, 0)).toBe(6);
+  });
+  it('counts a day at the walking target as half a session for the legs, and no more', () => {
+    const e = ex({ squats: [[0, 10]], walk: [[0, 40], [1, 90], [2, 20], [3, 0], [8, 40], [15, 40]] }, { squats: [10, null], walk: [40, null] });
+    const g = groupLoads(dailyLoad(e), TODAY, walkLoad(e)).find((x) => x.group === 'Legs')!;
+    expect(g).toMatchObject({ last7: 2.25, walk7: 1.25, usual: 0.25, word: 'more' });
+    expect(walkDays(e, addDays(TODAY, -6), TODAY)).toBe(2);
+  });
+  it('says so when the legs only got walking', () => {
+    const e = ex({ pushups: [[0, 20]], walk: [[0, 40]] }, { pushups: [20, null], walk: [40, null] });
+    const g = groupLoads(dailyLoad(e), TODAY, walkLoad(e));
+    expect(g.find((x) => x.group === 'Legs')).toMatchObject({ last7: 0.5, walk7: 0.5, word: 'walk' });
+    expect(g.find((x) => x.group === 'Chest')).toMatchObject({ last7: 1, walk7: 0, word: 'new' });
   });
 });
 

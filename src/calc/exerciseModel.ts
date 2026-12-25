@@ -83,6 +83,16 @@ export function muscleDays(ex: ExerciseModel, from: IsoDate, to: IsoDate): Map<M
   return new Map([...days].map(([k, s]) => [k, s.size]));
 }
 
+/** The muscles walking works. */
+export const WALK_MUSCLES: Muscle[] = ['calves', 'quads', 'hamstrings', 'glutes'];
+
+/** Days from `from` to `to` you reached your walking target. */
+export function walkDays(ex: Pick<ExerciseModel, 'amounts' | 'levels'>, from: IsoDate, to: IsoDate): number {
+  const target = ex.levels.get('walk')?.level ?? 0;
+  if (!(target > 0)) return 0;
+  return [...(ex.amounts.get('walk') ?? [])].filter(([d, a]) => d >= from && d <= to && a.v >= target).length;
+}
+
 /** Moves not in your routine that work the muscles you haven't worked. */
 export function gapMoves(ex: ExerciseModel, worked: Map<Muscle, number>): { key: string; covers: Muscle[] }[] {
   const mine = new Set(ex.configs.map((c) => c.key));

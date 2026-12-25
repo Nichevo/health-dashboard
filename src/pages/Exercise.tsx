@@ -6,7 +6,7 @@ import { StatusBar } from '../ui/StatusBar';
 import { Card, Meter } from './trends/common';
 import { BUILT_IN, MOVES, MUSCLES, WEEKS_TO_STEP, extraMoves, levelKey, moveInfo, parseWeights, type Area, type LevelConfig, type Muscle } from '../calc/exercises';
 import { levelText, stepUp, type LevelState } from '../calc/levels';
-import { gapMoves, muscleDays } from '../calc/exerciseModel';
+import { WALK_MUSCLES, gapMoves, muscleDays, walkDays } from '../calc/exerciseModel';
 import { BodyMap, dayShade, highlightShade } from '../ui/BodyMap';
 import { MovePictures, MoveThumb } from '../ui/MovePictures';
 import { shortDate } from '../ui/format';
@@ -505,12 +505,13 @@ function Guide({ model }: { model: Model }) {
   const mine = new Set(model.exercise.configs.map((c) => c.key));
   const today = todayIso();
   const worked = muscleDays(model.exercise, addDays(today, -6), today);
-  const gaps = (Object.keys(MUSCLES) as Muscle[]).filter((m) => !worked.get(m));
+  const walked = walkDays(model.exercise, addDays(today, -6), today) ? WALK_MUSCLES : [];
+  const gaps = (Object.keys(MUSCLES) as Muscle[]).filter((m) => !worked.get(m) && !walked.includes(m));
   const list = MOVES.filter((m) => area === 'All' || (area === 'Dumbbells' ? m.weighted : m.area === area)).sort((a, b) => Number(mine.has(b.key)) - Number(mine.has(a.key)));
   return (
     <>
       <a class="card ex-tip" href="#/exercise/map">
-        <div style={{ width: '64px', flex: 'none' }}><BodyMap shade={dayShade(worked)} label="Small muscle map" height={70} /></div>
+        <div style={{ width: '64px', flex: 'none' }}><BodyMap shade={dayShade(worked, 3, walked)} label="Small muscle map" height={70} /></div>
         <div style={{ flex: 1 }}><b>Muscle map</b><div class="small muted">{gaps.length ? `${gaps.length} areas not worked in the last 7 days. See what fills them.` : 'Everything worked in the last 7 days.'}</div></div>
         <span aria-hidden="true">›</span>
       </a>
@@ -612,7 +613,10 @@ function MapPage({ model }: { model: Model }) {
   const worked = useMemo(() => muscleDays(model.exercise, addDays(today, -(range - 1)), today), [model, range]);
   const gaps = gapMoves(model.exercise, worked);
   const { busy, change } = useAddMove();
-  const none = (Object.keys(MUSCLES) as Muscle[]).filter((m) => !worked.get(m));
+  const walks = useMemo(() => walkDays(model.exercise, addDays(today, -(range - 1)), today), [model, range]);
+  const walked = walks ? WALK_MUSCLES.filter((m) => !worked.get(m)) : [];
+  const names = (l: Muscle[]) => l.map((m) => MUSCLES[m].toLowerCase()).join(', ');
+  const none = (Object.keys(MUSCLES) as Muscle[]).filter((m) => !worked.get(m) && !walked.includes(m));
   const full = range === 7 ? 3 : 10;
   return (
     <div class="page">
@@ -622,13 +626,15 @@ function MapPage({ model }: { model: Model }) {
         <div class="between"><h2 style={{ margin: 0 }}>What you worked</h2>
           <div class="seg" role="group" aria-label="Range">{([7, 28] as const).map((r) => <button key={r} type="button" aria-pressed={range === r ? 'true' : 'false'} onClick={() => setRange(r)}>{r === 7 ? '7 days' : '4 weeks'}</button>)}</div>
         </div>
-        <BodyMap shade={dayShade(worked, full)} label={`Muscle map for the last ${range} days. Not worked: ${none.map((m) => MUSCLES[m]).join(', ') || 'none'}.`} />
+        <BodyMap shade={dayShade(worked, full, walked)} label={`Muscle map for the last ${range} days. ${walked.length ? `Walking only: ${names(walked)}. ` : ''}Not worked: ${none.map((m) => MUSCLES[m]).join(', ') || 'none'}.`} />
         <div class="row small" style={{ flexWrap: 'wrap', gap: '6px 12px' }}>
           <span class="row"><span class="ex-key" style={{ background: 'var(--grid)', border: '1.5px solid var(--goal)' }} />none</span>
           <span class="row"><span class="ex-key" style={{ background: 'var(--good)', opacity: 0.3 }} />1 day</span>
           <span class="row"><span class="ex-key" style={{ background: 'var(--good)' }} />{full}+ days</span>
+          {walked.length > 0 && <span class="row"><span class="ex-key" style={{ background: 'var(--accent)', opacity: 0.4 }} />walking only</span>}
         </div>
-        {none.length > 0 && <div class="small muted" style={{ marginTop: '6px' }}>Not worked: {none.map((m) => MUSCLES[m].toLowerCase()).join(', ')}.</div>}
+        {walked.length > 0 && <div class="small muted" style={{ marginTop: '6px' }}>Walking only: {names(walked)}. You reached your walking target on {walks} {walks === 1 ? 'day' : 'days'}. A strength move works them harder.</div>}
+        {none.length > 0 && <div class="small muted" style={{ marginTop: '6px' }}>Not worked: {names(none)}.</div>}
       </div>
       <Card title="Fill the gaps" note="Moves for dumbbells and the floor. Adding one gives it a level that starts low; it logs in the Exercise log tab.">
         {!gaps.length && <div class="small muted">Nothing missing in this range.</div>}

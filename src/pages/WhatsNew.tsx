@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'walk-legs',
+    date: '2026-12-26',
+    title: 'Walking counts towards Legs',
+    text: 'A day at your walking target now adds half a session to Legs in your training load, in a lighter part of the bar so your leg moves still show on their own. The muscle map marks what only walking worked.',
+    href: '#/exercise/load',
+    link: 'See your load',
+  },
+  {
     id: 'todo-learns',
     date: '2026-12-26',
     title: 'To do today shows your values and learns your times',
