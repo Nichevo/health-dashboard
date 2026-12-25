@@ -26,6 +26,8 @@ interface Pose {
   arrow?: [number, number, number, number];
   /** Second panel of a hold: what to avoid. */
   avoid?: string;
+  /** Words under the picture instead of start and finish. */
+  caption?: string;
 }
 
 const UA = 21, FA = 20, TH = 31, SH = 30;
@@ -164,6 +166,10 @@ export const PICTURES: Record<string, [Pose, Pose]> = {
   birddog: [
     { ...fours },
     { ...fours, hand: [164, 72], elbow: [143, 74], foot2: [10, 78], knee2: [41, 79] },
+  ],
+  fastwalk: [
+    { ...stand, caption: '3 min easy', foot: [110, 117], toe: [123, 120], foot2: [90, 117], toe2: [102, 120], kDir2: -1, hand: [108, 66], eDir: 1, hand2: [92, 66], eDir2: 1, arrow: [146, 92, 164, 92] },
+    { ...stand, caption: '3 min fast', head: [106, 13], sh: [104, 29], foot: [124, 116], toe: [136, 112], foot2: [74, 113], toe2: [83, 121], kDir2: -1, hand: [128, 50], elbow: [112, 48], hand2: [98, 62], elbow2: [88, 44], arrow: [146, 92, 188, 92] },
   ],
   wallsit: [
     { wall: 66, head: [74, 38], sh: [72, 54], hip: [72, 86], knee: [102, 86], foot: [102, 117], toe: [115, 120], hand: [98, 84], eDir: 1 },

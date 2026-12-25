@@ -1019,7 +1019,6 @@ a.open-day { font-weight: 600; margin-left: 6px; }
 .load-fill { position: absolute; inset: 0 auto 0 0; border-radius: 6px; background: var(--accent); }
 .load-fill.more { background: var(--goal); }
 .load-fill.less { opacity: 0.55; }
-.load-fill.walk { opacity: 0.35; }
 .load-usual { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); }
 
 /* Data page: your daily numbers, many days at once or one day at a time. */

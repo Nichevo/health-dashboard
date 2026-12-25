@@ -66,10 +66,9 @@ function Figure({ cx, parts, lines = [], shade }: { cx: number; parts: Part[]; l
 }
 
 /** Shade by days worked (0, 1, 2, 3+); `full` days counts as fully shaded. */
-export function dayShade(days: Map<Muscle, number>, full = 3, walked: Muscle[] = []): Shade {
+export function dayShade(days: Map<Muscle, number>, full = 3): Shade {
   return (m) => {
     const n = days.get(m) ?? 0;
-    if (!n && walked.includes(m)) return { fill: 'var(--accent)', opacity: 0.4, stroke: 'var(--card)' };
     if (!n) return { fill: 'var(--body-muscle)', opacity: 1, stroke: 'var(--goal)' };
     return { fill: 'var(--good)', opacity: Math.min(1, 0.3 + 0.7 * (Math.min(n, full) - 1) / Math.max(1, full - 1)), stroke: 'var(--card)' };
   };

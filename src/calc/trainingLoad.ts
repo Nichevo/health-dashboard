@@ -3,9 +3,8 @@
 // amount you did over your level for it now (with a weight, reps times kg over
 // the level's reps times kg). A move counts in full for the group its main
 // muscle is in and by half for the groups it only helps with.
-// Walking (from Oura) counts by half for the legs: a day at your walking target
-// is half a session, a shorter walk its share of that, a longer one no more. It
-// is kept apart from the moves so a week without leg moves still shows.
+// A move can set its own session size instead (15 fast minutes for the
+// fast-interval walk). Normal walking doesn't count: see exercises.ts.
 
 import { addDays, weekStart, type IsoDate } from '../data/dates';
 import type { ExerciseModel } from './exerciseModel';
@@ -43,7 +42,7 @@ export function dailyLoad(ex: Pick<ExerciseModel, 'amounts' | 'levels'>): Map<Is
     for (const [date, a] of ex.amounts.get(m.key) ?? []) {
       if (a.v <= 0) continue;
       // A day with no weight noted counts as the level's weight.
-      const work = (a.v / l.level) * (l.kg && a.kg ? a.kg / l.kg : 1);
+      const work = m.session ? a.v / m.session : (a.v / l.level) * (l.kg && a.kg ? a.kg / l.kg : 1);
       const day = out.get(date) ?? new Map<Group, number>();
       for (const [g, s] of shares) day.set(g, (day.get(g) ?? 0) + work * s);
       out.set(date, day);
@@ -52,28 +51,12 @@ export function dailyLoad(ex: Pick<ExerciseModel, 'amounts' | 'levels'>): Map<Is
   return out;
 }
 
-/** A day at your walking target, in sessions for the legs. */
-const WALK_SHARE = 0.5;
-
-/** Sessions the legs got from walking, per day. */
-export function walkLoad(ex: Pick<ExerciseModel, 'amounts' | 'levels'>): Map<IsoDate, Map<Group, number>> {
-  const out = new Map<IsoDate, Map<Group, number>>();
-  const target = ex.levels.get('walk')?.level ?? 0;
-  if (!(target > 0)) return out;
-  for (const [date, a] of ex.amounts.get('walk') ?? []) {
-    if (a.v > 0) out.set(date, new Map([['Legs', Math.min(1, a.v / target) * WALK_SHARE]]));
-  }
-  return out;
-}
-
-export type LoadWord = 'none' | 'walk' | 'less' | 'usual' | 'more' | 'new';
+export type LoadWord = 'none' | 'less' | 'usual' | 'more' | 'new';
 
 export interface GroupLoad {
   group: Group;
-  /** Sessions in the last 7 days, today and walking included. */
+  /** Sessions in the last 7 days, today included. */
   last7: number;
-  /** How much of `last7` came from walking. */
-  walk7: number;
   /** An average week in the 4 weeks before those 7 days; null without at least 2 weeks of work in them. */
   usual: number | null;
   word: LoadWord;
@@ -85,19 +68,13 @@ const sum = (load: Map<IsoDate, Map<Group, number>>, g: Group, from: IsoDate, to
   return t;
 };
 
-export function groupLoads(load: Map<IsoDate, Map<Group, number>>, today: IsoDate, walks: Map<IsoDate, Map<Group, number>> = new Map()): GroupLoad[] {
+export function groupLoads(load: Map<IsoDate, Map<Group, number>>, today: IsoDate): GroupLoad[] {
   return GROUPS.map((group) => {
-    const moves7 = sum(load, group, addDays(today, -6), today);
-    const walk7 = sum(walks, group, addDays(today, -6), today);
-    const last7 = moves7 + walk7;
-    const weeks = [1, 2, 3, 4].map((i) => {
-      const from = addDays(today, -7 * i - 6);
-      const to = addDays(today, -7 * i);
-      return sum(load, group, from, to) + sum(walks, group, from, to);
-    });
+    const last7 = sum(load, group, addDays(today, -6), today);
+    const weeks = [1, 2, 3, 4].map((i) => sum(load, group, addDays(today, -7 * i - 6), addDays(today, -7 * i)));
     const usual = weeks.filter((w) => w > 0).length >= 2 ? weeks.reduce((a, b) => a + b, 0) / 4 : null;
-    const word: LoadWord = last7 === 0 ? 'none' : moves7 === 0 ? 'walk' : usual == null ? 'new' : last7 > usual * 1.5 ? 'more' : last7 < usual * 0.5 ? 'less' : 'usual';
-    return { group, last7, walk7, usual, word };
+    const word: LoadWord = last7 === 0 ? 'none' : usual == null ? 'new' : last7 > usual * 1.5 ? 'more' : last7 < usual * 0.5 ? 'less' : 'usual';
+    return { group, last7, usual, word };
   });
 }
 
