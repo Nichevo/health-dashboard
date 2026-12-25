@@ -64,7 +64,7 @@ export function RecentTakesCard({ model }: { model: Model }) {
   );
 }
 
-function EditTake({ model, g, onClose }: { model: Model; g: RecentTake; onClose: () => void }) {
+export function EditTake({ model, g, onClose }: { model: Model; g: RecentTake; onClose: () => void }) {
   const { supp, toast } = useApp();
   const today = todayIso();
   const items = model.supps.items;

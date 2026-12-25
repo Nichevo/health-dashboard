@@ -17,6 +17,8 @@ export interface Usual {
   /** Minutes after midnight; `to` can run past midnight (over 1440). */
   from: number;
   to: number;
+  /** The time in the middle, to the nearest 5 minutes; only when learned. */
+  typical?: number;
   /** Learned from your own entries, or the fixed time of day. */
   learned: boolean;
 }
@@ -48,8 +50,13 @@ export function learnUsual(times: { date: IsoDate; time: string | number | null 
   const hi = all[Math.ceil(0.9 * (all.length - 1))];
   // Never later than 10 pm, so it's asked before the day is over.
   const from = Math.min(Math.floor(lo / 30) * 30, 22 * 60);
-  return { from, to: Math.max(from, Math.ceil(hi / 30) * 30), learned: true };
+  // Kept before midnight, since it's filled in as a time on that same day.
+  const typical = Math.min(Math.round(all[Math.floor((all.length - 1) / 2)] / 5) * 5, DAY - 5);
+  return { from, to: Math.max(from, Math.ceil(hi / 30) * 30), typical, learned: true };
 }
+
+/** "09:05", as times are kept in the sheet. */
+export const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
 /** "9 am", "8:30 pm", "midnight". */
 export function clock(min: number): string {
