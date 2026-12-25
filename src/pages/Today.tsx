@@ -1,5 +1,5 @@
 import { useApp } from '../state';
-import { addDays, formatWithDay, todayIso } from '../data/dates';
+import { addDays, formatWithDay, isIsoDate, todayIso, type IsoDate } from '../data/dates';
 import { fastSummary, foodSummary } from '../calc/summary';
 import { bpPage, overLabel } from '../calc/bp';
 import { rolling7, weightHeadline, weighIns } from '../calc/weight';
@@ -16,14 +16,48 @@ import { IconSettings } from '../ui/icons';
 import { GoalsCard } from './Goals';
 import { PlanTodayCard } from './Plan';
 import { BodySignalsCard, HeadsUpCard, LearnCard } from './TodayParts';
-import { TodoCard } from './TodoCard';
+import { DaySwitch, MissedYesterday, TodoCard, dayName } from './TodoCard';
 
 // Today, in one order every day: heads-up (only when needed), the plan, one
 // To do list, the fast; then how you're doing, tests and findings, your week.
 // On wide screens heads-up, to-dos and the fast sit in the side menu instead
 // (see RightNow), and the Log form sits on the right.
 
-export function TodayPage() {
+/** An earlier day from Today: the same list with its gaps, to fill in or put right. */
+function PastDay({ date }: { date: IsoDate }) {
+  const { model } = useApp();
+  return (
+    <div class="page">
+      <div>
+        <div class="muted small" style={{ fontWeight: 500 }}>{formatWithDay(date)} · <a href={`#/day/${date}`}>See the whole day ›</a></div>
+        <h1>{dayName(date)}</h1>
+      </div>
+      <DaySwitch date={date} />
+      <StatusBar />
+      {model && (
+        <div class="today">
+          <div class="stack" style={{ gap: '14px' }}>
+            <TodoCard key={date} model={model} date={date} />
+            <a class="card between phone-log" href={`#/track/${date}`} style={{ color: 'inherit' }}>
+              <span><b>Meal note, fasting and life events</b><br /><span class="small muted">In Track, for this day</span></span>
+              <span aria-hidden="true">›</span>
+            </a>
+          </div>
+          <aside class="side" aria-label={`Log ${formatWithDay(date)}`}>
+            <h2 style={{ margin: '0 0 10px' }}>Log, {formatWithDay(date)}</h2>
+            <LogForm key={date} date={date} compact />
+          </aside>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function TodayPage({ date }: { date?: string }) {
+  return date && isIsoDate(date) && date < todayIso() ? <PastDay date={date} /> : <TodayNow />;
+}
+
+function TodayNow() {
   const { model } = useApp();
   const today = todayIso();
 
@@ -71,12 +105,13 @@ export function TodayPage() {
         </div>
         <a class="btn quiet phone-only" href="#/setup" aria-label="Settings"><IconSettings /></a>
       </div>
+      <DaySwitch date={today} />
       <StatusBar />
       <div class="today">
         <div class="stack" style={{ gap: '14px' }}>
           <div class="phone-now"><HeadsUpCard model={model} /></div>
           <PlanTodayCard model={model} />
-          <div class="phone-now"><TodoCard model={model} /></div>
+          <div class="phone-now stack" style={{ gap: '14px' }}><MissedYesterday model={model} /><TodoCard model={model} /></div>
           <div class="phone-now"><FastTodayCard model={model} note={fast.count ? `7-day average ${fmt(fast.avg, 1, 'h')} · ${fast.hitGoal} of ${fast.count} hit ${s.fastGoalHours} h` : undefined} /></div>
 
           <div class="section-label" style={{ marginTop: '6px' }}>How you're doing</div>

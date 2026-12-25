@@ -106,7 +106,7 @@ export function DayPage({ date: raw }: { date?: string }) {
           {!v.hasData && <div class="card muted">Nothing recorded for this day.</div>}
 
           <div class="card">
-            <div class="card-title"><h2>The day</h2><a class="small" href={`#/track/${date}`}>Change in Track ›</a></div>
+            <div class="card-title"><h2>The day</h2><a class="small" href={`#/today/${date}`}>Fill in or change ›</a></div>
             <Timeline lanes={v.lanes} isToday={date === today} />
             {untimed.length > 0 && (
               <div class="small" style={{ marginTop: '8px' }}>

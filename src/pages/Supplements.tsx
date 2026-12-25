@@ -36,17 +36,18 @@ export function currentBottle(model: Model, it: SuppItem): Bottle | null {
   return lastOf(main) ?? main[0] ?? lastOf(open) ?? open[0];
 }
 
-export function useTicks() {
+/** Ticks for one day: today with the time now, unless a day and time are given. */
+export function useTicks(day?: IsoDate) {
   const { model, supp, toast } = useApp();
-  const today = todayIso();
+  const today = day ?? todayIso();
   const run = async (f: () => Promise<void>) => {
     try { await f(); } catch (e) { toast(e instanceof Error ? e.message : String(e)); }
   };
   const takesFor = (it: SuppItem) => (model?.supps.log ?? []).filter((t) => t.date === today && keyOf(t.name) === it.key);
   const xOn = (it: SuppItem) => !!(it.column && model?.byDate.get(today)?.supps[it.column.name]);
-  const take = (it: SuppItem, slot: Slot, amount: number | null, unit: string) => run(async () => {
+  const take = (it: SuppItem, slot: Slot, amount: number | null, unit: string, time = nowHm()) => run(async () => {
     const t: Omit<SuppTake, 'row'> = {
-      date: today, time: nowHm(), name: it.name, amount, unit,
+      date: today, time, name: it.name, amount, unit,
       pills: it.pill && amount != null ? Math.round((amount / it.pill) * 100) / 100 : null,
       slot: SLOT_LABEL[slot], vsPlan: vsPlan(amount, unit, it.range), source: 'App', note: '',
     };
@@ -60,12 +61,12 @@ export function useTicks() {
    * this slot's earlier take of the same bottle, or of another bottle that is
    * only for this supplement; takes from mixed bottles stay and add up.
    */
-  const takeBottle = (it: SuppItem, slot: Slot, b: Bottle, n: number) => run(async () => {
+  const takeBottle = (it: SuppItem, slot: Slot, b: Bottle, n: number, time = nowHm()) => run(async () => {
     const label = SLOT_LABEL[slot];
     const takes: Omit<SuppTake, 'row'>[] = splitTake(b, n, (name) => find(name)?.unit ?? '').map((p) => {
       const item = find(p.name);
       return {
-        date: today, time: nowHm(), name: keyOf(p.name) === it.key ? it.name : item?.name ?? p.name, amount: p.amount, unit: p.unit,
+        date: today, time, name: keyOf(p.name) === it.key ? it.name : item?.name ?? p.name, amount: p.amount, unit: p.unit,
         pills: n, slot: label, vsPlan: item ? vsPlan(p.amount, p.unit, item.range) : '', source: 'App', note: '', bottle: b.name,
       };
     });
@@ -75,9 +76,9 @@ export function useTicks() {
     await supp({ kind: 'takes', date: today, slot: label, clear: [it.name], bottles: [...new Set([b.name, ...swap])], takes }, xs);
   });
   /** Your usual: from the current bottle when there is one, else the usual amount. */
-  const takeUsual = (it: SuppItem, slot: Slot) => {
+  const takeUsual = (it: SuppItem, slot: Slot, time?: string) => {
     const b = model ? currentBottle(model, it) : null;
-    return b ? takeBottle(it, slot, b, b.usual) : take(it, slot, it.usual, it.unit);
+    return b ? takeBottle(it, slot, b, b.usual, time) : take(it, slot, it.usual, it.unit, time);
   };
   const untake = (it: SuppItem, slot: Slot | null) => run(async () => {
     const label = slot ? SLOT_LABEL[slot] : '';
@@ -101,13 +102,13 @@ export function useTicks() {
     await supp({ kind: 'untake', date: today, name: it.name, slot: others.length ? label : '' }, it.column && xOn(it) && !others.length ? { column: it.column.name, on: false } : undefined);
   });
   /** Take all of these, each in its own slot: a bottle that counts for several supplements ticks them together, so they aren't ticked twice. */
-  const takeAll = (rows: TodayRow[]) => {
+  const takeAll = (rows: TodayRow[], timeOf?: (r: TodayRow) => string) => {
     const done = new Set<string>();
     for (const r of rows) {
       if (done.has(r.item.key)) continue;
       const b = model ? currentBottle(model, r.item) : null;
       for (const n of b ? forNames(b) : []) done.add(keyOf(n));
-      void takeUsual(r.item, r.slot);
+      void takeUsual(r.item, r.slot, timeOf?.(r));
     }
   };
   return { take, takeBottle, takeUsual, takeAll, untake };
@@ -190,9 +191,11 @@ export function SuppTodayCard({ model }: { model: Model }) {
 const SLOT_WORD: Record<Slot, string> = { am: 'AM', lunch: 'Lunch', bed: 'Bed', fasting: 'Fasting', any: '' };
 
 /** An extra dose of anything, at any time of day; optionally made part of your usual. */
-export function ExtraDose({ model, slot: slot0, onDone }: { model: Model; slot: Slot; onDone: () => void }) {
+export function ExtraDose({ model, slot: slot0, date, onDone }: { model: Model; slot: Slot; date?: IsoDate; onDone: () => void }) {
   const { saveSuppSettings, toast } = useApp();
-  const { take } = useTicks();
+  const { take } = useTicks(date);
+  // On an earlier day the time now means nothing, so it's asked.
+  const [time, setTime] = useState('12:00');
   const items = model.supps.items.filter((i) => i.status !== 'paused' && !(i.viaBottle && i.status !== 'taking'));
   const [key, setKey] = useState(items[0]?.key ?? '');
   const it = items.find((i) => i.key === key) ?? null;
@@ -207,7 +210,7 @@ export function ExtraDose({ model, slot: slot0, onDone }: { model: Model; slot: 
   const save = async () => {
     setBusy(true);
     try {
-      await take(it, slot, amount, it.unit);
+      await take(it, slot, amount, it.unit, date ? time : undefined);
       if (usual && !already) {
         const slots = [...it.slots.filter((x) => x !== 'any'), slot];
         const timing = SLOT_ORDER.filter((x) => slots.includes(x)).map((x) => SLOT_WORD[x]).filter(Boolean).join(', ') + (it.withFood ? ', with food' : '');
@@ -233,13 +236,14 @@ export function ExtraDose({ model, slot: slot0, onDone }: { model: Model; slot: 
       <div class="chips" role="group" aria-label="When">
         {(['am', 'lunch', 'bed'] as Slot[]).map((x) => <button key={x} type="button" class="chip" aria-pressed={slot === x ? 'true' : 'false'} onClick={() => setSlot(x)}>{SLOT_LABEL[x]}</button>)}
       </div>
+      {date && <label class="field">Time<input type="time" value={time} onInput={(e) => setTime((e.target as HTMLInputElement).value)} /></label>}
       {!already && (
         <label class="row small" style={{ gap: '8px', alignItems: 'flex-start' }}>
           <input type="checkbox" checked={usual} onChange={(e) => setUsual((e.target as HTMLInputElement).checked)} />
           <span>Make it my usual: also at {SLOT_LABEL[slot].toLowerCase()} every day</span>
         </label>
       )}
-      <button class="btn primary" type="button" disabled={busy || !amount} onClick={save}>{busy ? 'Saving…' : 'Save extra dose'}</button>
+      <button class="btn primary" type="button" disabled={busy || !amount || !time} onClick={save}>{busy ? 'Saving…' : 'Save extra dose'}</button>
       <div class="small muted">Saved as its own row in the Supplement log with the time of day. Tracking keeps one x for the day.</div>
     </div>
   );
@@ -284,9 +288,11 @@ function SuppRow({ model, r, onToggle, onEdit }: { model: Model; r: TodayRow; on
   }
 }
 
-export function AmountSheet({ model, row, onClose }: { model: Model; row: TodayRow; onClose: () => void }) {
+export function AmountSheet({ model, row, date, onClose }: { model: Model; row: TodayRow; date?: IsoDate; onClose: () => void }) {
   const { saveSuppSettings, toast } = useApp();
-  const { take, takeBottle, untake } = useTicks();
+  const { take, takeBottle, untake } = useTicks(date);
+  // Changing an earlier day keeps its time; with none known it's left blank.
+  const time = date ? row.take?.time ?? '' : undefined;
   const it = row.item;
   const all = bottlesFor(model.supps.bottles, it.name);
   const usedName = row.take?.bottle ?? '';
@@ -312,8 +318,8 @@ export function AmountSheet({ model, row, onClose }: { model: Model; row: TodayR
   const planLine = check === 'Above' ? `Above the plan (${it.plan?.dose}). It's saved as you took it.` : check === 'Below' ? `Below the plan (${it.plan?.dose}).` : check === 'Within' ? `${planText} Within the plan.` : planText;
   const save = async () => {
     onClose();
-    if (b) { await takeBottle(it, row.slot, b, count); return; }
-    await take(it, row.slot, amount, unit);
+    if (b) { await takeBottle(it, row.slot, b, count, time); return; }
+    await take(it, row.slot, amount, unit, time);
     if (makeUsual) {
       try { await saveSuppSettings([{ name: it.name, usual: amount, unit }]); toast(`${it.name}: usual amount now ${fmtAmount(amount, unit)}`); } catch (e) { toast(e instanceof Error ? e.message : String(e)); }
     }

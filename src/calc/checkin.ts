@@ -10,7 +10,10 @@ export interface Answers {
   note?: string;
 }
 
-/** The day's check-in with new answers for one part put in; everything else stays as it was. */
+/**
+ * The day's check-in with new answers for one part put in; everything else stays
+ * as it was. `hm` is when: '' for a day that's over, so no wrong time is learned.
+ */
 export function withAnswers(saved: CheckIn | undefined, date: IsoDate, part: Part, a: Answers, hm: string): Omit<CheckIn, 'row'> {
   const values: Record<string, number> = { ...(saved?.values ?? {}) };
   for (const [k, v] of Object.entries(a.values ?? {})) {
