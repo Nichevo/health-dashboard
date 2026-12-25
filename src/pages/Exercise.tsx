@@ -136,9 +136,9 @@ function Session({ model }: { model: Model }) {
         {cfgs.map((c) => {
           const lv = model.exercise.levels.get(c.key);
           const v = vals[c.key] ?? 0;
-          const step = c.unit === 'min' ? 0.25 : 1;
-          const hit = lv != null && v >= lv.level;
           const info = moveInfo(c.key);
+          const step = info?.tap ?? (c.unit === 'min' ? 0.25 : 1);
+          const hit = lv != null && v >= lv.level;
           return (
             <div key={c.key} class="ex-row">
               <div class="ex-row-top">
@@ -160,7 +160,7 @@ function Session({ model }: { model: Model }) {
                   {c.weights.map((w) => <button key={w} type="button" class="chip" aria-pressed={kgs[c.key] === w ? 'true' : 'false'} onClick={() => setKgEdits({ ...kgEdits, [c.key]: w })}>{w} kg</button>)}
                   <a class="chip ex-kg-add" href={`#/exercise/level/${c.key}`} aria-label={`Add a weight for ${c.name}`}>+</a>
                 </div>
-              ) : !info?.timed && (
+              ) : c.unit === 'reps' && (
                 <a class="small ex-kg-link" href={`#/exercise/level/${c.key}`}>+ Use a weight</a>
               )}
             </div>
@@ -630,7 +630,7 @@ function MapPage({ model }: { model: Model }) {
         </div>
         {none.length > 0 && <div class="small muted" style={{ marginTop: '6px' }}>Not worked: {none.map((m) => MUSCLES[m].toLowerCase()).join(', ')}.</div>}
       </div>
-      <Card title="Fill the gaps" note="Moves for dumbbells and the floor. Adding one gives it a level that starts low; it logs in the Exercise log tab.">
+      <Card title="Fill the gaps" note="Moves for dumbbells, the floor and a walk. Adding one gives it a level that starts low; it logs in the Exercise log tab.">
         {!gaps.length && <div class="small muted">Nothing missing in this range.</div>}
         {gaps.slice(0, 6).map((g) => {
           const m = moveInfo(g.key)!;

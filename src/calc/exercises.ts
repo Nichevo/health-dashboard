@@ -46,6 +46,10 @@ export interface MoveInfo {
   max: number;
   /** Lowest level. */
   min: number;
+  /** The amount that is one session of training load, when that isn't your level. */
+  session?: number;
+  /** How much − and + change the amount (default 1 rep or 0.25 min). */
+  tap?: number;
 }
 
 export const MOVES: MoveInfo[] = [
@@ -226,6 +230,15 @@ export const MOVES: MoveInfo[] = [
     watch: ['Hips higher than the knees (too easy) or knees past the toes.'],
     easier: 'Sit less deep.', harder: 'Hold a dumbbell on the thighs.',
     step: 0.25, max: 3, min: 0.5,
+  },
+  {
+    // Normal walking hardly makes legs stronger; 5 x 3 fast minutes on 4+ days a week did
+    // (Nemoto 2007, Mayo Clin Proc). Counting that as one session is our own choice.
+    key: 'fastwalk', name: 'Fast-interval walk', area: 'Legs', muscles: ['quads', 'hamstrings', 'glutes', 'calves'], works: 'Front and back of thighs, glutes, calves', unit: 'min',
+    cues: ['Walk 3 minutes fast, then 3 minutes easy. Do that 5 times.', 'Fast means too out of breath to talk in full sentences.', 'Take quick, long steps and swing your arms.', 'Log only the fast minutes: 5 times 3 is 15.'],
+    watch: ['Logging the whole walk instead of the fast part.', 'A fast part that still feels comfortable: speed up or find a hill.'],
+    easier: 'Fewer fast parts, or 1 to 2 minutes each.', harder: 'More fast parts, or do them uphill.',
+    step: 3, max: 30, min: 15, session: 15, tap: 3,
   },
 ];
 

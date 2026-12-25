@@ -3,6 +3,8 @@
 // amount you did over your level for it now (with a weight, reps times kg over
 // the level's reps times kg). A move counts in full for the group its main
 // muscle is in and by half for the groups it only helps with.
+// A move can set its own session size instead (15 fast minutes for the
+// fast-interval walk). Normal walking doesn't count: see exercises.ts.
 
 import { addDays, weekStart, type IsoDate } from '../data/dates';
 import type { ExerciseModel } from './exerciseModel';
@@ -40,7 +42,7 @@ export function dailyLoad(ex: Pick<ExerciseModel, 'amounts' | 'levels'>): Map<Is
     for (const [date, a] of ex.amounts.get(m.key) ?? []) {
       if (a.v <= 0) continue;
       // A day with no weight noted counts as the level's weight.
-      const work = (a.v / l.level) * (l.kg && a.kg ? a.kg / l.kg : 1);
+      const work = m.session ? a.v / m.session : (a.v / l.level) * (l.kg && a.kg ? a.kg / l.kg : 1);
       const day = out.get(date) ?? new Map<Group, number>();
       for (const [g, s] of shares) day.set(g, (day.get(g) ?? 0) + work * s);
       out.set(date, day);

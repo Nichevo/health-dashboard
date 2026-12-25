@@ -3,6 +3,7 @@ import { addDays } from '../src/data/dates';
 import { bodySignals } from '../src/calc/bodySignals';
 import { dailyLoad, groupLoads, groupShares, weeklyLoad } from '../src/calc/trainingLoad';
 import { backupRow, loginRows } from '../src/calc/status';
+import { walkMinutes } from '../src/calc/exerciseModel';
 import { MOVES } from '../src/calc/exercises';
 import type { OuraDay } from '../src/data/oura';
 
@@ -54,6 +55,11 @@ describe('training load', () => {
     const w = weeklyLoad(l, 'Chest', TODAY, 6);
     expect(w[w.length - 1].week).toBe('2033-06-13');
     expect(w.reduce((a, x) => a + x.v, 0)).toBe(6);
+  });
+  it('counts 15 fast walking minutes as a session for the legs whatever the level, and normal walking not at all', () => {
+    const e = ex({ fastwalk: [[0, 15], [2, 9]], walk: [[0, 60], [1, 30], [7, 60]] }, { fastwalk: [21, null], walk: [45, null] });
+    expect(groupLoads(dailyLoad(e), TODAY).find((x) => x.group === 'Legs')!.last7).toBeCloseTo(1.6);
+    expect(walkMinutes(e, addDays(TODAY, -6), TODAY)).toBe(90);
   });
 });
 

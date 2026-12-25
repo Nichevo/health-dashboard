@@ -9,7 +9,7 @@ export function MovePictures({ k, name }: { k: string; name: string }) {
   const ids = useMemo(() => [`mp${++uid}`, `mp${++uid}`], []);
   if (!pics) return null;
   const [a, b] = pics;
-  const labels = b.avoid ? ['Hold', `Avoid: ${b.avoid.toLowerCase()}`] : ['1 · Start', '2 · Finish'];
+  const labels = b.avoid ? ['Hold', `Avoid: ${b.avoid.toLowerCase()}`] : [a.caption ?? '1 · Start', b.caption ?? '2 · Finish'];
   return (
     <div class="move-pics">
       {[a, b].map((p, i) => (

@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'preact/hooks';
 import type { Model } from '../data/store';
-import { todayIso, weekStart } from '../data/dates';
+import { addDays, todayIso, weekStart } from '../data/dates';
 import { GROUPS, dailyLoad, groupLoads, weeklyLoad, type Group, type LoadWord } from '../calc/trainingLoad';
+import { walkMinutes } from '../calc/exerciseModel';
 import { SeriesChart } from '../ui/SeriesChart';
 import { fmt } from '../ui/format';
 import { Card, dayX, xDate } from './trends/common';
@@ -21,10 +22,12 @@ export function TrainingLoad({ model }: { model: Model }) {
   const rows = groupLoads(load, today);
   const top = Math.max(1, ...rows.map((r) => Math.max(r.last7, r.usual ?? 0)));
   const weeks = weeklyLoad(load, group, today);
+  const walk = walkMinutes(model.exercise, addDays(today, -6), today);
+  const hasFast = model.exercise.configs.some((c) => c.key === 'fastwalk');
   const monday = weekStart(today);
   return (
     <>
-      <Card title="Work per muscle group, last 7 days" note="1 session = your level done once. A move counts in full for its main muscle group and by half for the groups it helps with. The line on each bar is your average week over the 4 weeks before.">
+      <Card title="Work per muscle group, last 7 days" note="1 session = your level done once (15 fast minutes for the fast-interval walk). A move counts in full for its main muscle group and by half for the groups it helps with. The line on each bar is your average week over the 4 weeks before.">
         <div class="stack" style={{ gap: '12px' }}>
           {rows.map((r) => (
             <div key={r.group} class="load-row">
@@ -34,6 +37,11 @@ export function TrainingLoad({ model }: { model: Model }) {
                 {r.usual != null && <span class="load-usual" style={{ left: `${(r.usual / top) * 100}%` }} />}
               </div>
               <div class={`small ${r.word === 'more' ? 'warn-ink' : 'muted'}`}>{WORD[r.word]}</div>
+              {r.group === 'Legs' && walk > 0 && (
+                <div class="small muted" style={{ marginTop: '2px' }}>
+                  Plus {Math.round(walk)} min of walking, not counted: normal walking does little for leg strength. {hasFast ? '15 min of fast-interval walking is one session.' : <a href="#/exercise/move/fastwalk">Fast intervals count ›</a>}
+                </div>
+              )}
             </div>
           ))}
         </div>

@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'fast-walk',
+    date: '2026-12-26',
+    title: 'Fast walking counts towards Legs',
+    text: 'Add "Fast-interval walk" to your routine and log the fast minutes: 15 of them are one session for Legs. Normal walking now shows beside Legs, but isn\'t counted, because studies find it does little for leg strength.',
+    href: '#/exercise/move/fastwalk',
+    link: 'See the fast-interval walk',
+  },
+  {
     id: 'yesterday',
     date: '2026-12-26',
     title: 'Go back to yesterday from Today',
