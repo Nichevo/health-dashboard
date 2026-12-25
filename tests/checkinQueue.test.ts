@@ -59,6 +59,18 @@ describe('check-ins with no signal', () => {
     expect(await s.waitingCount()).toBe(0);
   });
 
+  it('leave the columns as they are in the sheet when this device has no copy of them', async () => {
+    const s = await import('../src/data/store');
+    rows = [['Date', 'Eczema', 'Note'], ['2020-01-01', '3', 'old']];
+    const m = model();
+    m.snapshot.checkinRows = [];
+    await s.queueCheckIn({ c: c({ mood: 4 }) });
+    await s.flushCheckIns('id', async () => m);
+    expect((rows[0] as string[]).slice(0, 3)).toEqual(['Date', 'Eczema', 'Note']);
+    expect(rows[1]).toEqual(['2020-01-01', '3', 'old']);
+    expect(cell('Mood')).toEqual(['4']);
+  });
+
   it('keep an answer the phone added meanwhile, and drop one you cleared here', async () => {
     const s = await import('../src/data/store');
     rows.push([D, '06:50', '4', '', '', '']);

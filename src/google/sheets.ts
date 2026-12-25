@@ -188,12 +188,20 @@ export async function batchUpdateValues(id: string, data: { range: string; value
   data.forEach((d, i) => { const now = responses?.[i]?.updatedData; if (now) noteEntered(d.range, d.values, now.values ?? []); });
 }
 
+/** "'Log'!A:K" as "'Log'!A:A". */
+const firstColumn = (range: string) => range.replace(/!([A-Z]+):[A-Z]+$/, '!$1:$1');
+
 /**
  * Appends rows after the last row with data; returns the A1 range written.
  * `insert` makes new rows for them. Without it they go in the empty rows below,
  * which leaves a table beside this one alone.
  */
 export async function append(id: string, range: string, values: unknown[][], insert = true): Promise<string> {
+  // Google puts new rows under the last block of cells it finds in the range, starting at
+  // that block's first column. After a blank row, an empty column splits a table into two
+  // blocks, and the rows would land too far to the right. Looking down only the first
+  // column, they always start there.
+  if (insert) range = firstColumn(range);
   const { updates } = await call<{ updates: Updated & { updatedRange: string } }>(
     `${BASE}/${encodeURIComponent(id)}/values/${encodeURIComponent(range)}:append?${q({ valueInputOption: 'USER_ENTERED', insertDataOption: insert ? 'INSERT_ROWS' : 'OVERWRITE', ...ANSWER, includeValuesInResponse: 'true' })}`,
     { method: 'POST', body: JSON.stringify({ values }) },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allergyDays, allergyLevel, byMonth, summarise } from '../src/calc/allergy';
+import { allergyDays, allergyLevel, byMonth, clearedByEvening, summarise } from '../src/calc/allergy';
 import { bodyHabits, skipFor, isBodySource } from '../src/calc/findings';
 import { measureCat } from '../src/calc/categories';
 import { addDays } from '../src/data/dates';
@@ -33,6 +33,19 @@ describe('allergy days', () => {
     expect(s.symptoms).toEqual([{ name: 'Sneezing', days: 2 }, { name: 'Itchy eyes', days: 1 }]);
     const months = byMonth(days, '2026-11-24', 2);
     expect(months).toEqual([{ month: '2026-10', allergy: 0, answered: 0 }, { month: '2026-11', allergy: 2, answered: 4 }]);
+  });
+});
+
+describe('allergy in the evening', () => {
+  it('counts the days it had cleared, only where both were answered', () => {
+    const days = [
+      ci('2026-12-01', { allergy_mid_morning: 2, allergy_evening: 0 }),
+      ci('2026-12-02', { allergy_mid_morning: 1, allergy_evening: 2 }),
+      ci('2026-12-03', { allergy_mid_morning: 1 }),
+      ci('2026-12-04', { allergy_mid_morning: 0, allergy_evening: 0 }),
+      ci('2026-11-01', { allergy_mid_morning: 3, allergy_evening: 0 }),
+    ];
+    expect(clearedByEvening(days, '2026-12-01', '2026-12-31')).toEqual({ days: 2, cleared: 1 });
   });
 });
 

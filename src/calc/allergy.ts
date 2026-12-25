@@ -23,6 +23,20 @@ export function allergyLevel(c: Pick<CheckIn, 'values'>): number | null {
   return out;
 }
 
+/** Days with symptoms earlier on and an evening answer, and how many of those were clear by then. */
+export function clearedByEvening(checkins: Pick<CheckIn, 'date' | 'values'>[], from: IsoDate, to: IsoDate): { days: number; cleared: number } {
+  let days = 0;
+  let cleared = 0;
+  for (const { date, values } of checkins) {
+    const evening = values.allergy_evening;
+    const earlier = Math.max(values.allergy ?? 0, values.allergy_mid_morning ?? 0, values.allergy_midday ?? 0);
+    if (date < from || date > to || evening == null || earlier < 1) continue;
+    days++;
+    if (evening === 0) cleared++;
+  }
+  return { days, cleared };
+}
+
 const isAnti = (name: string) => /antihist/i.test(name);
 
 /** Whether an antihistamine was ticked that day, in Tracking or the Supplement log. */

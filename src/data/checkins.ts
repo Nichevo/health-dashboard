@@ -157,10 +157,10 @@ export interface CheckWhen {
   tags: Part;
 }
 
-export const DEFAULT_WHEN = 'Sleep felt: wake up; Mood: wake up + evening; Headache: mid-morning; Allergy: mid-morning; Stool: midday; Day tags: evening; Everything else: evening';
+export const DEFAULT_WHEN = 'Sleep felt: wake up; Mood: wake up + evening; Headache: mid-morning; Allergy: mid-morning + evening; Stool: midday; Day tags: evening; Everything else: evening';
 
 /** Where an item goes when the when setting doesn't name it (one saved before the item existed). */
-const OWN_DEFAULT: Record<string, Part[]> = { allergy: ['mid_morning'] };
+const OWN_DEFAULT: Record<string, Part[]> = { allergy: ['mid_morning', 'evening'] };
 
 const partWord = (w: string): Part | null => {
   const t = w.trim().toLowerCase();

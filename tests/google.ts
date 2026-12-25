@@ -155,7 +155,20 @@ export function fakeGoogle(tabs: Record<string, unknown[][]>): Google {
         // New rows look like the one above them.
         for (let i = 1; last && i <= values.length; i++) for (let k = 0; k < columnsOf(name); k++) g.formats[cellAt(name, last + i, k)] = g.formats[cellAt(name, last, k)];
       }
-      const letter = range.match(/!([A-Z]+)/)![1];
+      // As the real one does: the rows go under the last block of cells in the range, from its first column.
+      let start = c0;
+      if (last && u.searchParams.get('insertDataOption') === 'INSERT_ROWS') {
+        let top = last;
+        const filled = (row: number, k: number) => { const v = rows[row]?.[k]; return v != null && v !== ''; };
+        const any = (row: number) => { for (let k = c0; k < Math.min(c1, columnsOf(name)); k++) if (filled(row, k)) return true; return false; };
+        while (top > 1 && any(top - 2)) top--;
+        const used = (k: number) => { for (let row = top - 1; row < last; row++) if (filled(row, k)) return true; return false; };
+        let k = Math.min(c1, columnsOf(name)) - 1;
+        while (k > c0 && !used(k)) k--;
+        while (k > c0 && used(k - 1)) k--;
+        start = k;
+      }
+      const letter = letters(start);
       write(`${quoted(name)}!${letter}${last + 1}`, values);
       g.sent.push([{ range: `${range} +`, values }]);
       const right = letters(num(letter) - 2 + Math.max(...values.map((v) => v.length)));
