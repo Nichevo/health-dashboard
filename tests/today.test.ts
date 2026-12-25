@@ -39,16 +39,16 @@ describe('learning when things are usually entered', () => {
 
   it('uses the fixed time until there are five days to go by', () => {
     expect(learnUsual(times(['12:00', '12:10', '12:20', '12:30']), today, 60)).toEqual({ from: 60, to: 60, learned: false });
-    expect(learnUsual(times(['12:00', '12:10', '12:20', '12:30', '12:40']), today, 60)).toEqual({ from: 720, to: 780, learned: true });
+    expect(learnUsual(times(['12:00', '12:10', '12:20', '12:30', '12:40']), today, 60)).toEqual({ from: 720, to: 780, typical: 740, learned: true });
   });
 
   it('leaves out a stray early or late day, and counts the first time each day', () => {
     const t = times(['05:00', ...Array(18).fill('09:10'), '23:00']);
-    expect(learnUsual([...t, { date: addDays(START, 3), time: '18:00' }], today, 0)).toEqual({ from: 540, to: 570, learned: true });
+    expect(learnUsual([...t, { date: addDays(START, 3), time: '18:00' }], today, 0)).toEqual({ from: 540, to: 570, typical: 550, learned: true });
   });
 
   it('counts just after midnight as late the evening before, and ignores today and older days', () => {
-    expect(learnUsual(times(Array(10).fill('00:20')), today, 0)).toEqual({ from: 1320, to: 1470, learned: true });
+    expect(learnUsual(times(Array(10).fill('00:20')), today, 0)).toEqual({ from: 1320, to: 1470, typical: 1435, learned: true });
     expect(learnUsual([{ date: today, time: '03:00' }, ...Array.from({ length: 9 }, (_, i) => ({ date: addDays(START, -1 - i), time: '03:00' }))], today, 7).learned).toBe(false);
   });
 
@@ -215,5 +215,43 @@ describe('Today: supplements', () => {
     const l = todayList(m, today, at(9));
     expect(row(l.entered, 'supps')?.items.map((i) => [i.name, i.value])).toEqual([['Alpha (morning)', '8 am']]);
     expect(names(row(l.later, 'supps'))).toEqual(['Alpha (bed)']);
+  });
+
+  it('looking back, asks for everything at once and offers the usual time', () => {
+    const list = [setting('Alpha'), setting('Beta', { timing: 'Bed' }), setting('Rare')];
+    const day = addDays(today, -1);
+    const log = [...daily('Alpha', '13:05'), ...daily('Beta', '21:40', 1, 'Bed'), ...daily('Rare', '08:00', 3)].filter((t) => t.date !== day);
+    const l = todayList(supps(list, log), day, at(24), {}, true);
+    const r = row(l.now, 'supps')!;
+    expect([names(r), names(row(l.some, 'supps')), l.later]).toEqual([['Alpha', 'Beta'], ['Rare'], []]);
+    expect(r.items.map((i) => i.usual.typical)).toEqual([at(13, 5), at(21, 40)]);
+    expect(r.note).toBe('');
+  });
+});
+
+describe('Today: an earlier day', () => {
+  const day = addDays(START, 19);
+  const answers = (i: number) => ({ mood: 3, sleep_felt: 4, ...(i % 5 ? {} : { libido_evening: 2 }), energy_evening: 3 });
+  const m = () => {
+    const x = model(21, () => false);
+    x.checkins = Array.from({ length: 19 }, (_, i) => ({ date: addDays(START, i), time: '07:00', eveTime: '21:00', values: answers(i), tags: [], note: '', row: i + 2 }));
+    return x;
+  };
+
+  it('counts only what you usually answer, and folds the questions you mostly skip', () => {
+    const l = todayList(m(), day, at(24), {}, true);
+    expect(names(row(l.now, 'checkin-evening')).filter((n) => n !== 'Day tags' && n !== 'Note')).toEqual(['Energy']);
+    expect(names(row(l.some, 'checkin-evening'))).toContain('Libido');
+    expect(l.toEnter).toBe(3);
+  });
+
+  it('leaves out what is only about now: bed, the review and late feeds', () => {
+    const ks = keys(all(todayList(m(), day, at(24), {}, true)));
+    expect(ks.filter((k) => k === 'bed' || k === 'review' || k.startsWith('status-'))).toEqual([]);
+  });
+
+  it('keeps no time for an answer added afterwards, so no wrong time is learned', () => {
+    const c = withAnswers(undefined, day, 'evening', { values: { energy: 4 } }, '');
+    expect(c).toEqual({ date: day, time: '', values: { energy_evening: 4 }, tags: [], symptoms: [], note: '' });
   });
 });

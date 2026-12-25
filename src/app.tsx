@@ -62,7 +62,7 @@ function Router() {
   else if (section === 'reviews') page = <ReviewsPage kind={rest[0]} />;
   else if (section === 'trends') page = <TrendsPage topic={rest[0] || 'weight'} />;
   else if (section === 'tests') page = <TestsPage sub={rest[0]} />;
-  else page = <TodayPage />;
+  else page = <TodayPage date={section === 'today' ? rest[0] : undefined} />;
   return (
     <div class="shell">
       {!needsSetup && <Nav route={route} />}

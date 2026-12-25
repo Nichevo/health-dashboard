@@ -43,7 +43,7 @@ function startSize(name: string, buttons: { name: string; ml: number }[]): numbe
   return sizes.find((x) => x.ml === tap)?.ml ?? sizes[start].ml;
 }
 
-function DrinkForm({ model, start, onDone, title }: { model: Model; start?: Drink; onDone: () => void; title: string }) {
+export function DrinkForm({ model, start, date, onDone, title }: { model: Model; start?: Drink; date?: string; onDone: () => void; title: string }) {
   const { drink, saveSettings, toast } = useApp();
   const rules = model.settings.drinks;
   const mine = yourDrinks(model);
@@ -66,7 +66,7 @@ function DrinkForm({ model, start, onDone, title }: { model: Model; start?: Drin
   };
   const suggestions = custom.trim() ? suggestDrinks(custom, mine) : [];
   const { sizes } = sizesFor(name);
-  const [time, setTime] = useState(start?.time ?? nowTime());
+  const [time, setTime] = useState(start?.time ?? (date ? '12:00' : nowTime()));
   const [keep, setKeep] = useState(false);
   const [busy, setBusy] = useState(false);
   const real = name.trim().replace(/^./, (c) => c.toUpperCase());
@@ -79,7 +79,7 @@ function DrinkForm({ model, start, onDone, title }: { model: Model; start?: Drin
     if (!okVol || !/^\d{1,2}:\d{2}$/.test(time)) return toast('Check the size and time.');
     setBusy(true);
     try {
-      const d: NewDrink = { date: start?.date ?? todayIso(), time: time.padStart(5, '0'), name: real, ml: Math.round(vol) };
+      const d: NewDrink = { date: start?.date ?? date ?? todayIso(), time: time.padStart(5, '0'), name: real, ml: Math.round(vol) };
       await drink(start ? { kind: 'edit', old: asNew(start), drink: d } : { kind: 'add', drink: d });
       if (keep && !rules.buttons.some((b) => keyOf(b.name) === keyOf(real) && b.ml === d.ml)) {
         const list = [...rules.buttons.map((b) => `${b.name} ${b.ml}`), `${real} ${d.ml}`].slice(-6);
@@ -131,7 +131,7 @@ function DrinkForm({ model, start, onDone, title }: { model: Model; start?: Drin
       <div class="stack" style={{ gap: '6px' }}>
         <div class="section-label">When</div>
         <div class="chips">
-          {!start && when.map(([label, m]) => <button key={label} type="button" class="chip" aria-pressed={time === nowTime(m) ? 'true' : 'false'} onClick={() => setTime(nowTime(m))}>{label}</button>)}
+          {!start && !date && when.map(([label, m]) => <button key={label} type="button" class="chip" aria-pressed={time === nowTime(m) ? 'true' : 'false'} onClick={() => setTime(nowTime(m))}>{label}</button>)}
           <input type="time" aria-label="Time" value={time} onInput={(e) => setTime((e.target as HTMLInputElement).value)} style={{ minHeight: '40px' }} />
         </div>
       </div>

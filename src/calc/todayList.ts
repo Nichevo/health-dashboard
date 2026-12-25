@@ -89,9 +89,11 @@ function shareOf(days: IsoDate[], active: IsoDate[], first: IsoDate | undefined)
 
 /**
  * `now` is minutes after midnight. `justSaved` holds numbers saved a moment
- * ago (by field or move) until the fresh copy of the sheet is in.
+ * ago (by field or move) until the fresh copy of the sheet is in. With `past`
+ * it's the list of a day that's over: every gap is open at once, except what
+ * you only enter some days.
  */
-export function todayList(model: Model, today: IsoDate, now: number, justSaved: Record<string, number | null> = {}): TodayList {
+export function todayList(model: Model, today: IsoDate, now: number, justSaved: Record<string, number | null> = {}, past = false): TodayList {
   const s = { ...model.settings, ...activityTargets(model.exercise, model.settings) };
   const f = model.cols.fields;
   const day = model.byDate.get(today);
@@ -103,7 +105,7 @@ export function todayList(model: Model, today: IsoDate, now: number, justSaved: 
   const since = addDays(today, -LEARN_DAYS);
   // With less than a week to go by, nothing is put under "some days" yet.
   const canTell = active.length >= 7;
-  const when = (u: Usual, someDays = false): Bucket => (someDays ? 'some' : u.from <= now ? 'now' : 'later');
+  const when = (u: Usual, someDays = false): Bucket => (someDays ? 'some' : past || u.from <= now ? 'now' : 'later');
   const out: TodayList = { now: [], entered: [], later: [], some: [], toEnter: 0 };
 
   // A row can show in more than one place: what's open now with what's entered,
@@ -121,7 +123,7 @@ export function todayList(model: Model, today: IsoDate, now: number, justSaved: 
     const nowOpen = open('now');
     if (count(nowOpen)) {
       const u = span(nowOpen);
-      out.now.push({ key, title, part, items: here, from: u.from, note: got.length ? `${count(got)} of ${count(got) + count(nowOpen)} entered` : usualText(u) });
+      out.now.push({ key, title, part, items: here, from: u.from, note: got.length ? `${count(got)} of ${count(got) + count(nowOpen)} entered` : past ? '' : usualText(u) });
       out.toEnter += count(nowOpen);
     } else if (got.length) {
       // Tags and the note stay within reach once the questions are answered.
@@ -135,7 +137,7 @@ export function todayList(model: Model, today: IsoDate, now: number, justSaved: 
     }
   };
   const link = (key: string, title: string, l: NonNullable<ListRow['link']>) =>
-    (l.done ? out.entered : out.now).push({ key, title, note: '', items: [], link: l, from: 0 });
+    (l.done || past ? out.entered : out.now).push({ key, title, note: '', items: [], link: l, from: 0 });
 
   // Check-ins, question by question. They're always asked, since you chose them in Settings.
   const ci = model.checkins.find((c) => c.date === today);
@@ -145,10 +147,13 @@ export function todayList(model: Model, today: IsoDate, now: number, justSaved: 
     const qs = itemsFor(asked, cw, part);
     const usual = learnUsual(model.checkins.filter((c) => qs.some((q) => c.values[partKey(q.key, part)] != null)).map((c) => ({ date: c.date, time: timeOf(c, part) })), today, PART_FROM[part] * 60);
     const bucket = when(usual);
+    // Looking back, a question you mostly skip isn't something you missed.
+    const skipped = (key: string) => past && canTell && shareOf(model.checkins.filter((c) => c.date >= since && c.date < today && c.values[partKey(key, part)] != null).map((c) => c.date), active, undefined) < SOME_SHARE;
     const items: ListItem[] = qs.map((check) => {
       const answer = ci?.values[partKey(check.key, part)] ?? null;
       const symptoms = check.key === 'allergy' && (answer ?? 0) > 0 && ci?.symptoms?.length ? ` (${ci.symptoms.join(', ').toLowerCase()})` : '';
-      return { id: `${part}:${check.key}`, name: plain(check.label), kind: 'question', part, check, answer, value: answer == null ? null : `${answerText(check, answer)}${symptoms}`, bucket, usual };
+      const rare = skipped(check.key);
+      return { id: `${part}:${check.key}`, name: plain(check.label), kind: 'question', part, check, answer, value: answer == null ? null : `${answerText(check, answer)}${symptoms}`, bucket: rare ? 'some' : bucket, usual };
     });
     if (cw.tags === part) {
       // With no question of its own in this part, the tags are what's asked.
@@ -175,7 +180,7 @@ export function todayList(model: Model, today: IsoDate, now: number, justSaved: 
   measure('ketosis', 'Ketosis', '', 0, false);
   measure('ketosisPpm', 'Ketosis ppm', '', 0, false);
   if (f.bpAmSys) {
-    const sch = bpPage(model.days, today, { limits: { sys: s.bpLimitSys, dia: s.bpLimitDia }, morningsPerWeek: s.bpMorningsPerWeek, schedule: s.bpSchedule }).schedule;
+    const sch = bpPage(past ? model.days.filter((d) => d.date <= today) : model.days, today, { limits: { sys: s.bpLimitSys, dia: s.bpLimitDia }, morningsPerWeek: s.bpMorningsPerWeek, schedule: s.bpSchedule }).schedule;
     const nums = ['bpAmSys', 'bpAmDia', 'bpAmPulse'].map(numberOf);
     if (nums[0] != null || sch.dueToday) {
       measures.push({ id: 'bp', name: 'Blood pressure', kind: 'bp', nums, value: nums[0] == null ? null : `${nums[0]}${nums[1] == null ? '' : `/${nums[1]}`}`, hint: sch.target ? `${sch.mornings} of ${sch.target} this week` : undefined, bucket: when(FIRST_THING), usual: FIRST_THING });
@@ -193,16 +198,17 @@ export function todayList(model: Model, today: IsoDate, now: number, justSaved: 
   if (strength.length) {
     const days = new Set<IsoDate>();
     for (const x of strength) for (const [d, a] of model.exercise.amounts.get(x.key) ?? []) if (a.v > 0 && d >= since && d < today) days.add(d);
-    const some = canTell && shareOf([...days], active, undefined) < SOME_SHARE;
+    // A day without strength is a day off, not a gap; its target that day isn't known either.
+    const some = past || (canTell && shareOf([...days], active, undefined) < SOME_SHARE);
     const usual: Usual = { from: 11 * 60, to: 11 * 60, learned: false };
     const u = (x: { unit: string }) => (x.unit && x.unit !== 'reps' ? ` ${x.unit}` : '');
     add('strength', 'Strength', strength.map((x) => ({
       id: x.key, name: x.label, kind: 'reps' as const, move: x.key, unit: x.unit, number: x.actual,
-      value: x.actual ? `${x.actual} of ${x.target}${u(x)}` : null, hint: `${x.target}${u(x)}`, bucket: when(usual, some), usual,
+      value: !x.actual ? null : past ? `${x.actual}${u(x)}` : `${x.actual} of ${x.target}${u(x)}`, hint: past ? undefined : `${x.target}${u(x)}`, bucket: when(usual, some), usual,
     })));
   }
 
-  const nightTime = now >= 20 * 60;
+  const nightTime = !past && now >= 20 * 60;
   // Late in the evening the evening's questions come first; before that, the day in order.
   out.now.sort((a, b) => (nightTime ? b.from - a.from : a.from - b.from));
   out.later.sort((a, b) => a.from - b.from);
@@ -214,7 +220,7 @@ export function todayList(model: Model, today: IsoDate, now: number, justSaved: 
     const behind = Math.round(paceShare(now) * dd.goal - dd.total);
     const pace = dd.total >= dd.goal ? 'goal reached' : behind > 150 ? `about ${behind} ml behind` : 'on pace';
     const caf = dd.caffeine > 0 ? ` · caffeine ${Math.round(dd.caffeine / 10) * 10} mg` : '';
-    link('drinks', `Drinks ${L(dd.total)} of ${L(dd.goal)}`, { kind: 'drinks', href: '#/track', detail: coffeeNudge(model, now) ?? `${pace}${caf}`, done: dd.total >= dd.goal });
+    link('drinks', `Drinks ${L(dd.total)} of ${L(dd.goal)}`, { kind: 'drinks', href: past ? '#/trends/drinks' : '#/track', detail: past ? caf.replace(' · ', '') : coffeeNudge(model, now) ?? `${pace}${caf}`, done: dd.total >= dd.goal });
   }
 
   if (model.oura.days.length) {
@@ -225,6 +231,9 @@ export function todayList(model: Model, today: IsoDate, now: number, justSaved: 
       detail: `Steps ${steps != null ? steps.toLocaleString('en-NZ') : '–'} of ${s.stepsTarget.toLocaleString('en-NZ')} · from Oura`,
     });
   }
+
+  // The rest is about now, not about a day.
+  if (past) return out;
 
   // Feeds that need you. Tests and retests stay off this list: it is for daily
   // data only. They live in Tests and findings on Today and on Insights.

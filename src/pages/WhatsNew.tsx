@@ -18,6 +18,14 @@ export const NEW_THINGS: NewThing[] = [
     link: 'See the fast-interval walk',
   },
   {
+    id: 'yesterday',
+    date: '2026-12-26',
+    title: 'Go back to yesterday from Today',
+    text: 'A switch at the top of Today opens yesterday, and the arrows go further back. You get the same list with that day\'s values and gaps, to fill in or put right. When yesterday has gaps, a line on Today says how many.',
+    href: '#/today',
+    link: 'Open Today',
+  },
+  {
     id: 'todo-learns',
     date: '2026-12-26',
     title: 'To do today shows your values and learns your times',
