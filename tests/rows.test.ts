@@ -220,7 +220,7 @@ describe('adding a row', () => {
     expect(c.rowsOverlay(await c.allChanges(), 'Drinks', 0).added).toEqual([{ id: made.id, nth: 0, row: 0, was: row }]);
     const [done] = await c.sendCells(ID);
     expect(done).toMatchObject({ state: 'saved', rows: [{ row: 6 }] });
-    expect(g.sent[0]).toEqual([{ range: "'Drinks'!A:E +", values: [['2026-03-03', '09:00', 'Tea', 200, null]] }]);
+    expect(g.sent[0]).toEqual([{ range: "'Drinks'!A:A +", values: [['2026-03-03', '09:00', 'Tea', 200, null]] }]);
     await c.addChange(c.undoOf(done));
     await c.sendCells(ID);
     expect(drinks[5].join('')).toBe('');

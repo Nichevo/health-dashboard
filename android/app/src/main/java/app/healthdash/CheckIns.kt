@@ -29,7 +29,7 @@ object CheckIns {
         Item("allergy", "Allergy", 0, 3, "None", "Bad"),
     )
 
-    const val DEFAULT_WHEN = "Sleep felt: wake up; Mood: wake up + evening; Headache: mid-morning; Allergy: mid-morning; Stool: midday; Day tags: evening; Everything else: evening"
+    const val DEFAULT_WHEN = "Sleep felt: wake up; Mood: wake up + evening; Headache: mid-morning; Allergy: mid-morning + evening; Stool: midday; Day tags: evening; Everything else: evening"
 
     fun slug(s: String) = s.lowercase().replace(Regex("""\(.*?\)"""), "").trim().replace(Regex("[^a-z0-9]+"), "_").trim('_')
 
@@ -42,6 +42,8 @@ object CheckIns {
             if (k.isEmpty() || out.any { it.key == k }) continue
             out.add(ITEMS.firstOrNull { it.key == k || slug(it.label) == k } ?: Item(k, n, 1, 5, "Low", "High"))
         }
+        // Asked even when the list was saved before it existed, as in the web app; "Allergy: off" stops it.
+        if (out.none { it.key == "allergy" }) out.add(ITEMS.first { it.key == "allergy" })
         return out
     }
 
@@ -75,6 +77,10 @@ object CheckIns {
             val i = part.indexOf(':')
             if (i < 0) continue
             val name = part.substring(0, i).trim().lowercase()
+            if (Regex("^(off|never|no|none)$").matches(part.substring(i + 1).trim().lowercase())) {
+                items[slug(name)] = listOf()
+                continue
+            }
             val parts = part.substring(i + 1).split(Regex("""\+|,|&|\band\b""")).mapNotNull { partWord(it) }.distinct().sortedBy { PARTS.indexOf(it) }
             if (parts.isEmpty()) continue
             when {
@@ -83,6 +89,8 @@ object CheckIns {
                 else -> items[slug(name)] = parts
             }
         }
+        // A setting saved before allergy existed doesn't name it.
+        items.getOrPut("allergy") { listOf("mid_morning", "evening") }
         return When(items, rest)
     }
 

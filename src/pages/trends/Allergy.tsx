@@ -2,11 +2,11 @@ import { useApp } from '../../state';
 import { addDays, todayIso } from '../../data/dates';
 import { Tile } from '../../ui/Tile';
 import { monthYear, shortDate } from '../../ui/format';
-import { ALLERGY_WORDS, allergyDays, byMonth, summarise } from '../../calc/allergy';
+import { ALLERGY_WORDS, allergyDays, byMonth, clearedByEvening, summarise } from '../../calc/allergy';
 import { Card } from './common';
 import { CheckInCard } from '../CheckIn';
 
-// Allergy: days with sneezing, runny nose, itchy eyes… from the mid-morning check-in (midday on older days).
+// Allergy: days with sneezing, runny nose, itchy eyes… from the mid-morning and evening check-ins (midday on older days).
 // How many lately, the last 4 weeks day by day, each month, which symptoms, and
 // whether the antihistamine seems to be working (symptoms still there on the days it was taken).
 
@@ -17,6 +17,7 @@ export function AllergyTopic() {
   const year = allergyDays(model.checkins, model.byDate, model.supps.log, addDays(today, -365), today);
   const last30 = summarise(year.slice(-30));
   const before30 = summarise(year.slice(-60, -30));
+  const cleared = clearedByEvening(model.checkins, addDays(today, -29), today);
   const grid = year.slice(-28);
   const months = byMonth(year, today);
   const maxMonth = Math.max(1, ...months.map((m) => m.allergy));
@@ -26,16 +27,17 @@ export function AllergyTopic() {
   return (
     <div class="stack">
       <CheckInCard model={model} />
-      {!first && <div class="card muted">No allergy answers yet. It's asked in the mid-morning check-in on Today, from 9:00: None, Mild, Moderate or Bad.</div>}
+      {!first && <div class="card muted">No allergy answers yet. It's asked in the mid-morning and evening check-ins on Today: None, Mild, Moderate or Bad.</div>}
       {first && (
         <>
           <div class="tiles three">
             <Tile label="Allergy days, 30 d" value={`${last30.allergyDays}`} sub={before30.answered ? `${before30.allergyDays} the 30 before` : `of ${last30.answered} answered`} />
             <Tile label="Antihistamine, 30 d" value={`${last30.antihistamineDays} d`} sub={last30.antiStill ? `${last30.antiStill} still with symptoms` : 'days ticked'} />
             <Tile label="Answered" value={`${last30.answered}`} sub="of the last 30 days" />
+            {cleared.days > 0 && <Tile label="Cleared by evening, 30 d" value={`${cleared.cleared} of ${cleared.days}`} sub="days with symptoms earlier on" />}
           </div>
 
-          <Card title="Last 4 weeks" note="Each square is that day's answer (mid-morning, or midday on older days). A dot underneath means an antihistamine was ticked that day.">
+          <Card title="Last 4 weeks" note="Each square is the worst answer of that day (mid-morning and evening, or midday on older days). A dot underneath means an antihistamine was ticked that day.">
             <div class="allergy-grid" role="img" aria-label={`Allergy each day for the last 4 weeks: ${grid.filter((d) => (d.level ?? 0) > 0).length} days with symptoms`}>
               {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((w, i) => <span key={`h${i}`} class="allergy-dow" aria-hidden="true">{w}</span>)}
               {Array.from({ length: lead }, (_, i) => <span key={`b${i}`} aria-hidden="true" />)}

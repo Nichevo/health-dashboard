@@ -156,6 +156,11 @@ class LogicTest {
         assertEquals(listOf("morning", "mid_morning"), CheckIns.parseWhen("Mood: wake up + mid-morning").items["mood"])
         assertEquals(listOf("stool"), CheckIns.itemsFor(items, w, "midday").map { it.key })
         assertTrue(CheckIns.itemsFor(items, w, "evening").any { it.key == "mood" })
+        // Allergy is asked twice, also with lists and settings from before it existed, unless it's off.
+        assertTrue(CheckIns.itemsFor(CheckIns.items("Mood, Energy"), CheckIns.parseWhen("Everything else: morning"), "evening").any { it.key == "allergy" })
+        assertTrue(CheckIns.itemsFor(items, CheckIns.parseWhen("Allergy: off"), "evening").none { it.key == "allergy" })
+        assertEquals("'Log'!A:A", Sheets.firstColumn("'Log'!A:K"))
+        assertEquals("'Log'!A:A", Sheets.firstColumn("'Log'!A:A"))
         val stool = items.first { it.key == "stool" }
         assertEquals("Stool (Bristol)", CheckIns.header(stool, "morning"))
         assertEquals("Stool midday", CheckIns.header(stool, "midday"))

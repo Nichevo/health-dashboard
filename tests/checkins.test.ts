@@ -69,12 +69,12 @@ describe('check-ins', () => {
     expect(partsOf(w, 'stool')).toEqual(['midday']);
     expect(partsOf(w, 'sleep_felt')).toEqual(['morning']);
     expect(partsOf(w, 'headache')).toEqual(['mid_morning']);
-    expect(partsOf(w, 'allergy')).toEqual(['mid_morning']);
+    expect(partsOf(w, 'allergy')).toEqual(['mid_morning', 'evening']);
     expect(partsOf(w, 'energy')).toEqual(['evening']);
     expect(w.tags).toBe('evening');
     const items = checkItemsFrom('Mood, Energy, Stool, Sleep felt');
     expect(partsInUse(items, w)).toEqual(['morning', 'mid_morning', 'midday', 'evening']);
-    expect(itemsFor(items, w, 'evening').map((i) => i.key)).toEqual(['mood', 'energy']);
+    expect(itemsFor(items, w, 'evening').map((i) => i.key)).toEqual(['mood', 'energy', 'allergy']);
     expect(partNow(items, w, 8)).toBe('morning');
     expect(partNow(items, w, 9)).toBe('mid_morning');
     expect(partNow(items, w, 13)).toBe('midday');
@@ -87,9 +87,9 @@ describe('check-ins', () => {
   it('gives later parts their own columns so earlier answers stay apart', () => {
     const w = parseWhen(DEFAULT_WHEN);
     const header = checkHeader(['Date', 'Time', 'Mood', 'Energy', 'Stool (Bristol)', 'Tags', 'Note'], checkItemsFrom('Mood, Energy, Stool'), w);
-    expect(header).toEqual(['Date', 'Time', 'Mood', 'Energy', 'Stool (Bristol)', 'Tags', 'Note', 'Mood evening', 'Energy evening', 'Stool midday', 'Allergy mid-morning', 'Allergy symptoms', 'Mid-morning time', 'Midday time', 'Evening time']);
+    expect(header).toEqual(['Date', 'Time', 'Mood', 'Energy', 'Stool (Bristol)', 'Tags', 'Note', 'Mood evening', 'Energy evening', 'Stool midday', 'Allergy mid-morning', 'Allergy evening', 'Allergy symptoms', 'Mid-morning time', 'Midday time', 'Evening time']);
     const row = checkInToRow({ date: '2026-11-21', time: '07:10', eveTime: '21:00', values: { mood: 4, mood_evening: 3, energy_evening: 2, stool_midday: 4 }, tags: [], note: '' }, header);
-    expect(row).toEqual(['2026-11-21', '07:10', '4', '', '', '', '', '3', '2', '4', '', '', '', '', '21:00']);
+    expect(row).toEqual(['2026-11-21', '07:10', '4', '', '', '', '', '3', '2', '4', '', '', '', '', '', '21:00']);
     const back = parseCheckIns([header, row])[0];
     expect(back.values).toEqual({ mood: 4, mood_evening: 3, energy_evening: 2, stool_midday: 4 });
     expect(back.eveTime).toBe('21:00');
@@ -98,8 +98,8 @@ describe('check-ins', () => {
   });
 
   it('asks allergy 0-3, with symptoms in their own column', () => {
-    // A when setting saved before allergy existed puts it mid-morning; one naming midday keeps midday.
-    expect(partsOf(parseWhen('Sleep felt: morning; Everything else: evening'), 'allergy')).toEqual(['mid_morning']);
+    // A when setting saved before allergy existed puts it mid-morning and evening; one naming midday keeps midday.
+    expect(partsOf(parseWhen('Sleep felt: morning; Everything else: evening'), 'allergy')).toEqual(['mid_morning', 'evening']);
     const old = parseWhen('Sleep felt: morning; Mood: morning + evening; Stool: midday; Allergy: midday; Everything else: evening');
     expect(partsOf(old, 'allergy')).toEqual(['midday']);
     const items = checkItemsFrom('Mood, Stool');
@@ -123,10 +123,10 @@ describe('check-ins', () => {
     const items = checkItemsFrom('Headache');
     const existing = ['Date', 'Time', 'Headache', 'Allergy midday', 'Allergy symptoms', 'Midday time', 'Tags', 'Note'];
     const header = checkHeader(existing, items, w);
-    expect(header).toEqual([...existing, 'Headache mid-morning', 'Allergy mid-morning', 'Mid-morning time', 'Evening time']);
+    expect(header).toEqual([...existing, 'Headache mid-morning', 'Allergy mid-morning', 'Allergy evening', 'Mid-morning time', 'Evening time']);
     const old = checkInToRow({ date: '2026-11-27', time: '07:00', midTime: '12:00', values: { headache: 2, allergy_midday: 1 }, tags: [], note: '' }, header);
     const now = checkInToRow({ date: '2026-11-29', time: '', mmTime: '09:30', values: { headache_mid_morning: 3, allergy_mid_morning: 2 }, symptoms: ['Sneezing'], tags: [], note: '' }, header);
-    expect(now).toEqual(['2026-11-29', '', '', '', 'Sneezing', '', '', '', '3', '2', '09:30', '']);
+    expect(now).toEqual(['2026-11-29', '', '', '', 'Sneezing', '', '', '', '3', '2', '', '09:30', '']);
     const [a, b] = parseCheckIns([header, old, now]);
     expect(b.values).toEqual({ headache_mid_morning: 3, allergy_mid_morning: 2 });
     expect(b.mmTime).toBe('09:30');

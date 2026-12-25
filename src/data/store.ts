@@ -1004,16 +1004,19 @@ export async function flushCheckIns(sheetId: string, fetchModel: () => Promise<M
 async function sendCheckIn(sheetId: string, model: Model, { c, known }: CheckInOp): Promise<void> {
   const name = model.settings.tabs.checkins;
   const items = checkItemsFrom(model.settings.checkinItems);
-  const existing = (model.snapshot.checkinRows?.[0] ?? []).map((x) => String(x ?? '').trim());
-  const header = checkHeader(existing, items, parseWhen(model.settings.checkinWhen));
-  const created = await ensureTab(sheetId, model, name, header);
+  const when = parseWhen(model.settings.checkinWhen);
+  const created = await ensureTab(sheetId, model, name, checkHeader([], items, when));
+  // Read the tab again first. The columns as they are now, because writing a header
+  // from an old copy would put new names above other answers. And the rows, because the
+  // phone's check-in may have added answers (or the day's row), which must stay.
+  const rows = created ? [] : (await batchGet(sheetId, [`${tab(name)}!A1:ZZ`]))[0]?.values ?? [];
+  const existing = created ? checkHeader([], items, when) : (rows[0] ?? []).map((x) => String(x ?? '').trim());
+  const header = checkHeader(existing, items, when);
   if (!created && header.join('|') !== existing.join('|')) {
     await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A1:${columnLetter(header.length - 1)}1`, values: [header] }]);
   }
-  // Read the tab again first: the phone's check-in may have added answers (or
-  // the day's row) since this device's copy, and they must stay.
   const last = columnLetter(header.length - 1);
-  const now = created ? [] : parseCheckIns((await batchGet(sheetId, [`${tab(name)}!A1:${last}`]))[0]?.values ?? []);
+  const now = parseCheckIns(rows);
   const old = now.find((x) => x.date === c.date);
   const row = checkInToRow(old ? withNewAnswers(c, old, known) : c, header);
   if (old) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [row] }]);

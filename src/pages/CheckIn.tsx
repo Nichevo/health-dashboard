@@ -3,6 +3,7 @@ import { useApp } from '../state';
 import { todayIso } from '../data/dates';
 import type { Model } from '../data/store';
 import { ALLERGY_SYMPTOMS, PART_LABEL, answerText, checkItemsFrom, itemsFor, parseWhen, partKey, partNow, tagsFrom, type CheckItem, type Part } from '../data/checkins';
+import { allergyLevel } from '../calc/allergy';
 import { keyOf } from '../calc/supplements';
 import { useTicks } from './Supplements';
 import { STOOL_TYPES, StoolPic } from '../ui/StoolPics';
@@ -101,7 +102,7 @@ function AllergyExtras({ model, date, symptoms, setSymptoms }: { model: Model; d
   };
   return (
     <div class="stack" style={{ gap: '8px' }}>
-      <div class="small muted">What's going on? (tap any)</div>
+      <div class="small muted">What have you had today? (tap any)</div>
       <div class="chips">
         {ALLERGY_SYMPTOMS.map((t) => {
           const on = symptoms.includes(t);
@@ -164,7 +165,8 @@ export function CheckInForm({ model, date, part: part0, onSaved }: { model: Mode
         ...(part === 'evening' ? { eveTime: saved?.eveTime || hm } : saved?.eveTime ? { eveTime: saved.eveTime } : {}),
         values: merged,
         tags: withTags ? tags : saved?.tags ?? [],
-        symptoms: asksAllergy ? ((values.allergy ?? 0) > 0 ? symptoms : []) : saved?.symptoms ?? [],
+        // One list for the day: clear in the evening keeps the symptoms ticked in the morning.
+        symptoms: !asksAllergy ? saved?.symptoms ?? [] : (values.allergy ?? 0) > 0 ? symptoms : (allergyLevel({ values: merged }) ?? 0) > 0 ? saved?.symptoms ?? [] : [],
         note: withTags ? note.trim() : saved?.note ?? '',
       });
       toast(`${PART_LABEL[part]} check-in saved`);

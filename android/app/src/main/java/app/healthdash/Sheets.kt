@@ -63,7 +63,7 @@ class Sheets(private val context: Context, private val sheetId: String) : Cells 
 
     override suspend fun append(range: String, values: List<List<Any?>>): String {
         val body = JSONObject().put("values", toJson(values))
-        val o = call("POST", "$base/values/${enc(range)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS", body)
+        val o = call("POST", "$base/values/${enc(firstColumn(range))}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS", body)
         return o.optJSONObject("updates")?.optString("updatedRange") ?: ""
     }
 
@@ -80,6 +80,13 @@ class Sheets(private val context: Context, private val sheetId: String) : Cells 
     }
 
     companion object {
+        /**
+         * "'Log'!A:K" as "'Log'!A:A". Google puts new rows under the last block of cells in
+         * the range, from that block's first column. After a blank row, an empty column
+         * splits a table in two and the rows would land too far to the right.
+         */
+        fun firstColumn(range: String) = range.replace(Regex("!([A-Z]+):[A-Z]+$"), "!$1:$1")
+
         /** Row number from an updated range like "'Fasts'!A120:I120". */
         fun rowOf(range: String): Int? = Regex("""![A-Z]+(\d+)""").find(range)?.groupValues?.get(1)?.toInt()
 
