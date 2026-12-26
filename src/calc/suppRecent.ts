@@ -23,6 +23,10 @@ export interface RecentTake {
   alsoBottle: boolean;
 }
 
+/** The group a logged take belongs to. */
+export const takeGroup = (log: SuppTake[], t: SuppTake): RecentTake | null =>
+  recentTakes(log, [t.date]).find((g) => g.time === t.time && g.slot === t.slot && g.bottle === (t.bottle ?? '') && g.rows.some((r) => keyOf(r.name) === keyOf(t.name))) ?? null;
+
 export function recentTakes(log: SuppTake[], days: IsoDate[]): RecentTake[] {
   const want = new Set(days);
   const groups: RecentTake[] = [];

@@ -1,7 +1,7 @@
 import { addDays, type IsoDate } from '../data/dates';
 import type { Model } from '../data/store';
 import { PART_FROM, PART_LABEL, answerText, checkItemsFrom, itemsFor, parseWhen, partKey, partsInUse, type CheckIn, type CheckItem, type Part } from '../data/checkins';
-import { fmtAmount } from '../data/supplements';
+import { fmtAmount, type SuppTake } from '../data/supplements';
 import { paceShare } from '../data/drinks';
 import { bpPage } from './bp';
 import { chosenGoals } from './goals';
@@ -10,7 +10,7 @@ import { activityTargets, strengthLevels } from './exerciseModel';
 import { walkMinutesByDay } from './oura';
 import { buildStatus } from './status';
 import { SLOT_LABEL, dueOn, keyOf, knownSlot, plannedDays, slotOf, todayView, type Slot, type SuppItem, type TodayRow } from './supplements';
-import { LEARN_DAYS, LEARN_MIN, SOME_SHARE, clock, learnUsual, minutesOf, usualText, type Usual } from './usual';
+import { LEARN_DAYS, LEARN_MIN, SOME_SHARE, clock, hhmm, learnUsual, minutesOf, usualText, type Usual } from './usual';
 import { summaryWeek } from './week';
 
 // The "To do today" list: every question, number and supplement on its own,
@@ -254,21 +254,34 @@ export function todayList(model: Model, today: IsoDate, now: number, justSaved: 
   return out;
 }
 
+/** A supplement's log rows for one time of day: morning and bed doses of the same one are looked at apart. */
+const takesOf = (log: SuppTake[], it: SuppItem, slot: Slot) =>
+  log.filter((t) => keyOf(t.name) === it.key && (it.slots.length < 2 || !knownSlot(t.slot) || slotOf(t.slot) === slot));
+
+/** Filled in when there's no usual time to go by yet. */
+const SLOT_TIME: Record<Slot, string> = { fasting: '08:00', am: '08:00', any: '12:00', lunch: '12:00', bed: '21:30' };
+
+/** The time you'd usually have taken it, for adding it to an earlier day. */
+export function suppUsualTime(model: Model, it: SuppItem, slot: Slot, date: IsoDate): string {
+  const { typical } = learnUsual(takesOf(model.supps.log, it, slot), date, 0);
+  return typical != null ? hhmm(typical) : SLOT_TIME[slot];
+}
+
+/** The times it was taken on a day in one slot ("9:05 am, 5:22 pm"), or '' when none is known. */
+export function takenTimes(log: SuppTake[], it: SuppItem, slot: Slot, date: IsoDate): string {
+  const times = takesOf(log, it, slot).filter((t) => t.date === date).map((t) => minutesOf(t.time)).filter((m): m is number => m != null).sort((a, b) => a - b).map(clock);
+  return [...new Set(times)].join(', ');
+}
+
 /** Every supplement that's due, one per time of day, plus the as-needed ones you've had lately. */
 function suppItems(model: Model, today: IsoDate, active: IsoDate[], canTell: boolean, when: (u: Usual, some?: boolean) => Bucket): ListItem[] {
   const log = model.supps.log;
   const since = addDays(today, -LEARN_DAYS);
   const v = todayView(model.supps.items, log, model.byDate.get(today), today);
   const recent = (it: SuppItem) => it.takenDays.filter((d) => d >= since && d < today);
-  // Morning and bed doses of one supplement are looked at apart.
-  const takesOf = (it: SuppItem, slot: Slot) => log.filter((t) => keyOf(t.name) === it.key && (it.slots.length < 2 || !knownSlot(t.slot) || slotOf(t.slot) === slot));
-  const usualFor = (it: SuppItem, slot: Slot) => learnUsual(takesOf(it, slot), today, SLOT_FROM[slot]);
+  const usualFor = (it: SuppItem, slot: Slot) => learnUsual(takesOf(log, it, slot), today, SLOT_FROM[slot]);
   // The times it was taken today, so a second tick can't happen by accident.
-  const taken = (it: SuppItem, r: TodayRow): string => {
-    const times = takesOf(it, r.slot).filter((t) => t.date === today)
-      .map((t) => minutesOf(t.time)).filter((m): m is number => m != null).sort((a, b) => a - b).map(clock);
-    return times.length ? [...new Set(times)].join(', ') : 'taken';
-  };
+  const taken = (it: SuppItem, r: TodayRow): string => takenTimes(log, it, r.slot, today) || 'taken';
   const item = (r: TodayRow, some: boolean): ListItem => {
     const usual = usualFor(r.item, r.slot);
     return {
@@ -281,7 +294,7 @@ function suppItems(model: Model, today: IsoDate, active: IsoDate[], canTell: boo
   for (const { rows } of v.slots) for (const r of rows) {
     // On the plan, but taken on less than half the days the plan asks for.
     const planned = Math.min(1, (plannedDays(r.item.rule, addDays(today, -1), LEARN_DAYS) ?? LEARN_DAYS) / LEARN_DAYS);
-    const days = r.item.slots.length < 2 ? recent(r.item) : [...new Set(takesOf(r.item, r.slot).map((t) => t.date))].filter((d) => d >= since && d < today).sort();
+    const days = r.item.slots.length < 2 ? recent(r.item) : [...new Set(takesOf(log, r.item, r.slot).map((t) => t.date))].filter((d) => d >= since && d < today).sort();
     // Just set to Taking, or first taken today: no history to go by, so it's asked like any other.
     const fresh = r.item.takenDays[0] === today || (!!r.item.setting?.changedOn && r.item.setting.changedOn >= addDays(today, -14));
     const first = r.item.takenDays.some((d) => d < since) ? undefined : days[0];
