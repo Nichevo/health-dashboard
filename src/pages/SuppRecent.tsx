@@ -25,18 +25,19 @@ function summary(g: RecentTake): string {
   return parts.length > 3 ? `${parts.slice(0, 2).join(', ')} + ${parts.length - 2} more` : parts.join(', ');
 }
 
-export function RecentTakesCard({ model }: { model: Model }) {
+/** Today and yesterday, or just one earlier day. */
+export function RecentTakesCard({ model, date }: { model: Model; date?: IsoDate }) {
   const today = todayIso();
   const [all, setAll] = useState(false);
   const [edit, setEdit] = useState<RecentTake | null>(null);
-  const groups = recentTakes(model.supps.log, [today, addDays(today, -1)]);
+  const groups = recentTakes(model.supps.log, date ? [date] : [today, addDays(today, -1)]);
   if (!groups.length) return null;
   const shown = all ? groups : groups.slice(0, SHOWN);
   const days = [...new Set(shown.map((g) => g.date))];
   const per = (g: RecentTake) => model.supps.bottles.find((b) => keyOf(b.name) === keyOf(g.bottle))?.per ?? 'pill';
   return (
     <>
-      <h2 style={{ margin: '8px 0 0', fontSize: '18px' }}>Last 2 days</h2>
+      <h2 style={{ margin: '8px 0 0', fontSize: '18px' }}>{date ? 'Logged that day' : 'Last 2 days'}</h2>
       <div class="small muted">Tap one to fix the time, amount or slot, or to delete it.</div>
       <div class="card" style={{ padding: '4px 14px' }}>
         {days.map((d) => (

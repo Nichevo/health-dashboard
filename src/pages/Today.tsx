@@ -16,7 +16,8 @@ import { IconSettings } from '../ui/icons';
 import { GoalsCard } from './Goals';
 import { PlanTodayCard } from './Plan';
 import { BodySignalsCard, HeadsUpCard, LearnCard } from './TodayParts';
-import { DaySwitch, MissedYesterday, TodoCard, dayName } from './TodoCard';
+import { MissedYesterday, TodoCard } from './TodoCard';
+import { DaySwitch, dayName } from '../ui/DaySwitch';
 
 // Today, in one order every day: heads-up (only when needed), the plan, one
 // To do list, the fast; then how you're doing, tests and findings, your week.

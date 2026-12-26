@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useApp } from '../state';
-import { addDays, formatWithDay, todayIso, type IsoDate } from '../data/dates';
+import { addDays, todayIso, type IsoDate } from '../data/dates';
 import type { Model } from '../data/store';
 import { tagsFrom, type Part } from '../data/checkins';
 import { hasScale } from '../data/dailyNumbers';
 import { withAnswers, type Answers } from '../calc/checkin';
 import { BUILT_IN } from '../calc/exercises';
-import { keyOf, type Slot, type TodayRow } from '../calc/supplements';
-import { recentTakes, type RecentTake } from '../calc/suppRecent';
-import { hhmm, type Usual } from '../calc/usual';
-import { suppWarnings, todayList, type ListItem, type ListRow } from '../calc/todayList';
+import type { TodayRow } from '../calc/supplements';
+import { takeGroup, type RecentTake } from '../calc/suppRecent';
+import { suppUsualTime, suppWarnings, todayList, type ListItem, type ListRow } from '../calc/todayList';
 import { AllergyExtras, ItemRow, hmNow } from './CheckIn';
-import { AmountSheet, ExtraDose, useTicks } from './Supplements';
+import { AmountSheet, ExtraDose, TimeBox, useTicks } from './Supplements';
 import { DrinkForm, quickWater } from './DrinksCard';
 import { EditTake } from './SuppRecent';
+import { dayName } from '../ui/DaySwitch';
 
 // "To do today": every value shows on the list itself, and whatever isn't
 // entered yet is a dashed pill you tap to fill in right there. What to ask when
@@ -66,21 +66,6 @@ function NoteBox({ note, onSave }: { note: string; onSave: (v: string) => Promis
     </form>
   );
 }
-
-/** What time a supplement was taken on an earlier day, starting from your usual. */
-function TimeBox({ start, onSave }: { start: string; onSave: (time: string) => void }) {
-  const [time, setTime] = useState(start);
-  return (
-    <form class="todo-nums" onSubmit={(e) => { e.preventDefault(); if (time) onSave(time); }}>
-      <label class="field">About what time?<input type="time" value={time} onInput={(e) => setTime((e.target as HTMLInputElement).value)} /></label>
-      <button class="btn primary" type="submit" disabled={!time}>Taken</button>
-    </form>
-  );
-}
-
-/** When there's no usual time to go by yet. */
-const SLOT_TIME: Record<Slot, string> = { fasting: '08:00', am: '08:00', any: '12:00', lunch: '12:00', bed: '21:30' };
-const usualTime = (u: Usual, slot: Slot) => (u.typical != null ? hhmm(u.typical) : SLOT_TIME[slot]);
 
 // Numbers saved from any list on the page, by day and field, until a copy of
 // the sheet read since then is in. Shared, so Today, the side menu and an
@@ -178,7 +163,7 @@ export function TodoCard({ model, compact, date }: { model: Model; compact?: boo
       if (i.value == null && !past) void takeUsual(i.row.item, i.row.slot);
       else if (i.value == null) setOpen(open === i.id ? null : i.id);
       // An earlier day opens the same sheet as "Last 2 days": time, amount, day or delete.
-      else if (past && t) setFix(recentTakes(model.supps.log, [today]).find((g) => g.time === t.time && g.slot === t.slot && g.bottle === (t.bottle ?? '') && g.rows.some((r) => keyOf(r.name) === keyOf(t.name))) ?? null);
+      else if (past && t) setFix(takeGroup(model.supps.log, t));
       else setEdit(i.row);
     } else setOpen(open === i.id ? null : i.id);
   };
@@ -221,7 +206,7 @@ export function TodoCard({ model, compact, date }: { model: Model; compact?: boo
     } else if (i.kind === 'note' && part) {
       body = <NoteBox note={saved?.note ?? ''} onSave={async (note) => close(await answer(part, { note }))} />;
     } else if (i.kind === 'supp') {
-      body = <TimeBox start={usualTime(i.usual, i.row.slot)} onSave={(time) => { setOpen(null); void takeUsual(i.row.item, i.row.slot, time); }} />;
+      body = <TimeBox start={suppUsualTime(model, i.row.item, i.row.slot, today)} onSave={(time) => { setOpen(null); void takeUsual(i.row.item, i.row.slot, time); }} />;
     } else if (i.kind === 'number') {
       body = (
         <>
@@ -276,7 +261,7 @@ export function TodoCard({ model, compact, date }: { model: Model; compact?: boo
         <div class="todo-main">
           <div class="between">
             <span><span class="todo-label">{r.title}</span>{r.note && <span class="small muted"> {r.note}</span>}</span>
-            {toTake.length > 1 && <button type="button" class="btn small-btn" onClick={() => takeAll(toTake.map((i) => i.row), past ? (r) => { const i = toTake.find((x) => x.row === r); return usualTime(i!.usual, r.slot); } : undefined)}>Take all {toTake.length}</button>}
+            {toTake.length > 1 && <button type="button" class="btn small-btn" onClick={() => takeAll(toTake.map((i) => i.row), past ? (r) => suppUsualTime(model, r.item, r.slot, today) : undefined)}>Take all {toTake.length}</button>}
           </div>
           <div class="todo-pills">{r.items.map(pill)}</div>
           {opened && box(opened, r.part)}
@@ -319,36 +304,12 @@ export function TodoCard({ model, compact, date }: { model: Model; compact?: boo
       {hasSupps && (
         <div class="between small todo-foot">
           <button type="button" class="btn small-btn soft" aria-expanded={extra} onClick={() => setExtra(!extra)}>{extra ? 'Close' : '+ Extra dose'}</button>
-          <a href="#/supplements" style={{ fontWeight: 600 }}>All supplements ›</a>
+          <a href={past ? `#/supplements/day/${today}` : '#/supplements'} style={{ fontWeight: 600 }}>All supplements ›</a>
         </div>
       )}
       {extra && <ExtraDose model={model} date={past ? today : undefined} slot={now < 11 * 60 ? 'am' : now < 16 * 60 ? 'lunch' : 'bed'} onDone={() => setExtra(false)} />}
       {edit && <AmountSheet model={model} row={edit} date={past ? today : undefined} onClose={() => setEdit(null)} />}
       {fix && <EditTake model={model} g={fix} onClose={() => setFix(null)} />}
-    </div>
-  );
-}
-
-/** "Today", "Yesterday" or "Thu 24 Dec". */
-export function dayName(date: IsoDate): string {
-  const today = todayIso();
-  return date === today ? 'Today' : date === addDays(today, -1) ? 'Yesterday' : formatWithDay(date);
-}
-
-/** Yesterday or today, with arrows for older days. */
-export function DaySwitch({ date }: { date: IsoDate }) {
-  const today = todayIso();
-  const past = date < today;
-  const other = past ? date : addDays(today, -1);
-  const href = (d: IsoDate) => (d >= today ? '#/today' : `#/today/${d}`);
-  return (
-    <div class="day-switch">
-      <a class="btn" href={href(addDays(date, -1))} aria-label="Day before">‹</a>
-      <div class="seg wide" role="group" aria-label="Day">
-        <a class="seg-link" href={href(other)} aria-current={past ? 'date' : undefined}>{dayName(other)}</a>
-        <a class="seg-link" href="#/today" aria-current={past ? undefined : 'date'}>Today</a>
-      </div>
-      {past ? <a class="btn" href={href(addDays(date, 1))} aria-label="Day after">›</a> : <span class="btn off" aria-hidden="true">›</span>}
     </div>
   );
 }

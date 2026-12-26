@@ -1,13 +1,16 @@
 import { useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { takesReplaced, type Model, type SuppOp } from '../data/store';
-import { addDays, formatShort, todayIso, type IsoDate } from '../data/dates';
+import { addDays, formatShort, isIsoDate, todayIso, type IsoDate } from '../data/dates';
 import { Tile } from '../ui/Tile';
 import { STATUS_LABEL, fmtAmount, vsPlan, type SuppStatus, type SuppTake } from '../data/supplements';
 import { bottlesFor, countsForSeveral, expiryState, forNames, splitTake, unitWord, type Bottle } from '../data/bottles';
 import { BottlesPage, NewBottlePage, leftIn } from './Bottles';
-import { RecentTakesCard } from './SuppRecent';
-import { SLOT_LABEL, SLOT_ORDER, amountStep, dueOn, keyOf, ruleLabel, suppStats, todayView, type Slot, type SuppItem, type TodayRow } from '../calc/supplements';
+import { EditTake, RecentTakesCard } from './SuppRecent';
+import { takeGroup, type RecentTake } from '../calc/suppRecent';
+import { suppUsualTime, takenTimes } from '../calc/todayList';
+import { DaySwitch, dayName } from '../ui/DaySwitch';
+import { SLOT_LABEL, SLOT_ORDER, amountStep, dueOn, keyOf, knownSlot, ruleLabel, slotOf, suppStats, todayView, type Slot, type SuppItem, type TodayRow } from '../calc/supplements';
 
 // Supplements: the Today card (due vs taken, tap to take your usual amount,
 // tap the amount to change it), My supplements (Taking / As needed / Paused)
@@ -116,10 +119,25 @@ export function useTicks(day?: IsoDate) {
 
 // ---------- Today ----------
 
-export function SuppTodayCard({ model }: { model: Model }) {
-  const today = todayIso();
-  const { takeUsual, takeAll, untake } = useTicks();
+/** What time a supplement was taken on an earlier day, starting from your usual. */
+export function TimeBox({ start, onSave }: { start: string; onSave: (time: string) => void }) {
+  const [time, setTime] = useState(start);
+  return (
+    <form class="todo-nums" onSubmit={(e) => { e.preventDefault(); if (time) onSave(time); }}>
+      <label class="field">About what time?<input type="time" value={time} onInput={(e) => setTime((e.target as HTMLInputElement).value)} /></label>
+      <button class="btn primary" type="submit" disabled={!time}>Taken</button>
+    </form>
+  );
+}
+
+/** Due and taken, for today or an earlier day (`date`). On an earlier day a tick asks what time it was. */
+export function SuppTodayCard({ model, date }: { model: Model; date?: IsoDate }) {
+  const today = date ?? todayIso();
+  const { takeUsual, takeAll, untake } = useTicks(date);
   const [edit, setEdit] = useState<TodayRow | null>(null);
+  const [fix, setFix] = useState<RecentTake | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
+  const [extra, setExtra] = useState(false);
   const items = model.supps.items;
   if (!items.length) return null;
   const v = todayView(items, model.supps.log, model.byDate.get(today), today);
@@ -132,16 +150,30 @@ export function SuppTodayCard({ model }: { model: Model }) {
     );
   }
   const left = v.due - v.done;
+  const usualTime = (r: Pick<TodayRow, 'item' | 'slot'>) => suppUsualTime(model, r.item, r.slot, today);
+  const idOf = (r: Pick<TodayRow, 'item' | 'slot'>) => `${r.item.key}:${r.slot}`;
+  // A logged dose of an earlier day opens with its time, amount and day, so nothing is lost by a stray tap.
+  const change = (r: TodayRow) => { const g = date && r.take ? takeGroup(model.supps.log, r.take) : null; if (g) setFix(g); else setEdit(r); };
+  const tick = (r: TodayRow) => {
+    if (date && r.taken) change(r);
+    else if (date) setAsking(asking === idOf(r) ? null : idOf(r));
+    else if (r.taken) void untake(r.item, r.xOnly ? null : r.slot);
+    else void takeUsual(r.item, r.slot);
+  };
+  const ask = (r: Pick<TodayRow, 'item' | 'slot'>) => asking === idOf(r) && !!date && (
+    <div class="todo-open supp-ask"><TimeBox key={idOf(r)} start={usualTime(r)} onSave={(time) => { setAsking(null); void takeUsual(r.item, r.slot, time); }} /></div>
+  );
+  const chip = ({ item, take, taken }: (typeof v.needed)[number]): TodayRow => ({ item, slot: take && knownSlot(take.slot) ? slotOf(take.slot) : 'any', taken, amount: take?.amount ?? item.usual, unit: take?.unit || item.unit, take, xOnly: taken && !take });
   return (
     <div class="card supp-card">
       <div class="between">
-        <h2 style={{ margin: 0, fontSize: '17px' }}>Supplements</h2>
+        <h2 style={{ margin: 0, fontSize: '17px' }}>{date ? dayName(date) : 'Supplements'}</h2>
       </div>
       {v.due > 0 && (
         <div>
           <div class="between small" style={{ margin: '8px 0 6px' }}>
-            <span><b>{v.done} of {v.due}</b> due today taken</span>
-            <span class="muted">{left === 0 ? 'All done' : `${left} still due`}</span>
+            <span><b>{v.done} of {v.due}</b> {date ? 'due that day taken' : 'due today taken'}</span>
+            <span class="muted">{left === 0 ? 'All done' : `${left} ${date ? 'not entered' : 'still due'}`}</span>
           </div>
           <div class="supp-bar" role="img" aria-label={`${v.done} of ${v.due} taken`}><div style={{ width: `${(v.done / v.due) * 100}%` }} /></div>
         </div>
@@ -152,16 +184,21 @@ export function SuppTodayCard({ model }: { model: Model }) {
           <div key={slot} class="supp-slot">
             <div class="between">
               <span class="supp-slot-label">{SLOT_LABEL[slot]}</span>
-              {open.length > 1 && <button class="btn small-btn" onClick={() => takeAll(open)}>Take all</button>}
+              {open.length > 1 && <button class="btn small-btn" onClick={() => takeAll(open, date ? usualTime : undefined)}>Take all</button>}
             </div>
-            {rows.map((r) => <SuppRow key={r.item.key + slot} model={model} r={r} onToggle={() => (r.taken ? untake(r.item, r.xOnly ? null : slot) : takeUsual(r.item, slot))} onEdit={() => setEdit(r)} />)}
+            {rows.map((r) => (
+              <div key={r.item.key + slot}>
+                <SuppRow model={model} r={r} date={today} onToggle={() => tick(r)} onEdit={() => change(r)} />
+                {!r.taken && ask(r)}
+              </div>
+            ))}
           </div>
         );
       })}
       {v.warnings.map((w) => <div key={w} class="banner warn small">{w}</div>)}
       {v.later.length > 0 && (
         <div class="supp-slot">
-          <span class="supp-slot-label">Not due today</span>
+          <span class="supp-slot-label">{date ? 'Not due that day' : 'Not due today'}</span>
           {v.later.map(({ item, next }) => (
             <a key={item.key} class="supp-later" href={href(item)}>
               <span><b>{item.name}</b><br /><span class="small muted">{ruleLabel(item.rule)}{item.takenDays.length ? ` · last ${dayShort(item.takenDays[item.takenDays.length - 1])}` : ''}</span></span>
@@ -174,16 +211,24 @@ export function SuppTodayCard({ model }: { model: Model }) {
         <div class="supp-slot">
           <span class="supp-slot-label">As needed</span>
           <div class="chips">
-            {v.needed.map(({ item, taken }) => (
-              <button key={item.key} class="chip" aria-pressed={taken ? 'true' : 'false'} onClick={() => (taken ? untake(item, null) : takeUsual(item, 'any'))}>
-                {item.name}{taken ? ' ✓' : ''}
-              </button>
-            ))}
+            {v.needed.map((n) => {
+              const { item, taken } = n;
+              const at = taken ? takenTimes(model.supps.log, item, 'any', today) : '';
+              return (
+                <button key={item.key} class="chip" aria-pressed={taken ? 'true' : 'false'} onClick={() => (date ? tick(chip(n)) : taken ? untake(item, null) : takeUsual(item, 'any'))}>
+                  {item.name}{at ? ` · ${at}` : taken ? ' ✓' : ''}
+                </button>
+              );
+            })}
           </div>
+          {v.needed.map((n) => !n.taken && <div key={n.item.key}>{ask(chip(n))}</div>)}
         </div>
       )}
-      <div class="small muted">Tap the circle to take your usual amount. Tap the amount to change it or pick another bottle.</div>
-      {edit && <AmountSheet model={model} row={edit} onClose={() => setEdit(null)} />}
+      <button type="button" class="btn small-btn" style={{ margin: '10px 0' }} aria-expanded={extra} onClick={() => setExtra(!extra)}>{extra ? 'Close' : '+ Another supplement or extra dose'}</button>
+      {extra && <ExtraDose model={model} date={date} slot="am" onDone={() => setExtra(false)} />}
+      <div class="small muted">{date ? "Tap a circle to add it with the time. Tap one you took to change its time or amount, or to delete it." : 'Tap the circle to take your usual amount. Tap the amount to change it or pick another bottle.'}</div>
+      {edit && <AmountSheet model={model} row={edit} date={date} onClose={() => setEdit(null)} />}
+      {fix && <EditTake model={model} g={fix} onClose={() => setFix(null)} />}
     </div>
   );
 }
@@ -243,13 +288,13 @@ export function ExtraDose({ model, slot: slot0, date, onDone }: { model: Model; 
           <span>Make it my usual: also at {SLOT_LABEL[slot].toLowerCase()} every day</span>
         </label>
       )}
-      <button class="btn primary" type="button" disabled={busy || !amount || !time} onClick={save}>{busy ? 'Saving…' : 'Save extra dose'}</button>
+      <button class="btn primary" type="button" disabled={busy || !amount || !time} onClick={save}>{busy ? 'Saving…' : 'Save dose'}</button>
       <div class="small muted">Saved as its own row in the Supplement log with the time of day. Tracking keeps one x for the day.</div>
     </div>
   );
 }
 
-function SuppRow({ model, r, onToggle, onEdit }: { model: Model; r: TodayRow; onToggle: () => void; onEdit: () => void }) {
+function SuppRow({ model, r, date, onToggle, onEdit }: { model: Model; r: TodayRow; date: IsoDate; onToggle: () => void; onEdit: () => void }) {
   const it = r.item;
   const cur = currentBottle(model, it);
   const usedBottle = r.take?.bottle ? model.supps.bottles.find((b) => keyOf(b.name) === keyOf(r.take!.bottle!)) ?? null : null;
@@ -263,6 +308,7 @@ function SuppRow({ model, r, onToggle, onEdit }: { model: Model; r: TodayRow; on
     : b
     ? `${b.name} · ${unitWord(n, b.per)}`
     : [ruleLabel(it.rule), it.withFood ? 'with food' : '', it.plan?.dose ? `plan ${it.plan.dose}` : ''].filter(Boolean).join(' · ');
+  const at = r.taken ? takenTimes(model.supps.log, it, r.slot, date) : '';
   const also = usedBottle && r.take ? model.supps.log.filter((t) => t.date === r.take!.date && t.slot === r.take!.slot && t.bottle && keyOf(t.bottle) === keyOf(usedBottle.name) && keyOf(t.name) !== it.key) : [];
   return (
     <>
@@ -278,7 +324,7 @@ function SuppRow({ model, r, onToggle, onEdit }: { model: Model; r: TodayRow; on
       </button>
       <a href={href(it)} class="supp-name">
         <div>{it.name}</div>
-        <div class="small muted">{sub}</div>
+        <div class="small muted">{at && <b class="good">{at} · </b>}{sub}</div>
       </a>
       <button class={`supp-amt${differs ? ' differs' : r.taken ? ' on' : ''}`} onClick={onEdit}>
         {r.taken ? fmtAmount(r.amount, r.unit) : b ? `Due · ${unitWord(b.usual, b.per)}` : `Due · ${fmtAmount(it.usual, it.unit)}`}
@@ -291,8 +337,9 @@ function SuppRow({ model, r, onToggle, onEdit }: { model: Model; r: TodayRow; on
 export function AmountSheet({ model, row, date, onClose }: { model: Model; row: TodayRow; date?: IsoDate; onClose: () => void }) {
   const { saveSuppSettings, toast } = useApp();
   const { take, takeBottle, untake } = useTicks(date);
-  // Changing an earlier day keeps its time; with none known it's left blank.
-  const time = date ? row.take?.time ?? '' : undefined;
+  // An earlier day asks the time, starting from the one it has or your usual.
+  const [at, setAt] = useState(() => (date ? row.take?.time || (row.taken ? '' : suppUsualTime(model, row.item, row.slot, date)) : ''));
+  const time = date ? at : undefined;
   const it = row.item;
   const all = bottlesFor(model.supps.bottles, it.name);
   const usedName = row.take?.bottle ?? '';
@@ -329,7 +376,7 @@ export function AmountSheet({ model, row, date, onClose }: { model: Model; row: 
       <div class="supp-sheet-body stack">
         <div>
           <div style={{ fontSize: '18px', fontWeight: 700 }}>{it.name}</div>
-          <div class="small muted">{choices.length ? 'Which bottle, and how many?' : 'How much did you take today?'}</div>
+          <div class="small muted">{choices.length ? 'Which bottle, and how many?' : `How much did you take${date ? '' : ' today'}?`}</div>
         </div>
         {choices.length > 0 && (
           <div class="stack" style={{ gap: '8px' }}>
@@ -382,6 +429,7 @@ export function AmountSheet({ model, row, date, onClose }: { model: Model; row: 
           Make this my usual amount from now on
         </label>
         </>}
+        {date && <label class="field">Time<input type="time" value={at} onInput={(e) => setAt((e.target as HTMLInputElement).value)} /></label>}
         <div class="supp-sheet-actions">
           <button class="btn" onClick={() => { onClose(); if (row.taken) void untake(it, row.xOnly ? null : row.slot); }}>{row.taken ? 'Not taken' : 'Cancel'}</button>
           <button class="btn primary" onClick={save}>Taken</button>
@@ -404,6 +452,8 @@ export function SupplementsPage({ sub, rest = [] }: { sub?: string; rest?: strin
     }
     return <BottlesPage model={model} />;
   }
+  // #/supplements/day/<date>: an earlier day.
+  if (sub === 'day' && rest[0]) return isIsoDate(rest[0]) && rest[0] < todayIso() ? <SuppPast key={rest[0]} model={model} date={rest[0]} /> : <SuppList model={model} />;
   if (sub) {
     const it = model.supps.items.find((x) => x.key === keyOf(decodeURIComponent(sub)));
     if (it) return <SuppDetail model={model} item={it} />;
@@ -416,6 +466,23 @@ const NEXT: Record<SuppStatus, { to: SuppStatus; label: string }> = {
   paused: { to: 'taking', label: 'Start taking' },
   needed: { to: 'paused', label: 'Pause' },
 };
+
+const Switch = ({ date }: { date: IsoDate }) => <DaySwitch date={date} home="#/supplements" days="#/supplements/day/" />;
+
+/** An earlier day: what was due and taken, to add what's missing or put it right. */
+function SuppPast({ model, date }: { model: Model; date: IsoDate }) {
+  return (
+    <div class="page">
+      <div>
+        <a class="small" href={`#/today/${date}`}>‹ Everything for this day</a>
+        <h1>Supplements</h1>
+      </div>
+      <Switch date={date} />
+      <SuppTodayCard model={model} date={date} />
+      <RecentTakesCard model={model} date={date} />
+    </div>
+  );
+}
 
 function SuppList({ model }: { model: Model }) {
   const { saveSuppSettings, toast } = useApp();
@@ -444,6 +511,7 @@ function SuppList({ model }: { model: Model }) {
         <a class="small" href="#/today">‹ Today</a>
         <h1>Supplements</h1>
       </div>
+      <Switch date={today} />
       <SuppTodayCard model={model} />
       <RecentTakesCard model={model} />
       <a class="card between" href="#/supplements/bottles" style={{ color: 'inherit' }}>

@@ -5,7 +5,7 @@ import { buildModel, buildSupps, type Model } from '../src/data/store';
 import type { CheckIn } from '../src/data/checkins';
 import type { SuppSetting, SuppTake } from '../src/data/supplements';
 import { headsUp } from '../src/calc/today';
-import { todayList, type ListRow, type TodayList } from '../src/calc/todayList';
+import { suppUsualTime, takenTimes, todayList, type ListRow, type TodayList } from '../src/calc/todayList';
 import { clock, learnUsual, minutesOf, usualText } from '../src/calc/usual';
 import { withAnswers } from '../src/calc/checkin';
 import { buildStatus } from '../src/calc/status';
@@ -226,6 +226,16 @@ describe('Today: supplements', () => {
     expect([names(r), names(row(l.some, 'supps')), l.later]).toEqual([['Alpha', 'Beta'], ['Rare'], []]);
     expect(r.items.map((i) => i.usual.typical)).toEqual([at(13, 5), at(21, 40)]);
     expect(r.note).toBe('');
+  });
+
+  it('for an earlier day on Supplements: the usual time by slot, and the times already logged', () => {
+    const day = addDays(today, -1);
+    const m = supps([setting('Alpha', { timing: 'AM, Bed' }), setting('Beta', { timing: 'Bed' })], [...daily('Alpha', '09:10'), ...daily('Alpha', '22:05', 1, 'Bed'), take(day, '11:30', 'Alpha')]);
+    const [alpha, beta] = ['alpha', 'beta'].map((k) => m.supps.items.find((i) => i.key === k)!);
+    expect([suppUsualTime(m, alpha, 'am', day), suppUsualTime(m, alpha, 'bed', day), suppUsualTime(m, beta, 'bed', day)]).toEqual(['09:10', '22:05', '21:30']);
+    expect(takenTimes(m.supps.log, alpha, 'bed', day)).toBe('10:05 pm');
+    expect(takenTimes(m.supps.log, alpha, 'am', day)).toBe('9:10 am, 11:30 am');
+    expect(takenTimes(m.supps.log, beta, 'bed', day)).toBe('');
   });
 });
 

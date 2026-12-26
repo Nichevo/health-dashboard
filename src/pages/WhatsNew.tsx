@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'supp-yesterday',
+    date: '2026-12-27',
+    title: 'Add a missed supplement to an earlier day',
+    text: 'Supplements now has the same Yesterday / Today switch as Today. Go back a day, tap what you took and give the time. Tap one that\'s already there to change or delete it.',
+    href: '#/supplements',
+    link: 'Open Supplements',
+  },
+  {
     id: 'fast-walk',
     date: '2026-12-26',
     title: 'Fast walking counts towards Legs',
