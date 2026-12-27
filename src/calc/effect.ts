@@ -154,6 +154,7 @@ export const NOTICE: Record<string, NoticeSpec> = {
   check_digestion_next: { value: 0.5, unit: '', label: 'Digestion' },
   check_sleep_felt_next: { value: 0.5, unit: '', label: 'Sleep felt' },
   check_eczema_next: { value: 0.5, unit: '', label: 'Eczema' },
+  check_night_water_next: { value: 0.5, unit: '', label: 'Night water' },
   check_allergy_next: { value: 0.5, unit: '', label: 'Allergy' },
   check_stool_next: { value: 0.5, unit: '', label: 'Stool, distance from type 4' },
 };

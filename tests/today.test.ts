@@ -140,9 +140,11 @@ describe('Today: check-in questions', () => {
     const m = model(21);
     m.checkins = [{ date: today, time: '07:00', values: { mood: 4 }, tags: [], note: '', row: 2 }];
     const r = row(todayList(m, today, at(8)).now, 'checkin-morning')!;
-    expect(r.items.map((i) => [i.name, i.value])).toEqual([['Mood', '4'], ['Sleep felt', null]]);
-    expect(r.note).toBe('1 of 2 entered');
+    expect(r.items.map((i) => [i.name, i.value])).toEqual([['Mood', '4'], ['Sleep felt', null], ['Night water', null]]);
+    expect(r.note).toBe('1 of 3 entered');
     m.checkins[0].values.sleep_felt = 3;
+    m.checkins[0].values.night_water = 2;
+    expect(row(todayList(m, today, at(8)).entered, 'checkin-morning')!.items.map((i) => i.value)).toEqual(['4', '3', 'a glass']);
     const l = todayList(m, today, at(8));
     expect(keys(l.now)).not.toContain('checkin-morning');
     expect(keys(l.entered)).toContain('checkin-morning');

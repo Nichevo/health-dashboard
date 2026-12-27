@@ -19,6 +19,7 @@ object CheckIns {
         Item("hunger", "Hunger", 1, 5, "None", "Starving"),
         Item("digestion", "Digestion", 1, 5, "Bloated, sore", "Comfortable"),
         Item("sleep_felt", "Sleep felt", 1, 5, "Awful", "Great"),
+        Item("night_water", "Night water", 0, 3, "None", "2+ glasses"),
         Item("eczema", "Eczema", 0, 4, "Clear", "Bad flare"),
         Item("stool", "Stool (Bristol)", 1, 7, "Hard", "Watery", skip = "None"),
         Item("focus", "Focus", 1, 5, "Foggy", "Sharp"),
@@ -29,7 +30,7 @@ object CheckIns {
         Item("allergy", "Allergy", 0, 3, "None", "Bad"),
     )
 
-    const val DEFAULT_WHEN = "Sleep felt: wake up; Mood: wake up + evening; Headache: mid-morning; Allergy: mid-morning + evening; Stool: midday; Day tags: evening; Everything else: evening"
+    const val DEFAULT_WHEN = "Sleep felt: wake up; Night water: wake up; Mood: wake up + evening; Headache: mid-morning; Allergy: mid-morning + evening; Stool: midday; Day tags: evening; Everything else: evening"
 
     fun slug(s: String) = s.lowercase().replace(Regex("""\(.*?\)"""), "").trim().replace(Regex("[^a-z0-9]+"), "_").trim('_')
 
@@ -42,8 +43,8 @@ object CheckIns {
             if (k.isEmpty() || out.any { it.key == k }) continue
             out.add(ITEMS.firstOrNull { it.key == k || slug(it.label) == k } ?: Item(k, n, 1, 5, "Low", "High"))
         }
-        // Asked even when the list was saved before it existed, as in the web app; "Allergy: off" stops it.
-        if (out.none { it.key == "allergy" }) out.add(ITEMS.first { it.key == "allergy" })
+        // Asked even when the list was saved before they existed, as in the web app; "Allergy: off" stops one.
+        for (k in listOf("allergy", "night_water")) if (out.none { it.key == k }) out.add(ITEMS.first { it.key == k })
         return out
     }
 
@@ -89,8 +90,9 @@ object CheckIns {
                 else -> items[slug(name)] = parts
             }
         }
-        // A setting saved before allergy existed doesn't name it.
+        // A setting saved before these existed doesn't name them.
         items.getOrPut("allergy") { listOf("mid_morning", "evening") }
+        items.getOrPut("night_water") { listOf("morning") }
         return When(items, rest)
     }
 
