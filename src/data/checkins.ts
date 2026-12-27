@@ -31,6 +31,8 @@ export const CHECK_ITEMS: CheckItem[] = [
   { key: 'hunger', label: 'Hunger', min: 1, max: 5, low: 'None', high: 'Starving', better: 'lower' },
   { key: 'digestion', label: 'Digestion', min: 1, max: 5, low: 'Bloated, sore', high: 'Comfortable', better: 'higher' },
   { key: 'sleep_felt', label: 'Sleep felt', min: 1, max: 5, low: 'Awful', high: 'Great', better: 'higher' },
+  // Water drunk during the night just gone, a sign of how thirsty you were. Not added to the day's drinks.
+  { key: 'night_water', label: 'Night water', min: 0, max: 3, low: 'None', high: '2+ glasses', better: 'lower', words: ['None', 'Sips', 'A glass', '2+ glasses'] },
   // 0 to 4; half steps typed in the sheet are kept.
   { key: 'eczema', label: 'Eczema', min: 0, max: 4, low: 'Clear', high: 'Bad flare', better: 'lower' },
   // Bristol type; 0 means none that day (kept, but not read as a type).
@@ -45,7 +47,7 @@ export const CHECK_ITEMS: CheckItem[] = [
 ];
 
 /** Items asked even when the items setting was saved before they existed; "Allergy: off" in the when setting stops one. */
-const ALWAYS_ASK = ['allergy'];
+const ALWAYS_ASK = ['allergy', 'night_water'];
 
 /** Allergy symptoms offered once allergy is Mild or worse. */
 export const ALLERGY_SYMPTOMS = ['Sneezing', 'Runny nose', 'Blocked nose', 'Itchy eyes', 'Itchy throat', 'Cough or wheeze'];
@@ -157,10 +159,10 @@ export interface CheckWhen {
   tags: Part;
 }
 
-export const DEFAULT_WHEN = 'Sleep felt: wake up; Mood: wake up + evening; Headache: mid-morning; Allergy: mid-morning + evening; Stool: midday; Day tags: evening; Everything else: evening';
+export const DEFAULT_WHEN = 'Sleep felt: wake up; Night water: wake up; Mood: wake up + evening; Headache: mid-morning; Allergy: mid-morning + evening; Stool: midday; Day tags: evening; Everything else: evening';
 
 /** Where an item goes when the when setting doesn't name it (one saved before the item existed). */
-const OWN_DEFAULT: Record<string, Part[]> = { allergy: ['mid_morning', 'evening'] };
+const OWN_DEFAULT: Record<string, Part[]> = { allergy: ['mid_morning', 'evening'], night_water: ['morning'] };
 
 const partWord = (w: string): Part | null => {
   const t = w.trim().toLowerCase();

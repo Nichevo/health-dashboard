@@ -144,9 +144,9 @@ class LogicTest {
     @Test
     fun checkInsMatchTheWebApp() {
         val items = CheckIns.items(null)
-        assertEquals(13, items.size)
+        assertEquals(14, items.size)
         val w = CheckIns.parseWhen(null)
-        assertEquals(listOf("mood", "sleep_felt"), CheckIns.itemsFor(items, w, "morning").map { it.key })
+        assertEquals(listOf("mood", "sleep_felt", "night_water"), CheckIns.itemsFor(items, w, "morning").map { it.key })
         assertEquals(listOf("headache", "allergy"), CheckIns.itemsFor(items, w, "mid_morning").map { it.key })
         assertEquals("Headache mid-morning", CheckIns.header(items.first { it.key == "headache" }, "mid_morning"))
         assertEquals("Mid-morning time", CheckIns.timeHeader("mid_morning"))
@@ -159,6 +159,9 @@ class LogicTest {
         // Allergy is asked twice, also with lists and settings from before it existed, unless it's off.
         assertTrue(CheckIns.itemsFor(CheckIns.items("Mood, Energy"), CheckIns.parseWhen("Everything else: morning"), "evening").any { it.key == "allergy" })
         assertTrue(CheckIns.itemsFor(items, CheckIns.parseWhen("Allergy: off"), "evening").none { it.key == "allergy" })
+        // Night water is asked at wake up, also with lists and settings from before it existed, unless it's off.
+        assertEquals(listOf("night_water"), CheckIns.itemsFor(CheckIns.items("Mood"), CheckIns.parseWhen("Everything else: evening"), "morning").map { it.key })
+        assertTrue(CheckIns.itemsFor(items, CheckIns.parseWhen("Night water: off"), "morning").none { it.key == "night_water" })
         assertEquals("'Log'!A:A", Sheets.firstColumn("'Log'!A:K"))
         assertEquals("'Log'!A:A", Sheets.firstColumn("'Log'!A:A"))
         val stool = items.first { it.key == "stool" }

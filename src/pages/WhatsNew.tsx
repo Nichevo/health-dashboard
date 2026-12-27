@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'night-water',
+    date: '2026-12-27',
+    title: 'Water in the night',
+    text: 'The wake-up check-in now asks how much water you drank during the night: none, sips, a glass, or 2+ glasses. Over time Findings can show what the thirsty nights have in common. It isn\'t added to the day\'s drinks.',
+    href: '#/quick/checkin/morning',
+    link: 'Open the wake-up check-in',
+  },
+  {
     id: 'supp-yesterday',
     date: '2026-12-27',
     title: 'Add a missed supplement to an earlier day',
