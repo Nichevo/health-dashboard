@@ -97,6 +97,12 @@ function columnOf(map: HeaderMap, settings: Pick<Settings, 'columns'>, { key, re
 /** Whether the sheet has more of the scale's numbers than the weight, so that a weigh-in is best typed on the Data page. */
 export const hasScale = (map: HeaderMap, settings: Pick<Settings, 'columns'>) => SCALE.some((d) => d.key !== 'weight' && columnOf(map, settings, d));
 
+/** The columns with the scale's other numbers, by key. */
+export const restOfScale = (map: HeaderMap, settings: Pick<Settings, 'columns'>) => SCALE.flatMap((def) => {
+  const column = def.key === 'weight' ? undefined : columnOf(map, settings, def);
+  return column ? [{ def, column }] : [];
+});
+
 /** `rows` are Tracking's rows up to today, oldest first. */
 export function dailyColumns(map: HeaderMap, settings: Pick<Settings, 'columns' | 'heightM'> & Partial<Pick<Settings, 'raw'>>, rows: unknown[][]): DailyColumns {
   const columns: DailyColumn[] = [];

@@ -1,6 +1,7 @@
 import { addDays, type IsoDate } from '../data/dates';
 import type { Model } from '../data/store';
 import { PART_FROM, PART_LABEL, answerText, checkItemsFrom, itemsFor, parseWhen, partKey, partsInUse, type CheckIn, type CheckItem, type Part } from '../data/checkins';
+import { isBlank, restOfScale, sayCell } from '../data/dailyNumbers';
 import { fmtAmount, type SuppTake } from '../data/supplements';
 import { paceShare } from '../data/drinks';
 import { bpPage } from './bp';
@@ -36,7 +37,9 @@ export type ListItem = Base & (
   | { kind: 'question'; part: Part; check: CheckItem; answer: number | null }
   | { kind: 'tags' | 'note' }
   | { kind: 'supp'; row: TodayRow }
-  | { kind: 'number'; field: string; unit: string; number: number | null; scale?: boolean }
+  | { kind: 'number'; field: string; unit: string; number: number | null }
+  /** What the scale shows besides the weight, as one entry. */
+  | { kind: 'scale'; kg: number | null }
   | { kind: 'bp'; nums: (number | null)[] }
   | { kind: 'reps'; move: string; unit: string; number: number | null }
 );
@@ -174,9 +177,29 @@ export function todayList(model: Model, today: IsoDate, now: number, justSaved: 
     const days = model.days.filter((d) => d.date >= since && d.date < today && typeof d.f[field] === 'number').map((d) => d.date);
     if (number == null && !always && !days.length) return;
     const some = canTell && shareOf(days, active, undefined) < SOME_SHARE;
-    measures.push({ id: field, name, kind: 'number', field, unit, number, scale: field === 'weight', value: number == null ? null : `${dp ? number.toFixed(dp) : number}${unit ? ` ${unit}` : ''}`, bucket: when(FIRST_THING, some && !always), usual: FIRST_THING });
+    measures.push({ id: field, name, kind: 'number', field, unit, number, value: number == null ? null : `${dp ? number.toFixed(dp) : number}${unit ? ` ${unit}` : ''}`, bucket: when(FIRST_THING, some && !always), usual: FIRST_THING });
+  };
+  /** Body fat, muscle and the rest: entered once every number you've filled in lately is there. */
+  const scaleItem = () => {
+    const at = (d: IsoDate) => { const x = model.days.find((y) => y.date === d); return x && model.snapshot.tracking[x.row - model.snapshot.trackingFirstRow]; };
+    const rows = active.map((d) => ({ d, row: at(d) }));
+    const cols = restOfScale(model.map, s);
+    const lately = cols.filter((c) => rows.some((r) => !isBlank(r.row?.[c.column.index])));
+    const use = lately.length ? lately : cols;
+    if (!use.length) return;
+    const mine = at(today);
+    const valueAt = (c: (typeof use)[number]) => { const k = `scale:${c.def.key}`; return k in justSaved ? justSaved[k] : (mine?.[c.column.index] as string | number | null | undefined); };
+    const got = use.filter((c) => !isBlank(valueAt(c)));
+    const some = !lately.length || (canTell && shareOf(rows.filter((r) => use.some((c) => !isBlank(r.row?.[c.column.index]))).map((r) => r.d), active, undefined) < SOME_SHARE);
+    const first = use[0];
+    measures.push({
+      id: 'scale', name: first.def.key === 'bodyFat' ? 'Body fat and the rest' : 'Rest of the scale', kind: 'scale', kg: numberOf('weight'),
+      value: got.length === use.length ? sayCell({ ...first.def, scale: true, column: first.column, def: first.def }, valueAt(first)) : null,
+      hint: got.length ? `${got.length} of ${use.length}` : undefined, bucket: when(FIRST_THING, some), usual: FIRST_THING,
+    });
   };
   measure('weight', 'Weight', 'kg', 1, true);
+  scaleItem();
   measure('ketosis', 'Ketosis', '', 0, false);
   measure('ketosisPpm', 'Ketosis ppm', '', 0, false);
   if (f.bpAmSys) {

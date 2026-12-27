@@ -53,6 +53,7 @@ export function DataGrid({ d, ticked, onTick, onDay, onPasted, go }: {
     text: (r, c) => d.text(at(r), cols[c]),
     plain: (r, c) => { const t = d.text(at(r), cols[c]); return t && cols[c].kind === 'percent' ? `${t}%` : t; },
     cls: (r, c) => (d.flag(at(r))?.cells.includes(cols[c].key) ? 'odd' : d.lacks(at(r), cols[c]) ? 'bare' : undefined),
+    hint: (r, c) => d.likely(at(r)).get(cols[c].key),
     note: (r) => d.flag(at(r))?.say,
     save: (r, c, text) => d.save(at(r), cols[c], text),
     clear: (cells) => d.clear(cells.map(cell)),
