@@ -14,6 +14,7 @@ import { takeGroup, type RecentTake } from '../calc/suppRecent';
 import { suppUsualTime, suppWarnings, todayList, type ListItem, type ListRow } from '../calc/todayList';
 import { AllergyExtras, ItemRow, hmNow } from './CheckIn';
 import { AmountSheet, ExtraDose, TimeBox, useTicks } from './Supplements';
+import { ActivityRow } from './Activities';
 import { RestOfScale } from './DataDay';
 import { DrinkForm, quickWater } from './DrinksCard';
 import { EditTake } from './SuppRecent';
@@ -314,6 +315,7 @@ export function TodoCard({ model, compact, date }: { model: Model; compact?: boo
           <ul class="plain todo-list">{list.entered.map(row)}</ul>
         </>
       )}
+      <ActivityRow model={model} day={today} />
       {warnings.map((w) => <div key={w} class="banner warn small">{w}</div>)}
       <div class="todo-folds">
         {fold('later', 'Later', list.later)}

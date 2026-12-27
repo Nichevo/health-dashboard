@@ -1203,7 +1203,15 @@ a.open-day { font-weight: 600; margin-left: 6px; }
 .daily-field.odd input { background: var(--odd); color: var(--bad); font-weight: 700; }
 .daily-field small { font-size: 12px; color: var(--muted); min-height: 1.3em; }
 .daily-field small.bad { color: var(--bad); }
-.daily-field.long { grid-column: 1 / -1; }
+.act-words { display: flex; flex-direction: column; gap: 8px; }
+.act-words .field > span { font-size: 13px; font-weight: 600; color: var(--ink); }
+.act-words textarea { min-height: 88px; font-size: 16px; line-height: 1.4; field-sizing: content; }
+.act-words .chip, .act-ticks .chip, .act-add .chip { min-height: 40px; }
+.act-add { background: var(--bg); border-radius: 12px; padding: 12px; }
+.todo-open .act-add { padding: 0; }
+.act-row { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.act-row .todo-pill strong { display: inline-block; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.act-row .todo-pill.new { border-color: transparent; color: var(--accent); font-weight: 600; }
 .daily-form.rest { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); }
 .daily-field.likely input { border-style: dashed; border-color: var(--accent-faint); }
 .daily-field.likely.first input { border: 2px solid var(--accent); }

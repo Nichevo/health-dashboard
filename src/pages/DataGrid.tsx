@@ -8,9 +8,9 @@ import { isGap, type Daily, type Put } from './useDaily';
 /** What was pasted from somewhere else, and where. Shown before it's saved (see PastePanel). */
 export interface Pasted { block: string[][]; day: IsoDate; c: DailyColumn }
 
-const wide = (c: DailyColumn) => (c.key === 'comments' ? 240 : Math.max(c.kind === 'tick' ? 64 : c.kind === 'text' ? 122 : 76, Math.round(c.label.length * 7.7 + 24)));
+const wide = (c: DailyColumn) => (c.key === 'comments' ? 280 : c.kind === 'text' ? 240 : Math.max(c.kind === 'tick' ? 64 : 76, Math.round(c.label.length * 7.7 + 24)));
 const column = (c: DailyColumn): GridColumn => ({
-  key: c.key, label: c.label, small: c.auto ? 'auto' : c.unit ?? '', look: c.kind === 'text' || c.kind === 'tick' ? c.kind : 'number', width: wide(c), long: c.key === 'comments', auto: c.auto,
+  key: c.key, label: c.label, band: c.scale ? 'Measurements' : "Day's activity", small: c.auto ? 'auto' : c.unit ?? '', look: c.kind === 'text' || c.kind === 'tick' ? c.kind : 'number', width: wide(c), long: c.key === 'comments', auto: c.auto,
 });
 
 export function DataGrid({ d, ticked, onTick, onDay, onPasted, go }: {

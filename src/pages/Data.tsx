@@ -108,7 +108,7 @@ function DailyNumbers({ model, date, pick }: { model: Model; date?: string; pick
       {view === 'days' && opens}
       {pasted && <PastePanel d={d} pasted={pasted} close={() => setPasted(undefined)} />}
 
-      {view === 'day' ? <><DataDay d={d} day={day} go={go} open={(x) => setPanel(x === panel ? undefined : x)}>{opens}</DataDay><ChangeBar log={d} since={opened} /></> : (
+      {view === 'day' ? <><DataDay model={model} d={d} day={day} go={go} open={(x) => setPanel(x === panel ? undefined : x)}>{opens}</DataDay><ChangeBar log={d} since={opened} /></> : (
         <div class="card data-card">
           <DataGrid d={d} ticked={ticked} onTick={tick} onDay={setDay} onPasted={setPasted} go={target} />
           {/* Always as tall as it can get, so the numbers above never jump while you type. */}

@@ -1,3 +1,4 @@
+import type { RefObject } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 /** How saving what was typed went: what the cell shows now, or why it isn't saved. */
@@ -8,13 +9,14 @@ export type Saved = { ok: true; text: string } | { ok: false; why: string };
  * cell, also when fresh numbers come in meanwhile. Something that can't be
  * right stays on show in red and isn't saved.
  */
-export function CellInput({ text: held, label, number, list, likely = '', save, onBad, ...at }: {
+export function CellInput({ text: held, label, number, list, likely = '', area, save, onBad, ...at }: {
   text: string; label: string; /** Brings up the number keys on a phone. */ number?: boolean; /** Id of a list with suggestions. */ list?: string;
   /** Shown in grey while the cell is empty, and put in it to correct when you tap it. Left as it is, it isn't saved. */ likely?: string;
+  /** A big box for words: Enter starts a new line, and it grows with what's in it. */ area?: boolean;
   save: (text: string) => Saved; onBad?: (why: string | undefined) => void; class?: string; id?: string; placeholder?: string;
 }) {
   // A box has no room for line breaks and drops them. Left in here, looking at a comment would count as changing it.
-  const text = held.replace(/\s*[\r\n]+\s*/g, ' ');
+  const text = area ? held.replace(/\r\n?/g, '\n') : held.replace(/\s*[\r\n]+\s*/g, ' ');
   const box = useRef<HTMLInputElement>(null);
   /** The likely number, when that's what was put in the cell on tapping it. */
   const guess = useRef('');
@@ -50,6 +52,14 @@ export function CellInput({ text: held, label, number, list, likely = '', save, 
   const leave = useRef<() => void>();
   leave.current = () => { const el = box.current; if (el && el.value !== text && el.value !== sent.current && !(guess.current && el.value === guess.current)) save(el.value); };
   useLayoutEffect(() => () => leave.current!(), []);
+  if (area) {
+    return (
+      <textarea
+        class={at.class} id={at.id} ref={box as unknown as RefObject<HTMLTextAreaElement>} rows={3} defaultValue={text} aria-label={label} autocomplete="off"
+        onBlur={done} onKeyDown={(e) => { if (e.key === 'Escape') { e.currentTarget.value = text; say(undefined); } }}
+      />
+    );
+  }
   return (
     <input
       {...at} {...(likely ? { placeholder: likely } : {})} ref={box} type="text" defaultValue={text} aria-label={label} title={bad} aria-invalid={bad ? 'true' : undefined} list={list}

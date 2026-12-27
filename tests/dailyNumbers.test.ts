@@ -56,6 +56,13 @@ describe('the columns of the Data page', () => {
     expect([pickedColumns(undefined), pickedColumns('Lap time: 5 km: number')]).toEqual([[], [{ ref: 'Lap time: 5 km', kind: 'number' }]]);
   });
 
+  it('keeps the kind you gave an activity once you start using it', () => {
+    const raw = { daily_columns: 'Other Habits › Violin: number' };
+    const kind = (r: unknown[][]) => dailyColumns(map, { ...settings, raw }, r).columns.find((c) => c.label === 'Violin');
+    expect([kind([])?.kind, kind([])?.picked]).toEqual(['number', true]);
+    expect([kind([row({ Violin: 20 })])?.kind, kind([row({ Violin: 20 })])?.picked]).toEqual(['number', undefined]);
+  });
+
   it('knows whether there is more than the weight to type', () => {
     expect(hasScale(map, settings)).toBe(true);
     expect(hasScale(buildHeaderMap([['Date', 'Weight (Kg)']]), settings)).toBe(false);
