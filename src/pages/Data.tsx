@@ -5,7 +5,7 @@ import { formatWithDay, formatWithYear, isIsoDate, todayIso, type IsoDate } from
 import type { Model } from '../data/store';
 import { tableGroups } from '../data/tables';
 import { StatusBar } from '../ui/StatusBar';
-import { DataDay } from './DataDay';
+import { DataDay, LikelyBar } from './DataDay';
 import { DataGrid, type Pasted } from './DataGrid';
 import { ChangeBar, ChangesPanel, FlagNote, MovePanel, PastePanel, ToLookAt } from './DataPanels';
 import { DataTable } from './DataTable';
@@ -113,7 +113,7 @@ function DailyNumbers({ model, date, pick }: { model: Model; date?: string; pick
           <DataGrid d={d} ticked={ticked} onTick={tick} onDay={setDay} onPasted={setPasted} go={target} />
           {/* Always as tall as it can get, so the numbers above never jump while you type. */}
           <div class="data-foot small">
-            {d.flag(day) ? <FlagNote d={d} day={day} /> : <span class="muted"><span><i class="key bare" /> Missed</span> <span><i class="key odd" /> Looks mixed up</span></span>}
+            {d.flag(day) ? <FlagNote d={d} day={day} /> : d.likely(day).size ? <LikelyBar d={d} day={day} /> : <span class="muted"><span><i class="key bare" /> Missed</span> <span><i class="key odd" /> Looks mixed up</span></span>}
             {d.newest && d.newest.at >= opened ? <ChangeBar log={d} since={opened} /> : <span class="muted typing">Type over any cell · Tab or Enter moves on · copy and paste blocks</span>}
           </div>
         </div>

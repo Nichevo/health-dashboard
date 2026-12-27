@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'likely-numbers',
+    date: '2026-12-28',
+    title: 'Type your weight, and the rest fills in',
+    text: 'Once your weight is in, body fat, water, muscle and the rest show in grey as your scale most likely has them, going by your own last weigh-ins. Put muscle right first and the others follow from it. Correct what differs, then tap Save: grey numbers are never saved by themselves.',
+    href: '#/data',
+    link: 'Open today\'s numbers',
+  },
+  {
     id: 'night-water',
     date: '2026-12-27',
     title: 'Water in the night',

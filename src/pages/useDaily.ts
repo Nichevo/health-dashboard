@@ -1,5 +1,6 @@
 import { useMemo } from 'preact/hooks';
 import { useApp } from '../state';
+import { likelyNumbers } from '../calc/likely';
 import { dayChecker, type DayNumbers, type Flag } from '../calc/mixedUp';
 import { cellKey, isUndone, overlayOf, sameCell, undoOf, type CellEdit, type Change } from '../data/cells';
 import { bmiOf, dailyColumns, fractionAt, isBlank, readTyped, sayCell, showCell, valueOf, type DailyColumn, type Raw, type Typed } from '../data/dailyNumbers';
@@ -23,6 +24,9 @@ export const UNDO_MS = 2 * 3600_000;
 
 /** Longer stretches without rows (a year you didn't track) aren't listed day by day. */
 const LONG_GAP = 31;
+
+/** How many days back a day with only a weight still gets likely numbers for the rest. */
+const LIKELY_DAYS = 7;
 
 /** Today and every day before it, newest first. `dates` are the days with a row, in order. */
 export function listDays(dates: IsoDate[], today: IsoDate): (IsoDate | Gap)[] {
@@ -99,6 +103,26 @@ export function useDaily(model: Model) {
   const lacks = (day: IsoDate, c: DailyColumn) => day < today && c.scale && !c.auto && isBlank(raw(day, c)) && checker.usual(c.key, day) != null;
   const missed = (day: IsoDate) => empty(day) && typed.some((c) => lacks(day, c));
 
+  /**
+   * What the scale most likely showed for the numbers of a day that has a weight
+   * but not the rest, as typed. Older days only get them once you add the weight
+   * here. `kg` is a weight that was just saved and isn't in the sheet's copy yet.
+   */
+  const guessed = useMemo(() => new Map<string, Map<string, string>>(), [checker]);
+  const likely = (day: IsoDate, kg?: number | null): Map<string, string> => {
+    const id = `${day} ${kg ?? ''}`;
+    let got = guessed.get(id);
+    if (!got) {
+      const v = numbers(day, raw).v;
+      const fresh = day >= addDays(today, -LIKELY_DAYS) || (!!weight && over.has(cellKey(day, weight.column.index)));
+      const past = fresh ? listed.filter((x) => x < day).slice(-150).map((x) => numbers(x, raw)) : [];
+      const found = likelyNumbers(day, past, { ...v, weight: kg ?? v.weight }, typed.map((c) => c.def!));
+      got = new Map(typed.flatMap((c) => (found.has(c.key) ? [[c.key, showCell(c, found.get(c.key)!)] as const] : [])));
+      guessed.set(id, got);
+    }
+    return got;
+  };
+
   // ---------- changing ----------
 
   const edit = ({ day, c, raw: after }: Put): CellEdit => ({
@@ -131,6 +155,16 @@ export function useDaily(model: Model) {
 
   /** The same, for a box to type in. */
   const save = (day: IsoDate, c: DailyColumn, text: string): Saved => { const got = type(day, c, text); return got.ok ? { ok: true, text: showCell(c, got.raw) } : got; };
+
+  /** "That's what the scale says": the likely numbers of a day become its numbers. */
+  const saveLikely = (day: IsoDate, kg?: number | null) => {
+    const cells = [...likely(day, kg)].flatMap(([key, text]): Put[] => {
+      const c = typed.find((x) => x.key === key)!;
+      const got = read(day, c, text);
+      return got.ok ? [{ day, c, raw: got.raw }] : [];
+    });
+    put('typed', `${formatWithDay(day)}: ${cells.length === 1 ? inText(cells[0].c) : `the other ${cells.length} numbers`} added`, cells);
+  };
 
   const count = (n: number) => `${n} ${n === 1 ? 'number' : 'numbers'}`;
   const inSet = (habits: boolean) => (habits ? cols : scale);
@@ -191,7 +225,7 @@ export function useDaily(model: Model) {
     today, days, cols, scale, typed, missing, changes, say, newest, lastDone: lastDone && Date.now() - lastDone.at < UNDO_MS ? lastDone : undefined,
     raw, shown, text: (day: IsoDate, c: DailyColumn) => showCell(c, shown(day, c)),
     flag, empty, lacks, missed, usual: checker.usual, lastBefore, inLine,
-    read, type, save, put, move, swap, clear, fix, undo, itsRight,
+    likely, saveLikely, read, type, save, put, move, swap, clear, fix, undo, itsRight,
     undone: (c: Change) => isUndone(changes, c.id),
     waiting: changes.filter((c) => c.state === 'waiting').length,
   };

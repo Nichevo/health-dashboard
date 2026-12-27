@@ -46,6 +46,8 @@ export interface GridSource {
   line?: (r: number) => string | undefined;
   auto?: (r: number, c: number) => boolean;
   cls?: (r: number, c: number) => string | undefined;
+  /** Shown in grey in an empty cell: what probably goes there. */
+  hint?: (r: number, c: number) => string | undefined;
   /** More about a row, for its heading. */
   note?: (r: number) => string | undefined;
   save: (r: number, c: number, text: string) => Saved;
@@ -90,7 +92,7 @@ const Row = memo(function Row({ s, r, vis, xs, fixed, name, named, ticked, sel, 
           <div key={col.key} class={cls} role="gridcell" aria-colindex={c + 2} data-r={r} data-c={c} style={{ left: `${xs[c]}px`, width: `${xs[c + 1] - xs[c]}px` }}>
             {auto ? <span title={text.length > 12 ? text : undefined}>{text}</span>
               : col.look === 'tick' && /^x?$/i.test(text) ? <input type="checkbox" checked={text !== ''} aria-label={label} onChange={(e) => save(r, c, e.currentTarget.checked ? 'x' : '')} />
-              : <CellInput text={text} number={col.look === 'number'} label={label} save={(t) => save(r, c, t)} />}
+              : <CellInput text={text} number={col.look === 'number'} label={label} placeholder={s.hint?.(r, c)} save={(t) => save(r, c, t)} />}
           </div>
         );
       })}
@@ -362,7 +364,7 @@ export function Grid({ s, nameLabel, nameWidth, fixed = 0, ticked, onTick, onTic
           const name = line ? '' : s.name(r);
           const on = !line && !!ticked?.has(s.key(r));
           const marks: [number, number] | undefined = block && r >= block.r0 && r <= block.r1 ? [block.c0, block.c1] : undefined;
-          const sig = line ? `line ${s.line!(r)}` : JSON.stringify([name, on, marks, s.note?.(r), vis.map((c) => [s.text(r, c), cols[c].look, cols[c].auto || s.auto?.(r, c), s.cls?.(r, c)])]);
+          const sig = line ? `line ${s.line!(r)}` : JSON.stringify([name, on, marks, s.note?.(r), vis.map((c) => [s.text(r, c), cols[c].look, cols[c].auto || s.auto?.(r, c), s.cls?.(r, c), s.hint?.(r, c)])]);
           return <Row key={s.key(r)} s={s} r={r} vis={vis} xs={xs} fixed={fixed} name={name} named={nameLabel != null} ticked={on} sel={marks} sig={sig} onTick={onTick ? onTickRow : undefined} save={save} />;
         })}
       </div>

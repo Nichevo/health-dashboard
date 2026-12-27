@@ -143,6 +143,47 @@ describe('numbers on the wrong day', () => {
   });
 });
 
+describe('likely numbers', () => {
+  /** Today, with these numbers and nothing else. */
+  const only = (v: Record<string, unknown>) => { rows.set(0, HEADS.map((h) => (h === 'Date' ? isoToSerial(today) : v[h] ?? ''))); return page(); };
+
+  it('come up once there is a weight, for what is not there yet', () => {
+    const { d } = only({ 'Weight (Kg)': 80.1 });
+    expect([...d.likely(today).keys()]).toEqual(['bodyFat', 'water', 'bodyProtein', 'muscle', 'bone']);
+    expect(d.likely(today).get('bone')).toBe('3.0');
+    expect([...only({}).d.likely(today)]).toEqual([]);
+    // On Today the weight can be saved before the sheet has been read again.
+    expect(only({}).d.likely(today, 80.1).size).toBe(5);
+    expect(app.changeCells).not.toHaveBeenCalled();
+  });
+
+  it('follow what you put right', () => {
+    const { d } = only({ 'Weight (Kg)': 80.1, 'Muscle (kg)': 57.1 });
+    // 80.1 less 57.1 and 3.
+    expect(d.likely(today).get('bodyFat')).toBe('25.0');
+    expect(d.likely(today).has('muscle')).toBe(false);
+  });
+
+  it('are saved in one go when you say so, and leave alone what you typed', () => {
+    const { d } = only({ 'Weight (Kg)': 80.1, 'Muscle (kg)': 57.1 });
+    d.saveLikely(today);
+    const { what, cells } = made();
+    expect(what).toBe(`${label(today)}: the other 4 numbers added`);
+    expect(Object.keys(cells)).toEqual(['0 BF%', '0 Water', '0 Protein', '0 Bone mass (kg)']);
+    // Held the way the rows around it hold a percentage.
+    expect(cells['0 BF%']).toEqual([null, 0.25]);
+  });
+
+  it("don't come up for an old day, unless its weight was typed just now", () => {
+    rows.set(20, numbers(20).map((v, i) => (i < 2 ? v : '')));
+    const { d, col } = page();
+    expect(d.likely(day(20)).size).toBe(0);
+    d.type(day(20), col('weight'), '80.3');
+    app.changes = [{ ...(app.changeCells.mock.lastCall![0] as Change), id: 'a', at: Date.now(), tab: 'Tracking', state: 'waiting' }];
+    expect(page().d.likely(day(20)).size).toBe(5);
+  });
+});
+
 describe('the days on the Data page', () => {
   const end = '2026-12-24';
   it('always starts with today, however long ago the last row was', () => {

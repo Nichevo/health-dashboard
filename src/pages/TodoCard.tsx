@@ -11,6 +11,7 @@ import { takeGroup, type RecentTake } from '../calc/suppRecent';
 import { suppUsualTime, suppWarnings, todayList, type ListItem, type ListRow } from '../calc/todayList';
 import { AllergyExtras, ItemRow, hmNow } from './CheckIn';
 import { AmountSheet, ExtraDose, TimeBox, useTicks } from './Supplements';
+import { RestOfScale } from './DataDay';
 import { DrinkForm, quickWater } from './DrinksCard';
 import { EditTake } from './SuppRecent';
 import { dayName } from '../ui/DaySwitch';
@@ -210,8 +211,9 @@ export function TodoCard({ model, compact, date }: { model: Model; compact?: boo
     } else if (i.kind === 'number') {
       body = (
         <>
-          <NumberBox fields={[{ label: `${i.name}${i.unit ? ` (${i.unit})` : ''}`, value: i.number }]} onSave={async ([n]) => close(await numbers({ [i.field]: n }))} />
-          {i.scale && hasScale(model.map, model.settings) && <a class="small" href={`#/data/${today}`} style={{ fontWeight: 600 }}>Body fat, water, muscle and the rest ›</a>}
+          <NumberBox fields={[{ label: `${i.name}${i.unit ? ` (${i.unit})` : ''}`, value: i.number }]} onSave={async ([n]) => { const ok = await numbers({ [i.field]: n }); if (!i.scale || n == null || !hasScale(model.map, model.settings)) close(ok); }} />
+          {i.scale && i.number != null && hasScale(model.map, model.settings) && <RestOfScale model={model} day={today} kg={i.number} />}
+          {i.scale && hasScale(model.map, model.settings) && <a class="small" href={`#/data/${today}`} style={{ fontWeight: 600 }}>{i.number == null ? 'Body fat, water, muscle and the rest ›' : 'Open on the Data page ›'}</a>}
         </>
       );
     } else if (i.kind === 'bp') {

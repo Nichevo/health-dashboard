@@ -1204,6 +1204,13 @@ a.open-day { font-weight: 600; margin-left: 6px; }
 .daily-field small { font-size: 12px; color: var(--muted); min-height: 1.3em; }
 .daily-field small.bad { color: var(--bad); }
 .daily-field.long { grid-column: 1 / -1; }
+.daily-form.rest { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); }
+.daily-field.likely input { border-style: dashed; border-color: var(--accent-faint); }
+.daily-field.likely.first input { border: 2px solid var(--accent); }
+.daily-field input::placeholder, .dgrid input::placeholder { color: var(--muted); opacity: 0.75; font-style: italic; }
+.likely-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; background: var(--accent-soft); border-radius: 12px; padding: 8px 12px; font-size: 13px; }
+.daily-form > .likely-bar { grid-column: 1 / -1; }
+.likely-bar .grow { flex: 1 1 200px; }
 .daily-next .btn { flex: 1; min-height: 48px; }
 .daily-more { justify-content: space-between; flex-wrap: wrap; }
 .daily-more .link:disabled { opacity: .5; }
