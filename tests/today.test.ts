@@ -1,6 +1,6 @@
 // Made-up sample data only. Never put real values here.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { addDays } from '../src/data/dates';
+import { addDays, isoToSerial } from '../src/data/dates';
 import { buildModel, buildSupps, type Model } from '../src/data/store';
 import type { CheckIn } from '../src/data/checkins';
 import type { SuppSetting, SuppTake } from '../src/data/supplements';
@@ -72,6 +72,27 @@ describe('Today: one To do list', () => {
     const held = todayList(m, addDays(START, 5), at(8), { weight: 98.76 });
     expect(row(held.entered, 'measures')?.items[0].value).toBe('98.8 kg');
     expect(held.toEnter).toBe(todayList(m, addDays(START, 5), at(8)).toEnter - 1);
+  });
+
+  it('asks for body fat and the rest next to the weight, until all of them are in', () => {
+    const heads = [['', 'Measures', '', '', ''], ['Date', 'Weight (Kg)', 'BF%', 'Muscle (kg)', 'Water']];
+    const end = addDays(START, 9);
+    const list = (last: unknown[], saved = {}) => {
+      const rows = Array.from({ length: 10 }, (_, i) => [isoToSerial(addDays(START, i)), ...(i < 9 ? [80, 0.251, 57, ''] : last)]);
+      const m = buildModel({ loadedAt: 0, header: heads, tracking: [...heads, ...rows], trackingFirstRow: 1, settingsRows: [], testsRows: [], tabs: ['Tracking'] });
+      const l = todayList(m, end, at(8), saved);
+      const r = row(l.now, 'measures') ?? row(l.entered, 'measures')!;
+      return { l, item: r.items.find((i) => i.id === 'scale')!, names: names(r) };
+    };
+    const none = list([80, '', '', '']);
+    expect(none.names.slice(0, 2)).toEqual(['Weight', 'Body fat and the rest']);
+    expect([none.item.value, none.item.hint, none.item.bucket]).toEqual([null, undefined, 'now']);
+    expect(list([80, '', 57.2, '']).item.hint).toBe('1 of 2');
+    // Water is never filled in, so it isn't missed.
+    const all = list([80, 0.249, 57.2, '']);
+    expect([all.item.value, all.l.toEnter]).toEqual(['24.9%', none.l.toEnter - 1]);
+    // Typed a moment ago.
+    expect(list([80, '', 57.2, ''], { 'scale:bodyFat': 0.248 }).item.value).toBe('24.8%');
   });
 
   it('shows each thing once: no weigh-in row from the Status list as well', () => {

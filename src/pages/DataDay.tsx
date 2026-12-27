@@ -40,20 +40,20 @@ const firstToType = (d: Daily, day: IsoDate, kg?: number | null) => {
 };
 
 /** Says that the grey numbers aren't saved yet, and saves them once they match the scale. */
-export function LikelyBar({ d, day, kg }: { d: Daily; day: IsoDate; kg?: number | null }) {
+export function LikelyBar({ d, day, kg, onSaved }: { d: Daily; day: IsoDate; kg?: number | null; onSaved?: () => void }) {
   const n = d.likely(day, kg).size;
   if (!n) return null;
   const first = firstToType(d, day, kg);
   return (
     <div class="likely-bar" role="status">
       <span class="grow"><b>{n === 1 ? 'The grey number is' : 'Grey numbers are'} likely, not saved yet.</b> {first ? `Put ${inText(first)} right first: the rest follow from it.` : 'Correct what differs from your scale.'}</span>
-      <button type="button" class="btn small-btn primary" onClick={() => d.saveLikely(day, kg)}>{n === 1 ? 'Save it' : `Save these ${n}`}</button>
+      <button type="button" class="btn small-btn primary" onClick={() => { d.saveLikely(day, kg); onSaved?.(); }}>{n === 1 ? 'Save it' : `Save these ${n}`}</button>
     </div>
   );
 }
 
-/** On Today, once the weight is in: the rest of what the scale shows. */
-export function RestOfScale({ model, day, kg }: { model: Model; day: IsoDate; kg: number }) {
+/** On Today, next to the weight: the rest of what the scale shows. */
+export function RestOfScale({ model, day, kg, onSaved }: { model: Model; day: IsoDate; kg: number | null; onSaved: () => void }) {
   const d = useDaily(model);
   const box = useRef<HTMLDivElement>(null);
   // The weight is done, so the next thing to type is ready.
@@ -64,7 +64,8 @@ export function RestOfScale({ model, day, kg }: { model: Model; day: IsoDate; kg
   return (
     <div class="stack" style={{ gap: '10px' }} ref={box} onKeyDown={(e) => enterMovesOn(e, box.current!, d, day)}>
       <div class="form-grid daily-form rest">{d.typed.filter((c) => c.key !== 'weight').map((c) => <Box key={c.key} d={d} c={c} day={day} kg={kg} />)}</div>
-      <LikelyBar d={d} day={day} kg={kg} />
+      {kg == null && <div class="small muted">Enter your weight first, and the likely numbers show here.</div>}
+      <LikelyBar d={d} day={day} kg={kg} onSaved={onSaved} />
     </div>
   );
 }

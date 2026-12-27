@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { addDays, todayIso, type IsoDate } from '../data/dates';
 import type { Model } from '../data/store';
+import { cellKey, overlayOf } from '../data/cells';
+import { readFrom } from '../data/snapshot';
+import { TRACKING_TAB } from '../data/tracking';
 import { tagsFrom, type Part } from '../data/checkins';
-import { hasScale } from '../data/dailyNumbers';
+import { restOfScale } from '../data/dailyNumbers';
 import { withAnswers, type Answers } from '../calc/checkin';
 import { BUILT_IN } from '../calc/exercises';
 import type { TodayRow } from '../calc/supplements';
@@ -143,7 +146,13 @@ export function TodoCard({ model, compact, date }: { model: Model; compact?: boo
     const id = setInterval(() => setNow(minutesNow()), 60_000);
     return () => clearInterval(id);
   }, []);
-  const { justSaved, answer, numbers, reps } = useSaves(model, today, past);
+  const { justSaved: saves, answer, numbers, reps } = useSaves(model, today, past);
+  // What was typed for the scale's other numbers and isn't in the copy of the sheet yet.
+  const justSaved = useMemo(() => {
+    const over = overlayOf(app.changes.filter((c) => c.tab === TRACKING_TAB), readFrom(model.snapshot), model.map.columns);
+    const typed = restOfScale(model.map, model.settings).flatMap(({ def, column }) => { const k = cellKey(today, column.index); return over.has(k) ? [[`scale:${def.key}`, over.get(k) as number | null]] : []; });
+    return { ...saves, ...Object.fromEntries(typed) } as Record<string, number | null>;
+  }, [saves, app.changes, model, today]);
   const { takeUsual, takeAll } = useTicks(past ? today : undefined);
   const water = quickWater(model, app);
   const [open, setOpen] = useState<string | null>(null);
@@ -153,6 +162,7 @@ export function TodoCard({ model, compact, date }: { model: Model; compact?: boo
   const [extra, setExtra] = useState(false);
   const [drink, setDrink] = useState(false);
   const list = past ? pastList(model, today) : todayList(model, today, now, justSaved);
+  const scaleOpen = [...list.now, ...list.some].some((r) => r.items.some((i) => i.kind === 'scale' && i.value == null));
   const saved = model.checkins.find((c) => c.date === today);
   const hasSupps = model.supps.items.length > 0;
   const warnings = hasSupps ? suppWarnings(model, today) : [];
@@ -209,11 +219,17 @@ export function TodoCard({ model, compact, date }: { model: Model; compact?: boo
     } else if (i.kind === 'supp') {
       body = <TimeBox start={suppUsualTime(model, i.row.item, i.row.slot, today)} onSave={(time) => { setOpen(null); void takeUsual(i.row.item, i.row.slot, time); }} />;
     } else if (i.kind === 'number') {
+      const save = async ([n]: (number | null)[]) => {
+        if (!(await numbers({ [i.field]: n }))) return;
+        // After the weight comes the rest of the scale, as long as that isn't in yet.
+        setOpen(i.field === 'weight' && n != null && scaleOpen ? 'scale' : null);
+      };
+      body = <NumberBox fields={[{ label: `${i.name}${i.unit ? ` (${i.unit})` : ''}`, value: i.number }]} onSave={save} />;
+    } else if (i.kind === 'scale') {
       body = (
         <>
-          <NumberBox fields={[{ label: `${i.name}${i.unit ? ` (${i.unit})` : ''}`, value: i.number }]} onSave={async ([n]) => { const ok = await numbers({ [i.field]: n }); if (!i.scale || n == null || !hasScale(model.map, model.settings)) close(ok); }} />
-          {i.scale && i.number != null && hasScale(model.map, model.settings) && <RestOfScale model={model} day={today} kg={i.number} />}
-          {i.scale && hasScale(model.map, model.settings) && <a class="small" href={`#/data/${today}`} style={{ fontWeight: 600 }}>{i.number == null ? 'Body fat, water, muscle and the rest ›' : 'Open on the Data page ›'}</a>}
+          <RestOfScale model={model} day={today} kg={i.kg} onSaved={() => setOpen(null)} />
+          <a class="small" href={`#/data/${today}`} style={{ fontWeight: 600 }}>Open on the Data page ›</a>
         </>
       );
     } else if (i.kind === 'bp') {

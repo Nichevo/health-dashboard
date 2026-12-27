@@ -13,7 +13,7 @@ export const NEW_THINGS: NewThing[] = [
     id: 'likely-numbers',
     date: '2026-12-28',
     title: 'Type your weight, and the rest fills in',
-    text: 'Once your weight is in, body fat, water, muscle and the rest show in grey as your scale most likely has them, going by your own last weigh-ins. Put muscle right first and the others follow from it. Correct what differs, then tap Save: grey numbers are never saved by themselves.',
+    text: 'Once your weight is in, body fat, water, muscle and the rest show in grey as your scale most likely has them, going by your own last weigh-ins. Put muscle right first and the others follow from it. Correct what differs, then tap Save: grey numbers are never saved by themselves. On Today they have their own button next to Weight.',
     href: '#/data',
     link: 'Open today\'s numbers',
   },
