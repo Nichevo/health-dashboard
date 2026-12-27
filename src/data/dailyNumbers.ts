@@ -115,16 +115,18 @@ export function dailyColumns(map: HeaderMap, settings: Pick<Settings, 'columns' 
     else missing.push(def.label);
   }
   const recent = rows.slice(-LATELY);
+  const picks = pickedColumns(settings.raw?.daily_columns).map(({ ref, kind }) => ({ kind, column: findColumn(map, parseColumnRef(ref)).column }));
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.toLowerCase();
   for (const column of map.columns) {
     if (!column.name || !same(column.group, HABITS) || taken.has(column.index)) continue;
     const used = recent.map((r) => r?.[column.index]).filter((v) => v != null && v !== '');
     if (!used.length) continue;
     const ticks = used.filter((v) => String(v).trim().toLowerCase() === 'x').length;
-    add({ key: `habit:${column.name}`, label: column.name, kind: ticks >= used.length * 0.9 ? 'tick' : 'text', scale: false, column });
+    // One you added yourself keeps the kind you gave it.
+    const own = picks.find((x) => x.column?.index === column.index)?.kind;
+    add({ key: `habit:${column.name}`, label: column.name, ...(own === 'percent' ? { unit: '%' } : {}), kind: own ?? (ticks >= used.length * 0.9 ? 'tick' : 'text'), scale: false, column });
   }
-  for (const { ref, kind } of pickedColumns(settings.raw?.daily_columns)) {
-    const { column } = findColumn(map, parseColumnRef(ref));
+  for (const { column, kind } of picks) {
     if (column?.name && !taken.has(column.index)) add({ key: `picked:${column.letter}`, label: column.name, ...(kind === 'percent' ? { unit: '%' } : {}), kind, scale: false, picked: true, column });
   }
   const comments = columnOf(map, settings, { key: 'comments', refs: [{ header: 'Comments' }] }, taken);

@@ -61,6 +61,8 @@ export function useDaily(model: Model) {
   const days = useMemo(() => listDays(model.days.map((d) => d.date), today), [model.days, today]);
   const { columns: cols, missing } = useMemo(() => dailyColumns(map, settings, model.days.filter((d) => d.date <= today).map((d) => rows[d.row - snap.trackingFirstRow])), [map, settings, snap, today]);
   const scale = useMemo(() => cols.filter((c) => c.scale), [cols]);
+  /** What isn't from the scale: habits, chores, comments. */
+  const activities = useMemo(() => cols.filter((c) => !c.scale), [cols]);
   const typed = useMemo(() => scale.filter((c) => !c.auto), [scale]);
   const bmi = cols.find((c) => c.key === 'bmi' && c.auto);
   const weight = cols.find((c) => c.key === 'weight');
@@ -198,6 +200,9 @@ export function useDaily(model: Model) {
 
   // ---------- telling ----------
 
+  /** What a column held on the days before this one, oldest first. */
+  const before = (day: IsoDate, c: DailyColumn, most: number): string[] =>
+    listed.filter((x) => x < day && x >= addDays(day, -most)).map((x) => raw(x, c)).filter((v) => !isBlank(v)).map(String);
   /** The last time before this day that a column was filled in. */
   const lastBefore = (day: IsoDate, c: DailyColumn): { day: IsoDate; text: string } | undefined => {
     for (let i = 1; i <= 14; i++) {
@@ -222,9 +227,9 @@ export function useDaily(model: Model) {
   const lastDone = [...changes].reverse().find((c) => c.kind !== 'undone' && c.state !== 'refused' && !isUndone(changes, c.id));
 
   return {
-    today, days, cols, scale, typed, missing, changes, say, newest, lastDone: lastDone && Date.now() - lastDone.at < UNDO_MS ? lastDone : undefined,
+    today, days, cols, scale, activities, typed, missing, changes, say, newest, lastDone: lastDone && Date.now() - lastDone.at < UNDO_MS ? lastDone : undefined,
     raw, shown, text: (day: IsoDate, c: DailyColumn) => showCell(c, shown(day, c)),
-    flag, empty, lacks, missed, usual: checker.usual, lastBefore, inLine,
+    flag, empty, lacks, missed, usual: checker.usual, lastBefore, before, inLine,
     likely, saveLikely, read, type, save, put, move, swap, clear, fix, undo, itsRight,
     undone: (c: Change) => isUndone(changes, c.id),
     waiting: changes.filter((c) => c.state === 'waiting').length,

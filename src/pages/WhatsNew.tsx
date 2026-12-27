@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'days-activity',
+    date: '2026-12-28',
+    title: "Your day's activity has its own section",
+    text: 'Habits, chores and comments now sit together, on Today and on the Data page. Tick a habit with one tap, or tap what you often write for a chore. "+ Add an activity" puts something new on the list whenever you like.',
+    href: '#/today',
+    link: 'Open Today',
+  },
+  {
     id: 'likely-numbers',
     date: '2026-12-28',
     title: 'Type your weight, and the rest fills in',

@@ -4,6 +4,7 @@ import { addDays, formatShort, formatWithDay, formatWithYear, isoToSerial, type 
 import { TELLING } from '../calc/likely';
 import { toNumber, type DailyColumn } from '../data/dailyNumbers';
 import type { Model } from '../data/store';
+import { ActivitySection } from './Activities';
 import { CellInput } from './DataCell';
 import { FlagNote } from './DataPanels';
 import { inText, isGap, useDaily, type Daily } from './useDaily';
@@ -89,12 +90,9 @@ function Box({ d, c, day, kg }: { d: Daily; c: DailyColumn; day: IsoDate; kg?: n
   const last = c.scale ? d.lastBefore(day, c) : undefined;
   const text = d.text(day, c);
   const likely = d.likely(day, kg).get(c.key);
-  const cls = ['field', 'daily-field', likely && 'likely', likely && c.key === firstToType(d, day, kg)?.key && 'first', d.flag(day)?.cells.includes(c.key) && 'odd', c.key === 'comments' && 'long'].filter(Boolean).join(' ');
+  const cls = ['field', 'daily-field', likely && 'likely', likely && c.key === firstToType(d, day, kg)?.key && 'first', d.flag(day)?.cells.includes(c.key) && 'odd'].filter(Boolean).join(' ');
   const when = last && (isoToSerial(day) - isoToSerial(last.day) < 7 ? formatWithDay(last.day).split(' ')[0] : formatShort(last.day));
   if (c.auto) return <div class={cls}><span>{c.label}</span><output>{text}</output><small>Worked out</small></div>;
-  if (c.kind === 'tick') {
-    return <div class={cls}><span>{c.label}</span><button class="chip" aria-pressed={text ? 'true' : 'false'} aria-label={c.label} onClick={() => d.type(day, c, text ? '' : 'x')}>{text ? '✓ Done' : 'Not done'}</button></div>;
-  }
   return (
     <label class={cls} data-key={c.key}>
       <span>{c.label}{c.unit && c.unit.length < 3 && <i> {c.unit}</i>}</span>
@@ -106,9 +104,9 @@ function Box({ d, c, day, kg }: { d: Daily; c: DailyColumn; day: IsoDate; kg?: n
 
 interface DayProps { d: Daily; day: IsoDate; go: (day: IsoDate) => void; open: (what: 'move' | 'swap' | 'changes') => void; /** What was opened, under the buttons that open it. */ children?: ComponentChildren }
 
-export function DataDay(p: DayProps) {
+export function DataDay({ model, ...p }: DayProps & { model: Model }) {
   // A new day starts with fresh boxes: nothing half typed goes along.
-  return <><DayStrip d={p.d} day={p.day} go={p.go} /><DayForm key={p.day} {...p} /></>;
+  return <><DayStrip d={p.d} day={p.day} go={p.go} /><DayForm key={p.day} {...p} /><ActivitySection key={`act${p.day}`} d={p.d} model={model} day={p.day} /></>;
 }
 
 function DayForm({ d, day, go, open, children }: DayProps) {
@@ -124,7 +122,6 @@ function DayForm({ d, day, go, open, children }: DayProps) {
       <div class="form-grid three daily-form">
         {d.scale.map(field)}
         <LikelyBar d={d} day={day} />
-        {d.cols.filter((c) => !c.scale).map(field)}
       </div>
       {!odd && <FlagNote d={d} day={day} />}
       <div class="row daily-next">

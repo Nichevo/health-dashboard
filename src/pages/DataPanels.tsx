@@ -34,7 +34,7 @@ export function MovePanel({ d, kind, day, close }: { d: Daily; kind: 'move' | 's
         <input type="date" aria-label="Another day" value={to} max={d.today} onChange={(e) => { const v = e.currentTarget.value; if (isIsoDate(v) && v <= d.today && v !== day) setTo(v); }} />
       </div>
       <div class="small muted">{formatWithYear(day)}: {d.inLine(day) || 'nothing'}<br />{formatWithYear(to)}: {d.inLine(to) || 'nothing yet'}</div>
-      {d.cols.some((c) => !c.scale) && <label class="row small"><input type="checkbox" checked={habits} onChange={(e) => setHabits(e.currentTarget.checked)} /> Chores and comments too</label>}
+      {d.cols.some((c) => !c.scale) && <label class="row small"><input type="checkbox" checked={habits} onChange={(e) => setHabits(e.currentTarget.checked)} /> The day's activity and comments too</label>}
       <div class="row wrap">
         {kind === 'swap' || full
           ? <button class="btn primary small-btn" onClick={() => done(d.swap(day, to, habits))}>Swap the two days</button>
