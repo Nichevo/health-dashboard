@@ -14,6 +14,7 @@ import { checkOwnReadIfDue } from './data/ownCheck';
 import { keepSheetIfBehind } from './data/keepSheet';
 import { lookApartIfDue } from './data/apart';
 import { addChange, allChanges, sendCells, waitingChanges, type Change } from './data/cells';
+import { bringInTimeIfDue } from './data/timeSpentFeed';
 import { backUpIfDue, disconnectDropbox, finishDropbox } from './data/dropbox';
 import {
   addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, saveReview as storeSaveReview, saveExperiment as storeSaveExperiment, addLabs as storeAddLabs, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox, sheetUnchanged,
@@ -775,7 +776,7 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
     value.saveLevels(rows, true).catch(() => {});
   }, [model]);
 
-  // Just back from allowing the Dropbox backup: finish connecting it.
+  // Just back from allowing the Dropbox backup or LifeData's files: finish connecting it.
   const [dropbox, setDropbox] = useState(0);
   useEffect(() => {
     void finishDropbox().then((said) => { if (said) { toast(said); setDropbox((n) => n + 1); } });
@@ -789,6 +790,8 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       if (!navigator.onLine) return;
       if (isSignedIn() && !databaseLeads()) void backUpIfDue(id);
       await backUpDatabaseIfDue();
+      // New days reload the app, and this comes round again after that.
+      if (isSignedIn() && (await bringInTimeIfDue(id, model))) { void load(id); return; }
       if (databaseLeads()) {
         // What you typed in the sheet out of habit shows up here too.
         if (await lookApartIfDue(id)) void load(id);

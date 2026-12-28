@@ -1,5 +1,6 @@
 import { addDays, type IsoDate } from '../data/dates';
 import type { DayRow } from '../data/tracking';
+import { TIME_FIELD } from '../data/timeSpent';
 import { isArchived, type Rule, type TestDef } from '../data/tests';
 import { FINDING_METHOD, type FindingGroup, type FindingRecord } from '../data/findings';
 import type { LifeEvent } from '../data/lifeEvents';
@@ -437,6 +438,10 @@ export function bodyHabits(byDate: Map<IsoDate, DayRow>, today: IsoDate): Habit[
   return out;
 }
 
+/** Less time than this in a group (minutes) is passing by, not a visit. */
+const TIME_ANY = 15;
+const isTime = (source: string) => source.startsWith(`field:${TIME_FIELD}`);
+
 // ---------- more habits, with cut-offs from your own data ----------
 
 /** "22:45" from minutes after noon. */
@@ -507,6 +512,18 @@ export function moreHabits(byDate: Map<IsoDate, DayRow>, today: IsoDate, exercis
     const label = k.slice(4).replace(/_/g, ' ');
     const name = label.charAt(0).toUpperCase() + label.slice(1);
     add(`field:${k}`, 'marked', '', name, `tagged the day "${name}"`);
+  }
+  // How the day was spent (LifeData): your top and bottom third of time in each group, or any at all for one you don't have most days.
+  const timeKeys = new Set(days.flatMap((d) => Object.keys(d.f).filter((k) => k.startsWith(TIME_FIELD))));
+  for (const k of timeKeys) {
+    const group = k.slice(TIME_FIELD.length);
+    const xs = vals(k);
+    const h = (min: number) => `${Math.round((min / 60) * 10) / 10} h`;
+    const high = q(xs, 2 / 3, 30);
+    const low = q(xs, 1 / 3, 30);
+    if (xs.length >= 60 && xs.filter((v) => v >= TIME_ANY).length < xs.length * (2 / 3)) add(`field:${k}`, 'at_least', TIME_ANY, `Any ${group} time`, `had ${TIME_ANY} minutes or more of ${group} time`);
+    if (high) add(`field:${k}`, 'at_least', high, `${group} ${h(high)}+`, `had ${h(high)} or more of ${group} time`);
+    if (low && low !== high) add(`field:${k}`, 'below', low, `${group} under ${h(low)}`, `had under ${h(low)} of ${group} time`);
   }
   return out;
 }
@@ -863,6 +880,8 @@ export function confounder(p: Prepared, f: Finding, habits: Habit[]): Confounder
   let best: { h: Habit; on: number; off: number; s: (boolean | null)[] } | null = null;
   for (const h of habits) {
     if (habitKey(h) === habitKey(f.habit) || h.source === f.habit.source || OUTCOME_SOURCE[f.outcome] === h.source) continue;
+    // More time in one group is always less in the others.
+    if (isTime(h.source) && isTime(f.habit.source)) continue;
     const s = habitSeries(p.dates, p.byDate, h);
     let a = 0, an = 0, b = 0, bn = 0;
     on.forEach((m, i) => {
@@ -1030,6 +1049,8 @@ export function groupChanges(saved: FindingRecord[], now: Finding[], today: IsoD
   const migrating = !first && !saved.some((r) => (r.method ?? 1) >= FINDING_METHOD);
   // A kind of finding read for the first time shouldn't flood Today either.
   const seenKinds = new Set(saved.map((r) => kindOfKey(r.key)));
+  // Nor should the first findings about how you spend your time, which can come with years of older days.
+  const timeSeen = saved.some((r) => isTime(r.key));
   const byKey = new Map(saved.map((r) => [r.key, r]));
   const was = (r: FindingRecord) => `${r.group}${r.sure != null ? ` ${r.sure}` : ''}`;
   const out: Omit<FindingRecord, 'row'>[] = [];
@@ -1038,7 +1059,7 @@ export function groupChanges(saved: FindingRecord[], now: Finding[], today: IsoD
     if (r?.archivedOn) continue;
     if (r && r.group === f.group && !migrating) continue;
     const moved = migrating && !!r && r.group !== f.group;
-    const since = migrating ? r?.since : first || !seenKinds.has(f.kind) ? undefined : today;
+    const since = migrating ? r?.since : first || !seenKinds.has(f.kind) || (!timeSeen && isTime(f.key)) ? undefined : today;
     // A real change of group (not the one-off rewrite) counts towards "on and off".
     const moves = r && !migrating && r.group !== f.group ? (r.moves ?? 0) + 1 : r?.moves;
     out.push({ key: f.key, name: findingName(f), group: f.group, since, sure: f.group === 'focus' ? null : f.sure, archivedOn: undefined, method: FINDING_METHOD, before: moved ? was(r!) : r?.before, movedOn: moved ? today : r?.movedOn, moves });

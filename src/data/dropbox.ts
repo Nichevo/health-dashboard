@@ -8,12 +8,19 @@
 // The first time the dashboard opens each day it saves one file named after
 // the weekday, replacing last week's, and one for the month. That keeps a week
 // of daily copies and a copy for every month, with nothing to tidy up.
+//
+// The sign-in itself is also used for reading LifeData's daily files
+// (timeSpentFeed.ts), with LifeData's own app key and a sign-in of its own.
 
 import { exportSheet, type SheetFileCopy } from '../google/exportSheet';
 import { backUpAgain, shareDropbox } from './databaseBackup';
 import { todayIso, type IsoDate } from './dates';
 
-const KEY = 'hd.dropbox';
+/** The sign-ins there can be, and where each is kept on this device. */
+export const SIGN_IN_KEYS = { backup: 'hd.dropbox', time: 'hd.timeFeed' } as const;
+export type DropboxUse = keyof typeof SIGN_IN_KEYS;
+const SCOPES: Record<DropboxUse, string> = { backup: 'files.content.write', time: 'files.metadata.read files.content.read' };
+const KEY = SIGN_IN_KEYS.backup;
 const PENDING = 'hd.dropboxSignIn';
 const TOKEN_URL = 'https://api.dropboxapi.com/oauth2/token';
 const UPLOAD_URL = 'https://content.dropboxapi.com/2/files/upload';
@@ -44,8 +51,9 @@ export function backupState(): BackupState | null {
 
 const keep = (s: BackupState) => { localStorage.setItem(KEY, JSON.stringify(s)); };
 
-export function disconnectDropbox(): void {
-  try { localStorage.removeItem(KEY); localStorage.removeItem(PENDING); } catch { /* storage unavailable */ }
+/** Forgets one sign-in, or both. */
+export function disconnectDropbox(use?: DropboxUse): void {
+  try { for (const k of use ? [SIGN_IN_KEYS[use]] : Object.values(SIGN_IN_KEYS)) localStorage.removeItem(k); localStorage.removeItem(PENDING); } catch { /* storage unavailable */ }
 }
 
 /** Where Dropbox sends you back to; it has to be listed in the Dropbox app exactly like this. */
@@ -54,15 +62,15 @@ export const redirectUri = () => `${location.origin}/`;
 const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const random = () => b64url(crypto.getRandomValues(new Uint8Array(48)));
 
-/** Goes to Dropbox to allow the backup; it comes back to finishDropbox. */
-export async function connectDropbox(appKey: string): Promise<void> {
+/** Goes to Dropbox to allow the backup, or reading LifeData's files; it comes back to finishDropbox. */
+export async function connectDropbox(appKey: string, use: DropboxUse = 'backup'): Promise<void> {
   const verifier = random();
   const state = random();
-  localStorage.setItem(PENDING, JSON.stringify({ appKey, verifier, state, at: Date.now() }));
+  localStorage.setItem(PENDING, JSON.stringify({ use, appKey, verifier, state, at: Date.now() }));
   const challenge = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
   const q = new URLSearchParams({
     client_id: appKey, response_type: 'code', redirect_uri: redirectUri(), code_challenge: challenge, code_challenge_method: 'S256',
-    token_access_type: 'offline', scope: 'files.content.write', state,
+    token_access_type: 'offline', scope: SCOPES[use], state,
   });
   location.assign(`https://www.dropbox.com/oauth2/authorize?${q}`);
 }
@@ -77,13 +85,17 @@ async function tokenCall(form: Record<string, string>): Promise<DropboxToken> {
   throw new Error(body.error_description || body.error || `Dropbox answered ${res.status}.`);
 }
 
+/** A pass for the next few hours, from the lasting sign-in. */
+export const accessToken = async (appKey: string, refresh: string): Promise<string> =>
+  (await tokenCall({ grant_type: 'refresh_token', refresh_token: refresh, client_id: appKey })).access_token!;
+
 /**
  * Run once as the app opens: when Dropbox has just sent you back, finishes
  * connecting. Returns a line to show, or null when this isn't that visit.
  */
 export async function finishDropbox(): Promise<string | null> {
   const q = new URLSearchParams(location.search);
-  let p: { appKey: string; verifier: string; state: string; at: number } | null = null;
+  let p: { use?: DropboxUse; appKey: string; verifier: string; state: string; at: number } | null = null;
   try { p = JSON.parse(localStorage.getItem(PENDING) ?? 'null'); } catch { /* not ours */ }
   if (!p || !q.get('state') || q.get('state') !== p.state) return null;
   localStorage.removeItem(PENDING);
@@ -95,6 +107,10 @@ export async function finishDropbox(): Promise<string | null> {
   try {
     const t = await tokenCall({ grant_type: 'authorization_code', code, client_id: p.appKey, redirect_uri: redirectUri(), code_verifier: p.verifier });
     if (!t.refresh_token) throw new Error('Dropbox gave no lasting sign-in.');
+    if (p.use === 'time') {
+      localStorage.setItem(SIGN_IN_KEYS.time, JSON.stringify({ appKey: p.appKey, refresh: t.refresh_token }));
+      return "Dropbox connected. LifeData's days come in now.";
+    }
     keep({ appKey: p.appKey, refresh: t.refresh_token });
     // Your own database is backed up by the server, so that needs the sign-in too. Without a database this does nothing.
     await shareDropbox(p.appKey, t.refresh_token).then(backUpAgain, () => {});
@@ -149,9 +165,9 @@ export function backUpNow(sheetId: string, make: (id: string) => Promise<SheetFi
     const day = todayIso();
     let next: BackupState;
     try {
-      const [copy, t] = await Promise.all([make(sheetId), tokenCall({ grant_type: 'refresh_token', refresh_token: s.refresh, client_id: s.appKey })]);
+      const [copy, token] = await Promise.all([make(sheetId), accessToken(s.appKey, s.refresh)]);
       const files = backupFiles(day, copy.ext);
-      for (const f of files) await upload(t.access_token!, f, copy.blob);
+      for (const f of files) await upload(token, f, copy.blob);
       next = { appKey: s.appKey, refresh: s.refresh, day, at: Date.now(), triedAt: Date.now(), bytes: copy.blob.size, file: files[0].slice(1) };
     } catch (e) {
       const why = e instanceof TypeError ? 'No connection.' : e instanceof Error ? e.message : String(e);

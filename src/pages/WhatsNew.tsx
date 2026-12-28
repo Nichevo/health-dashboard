@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'time-spent',
+    date: '2026-12-28',
+    title: 'How you spend your time, next to your health',
+    text: 'LifeData can now send how many minutes a day went to Home, Work and your other groups. Findings then checks whether long or short days in each go with your sleep, weight, stress and the rest. It takes a few steps to connect once, in Settings.',
+    href: '#/setup',
+    link: 'Open Settings',
+  },
+  {
     id: 'days-activity',
     date: '2026-12-28',
     title: "Your day's activity has its own section",

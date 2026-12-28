@@ -69,6 +69,7 @@ export interface Settings {
     plan: string;
     reviews: string;
     labs: string;
+    timeSpent: string;
     checkins: string;
     experiments: string;
     exerciseLevels: string;
@@ -243,6 +244,7 @@ export function parseSettings(rows: unknown[][]): Settings {
       plan: raw['tab.plan'] || 'Plan',
       reviews: raw['tab.reviews'] || 'Reviews',
       labs: raw['tab.labs'] || 'Labs',
+      timeSpent: raw['tab.time_spent'] || 'Time spent',
       checkins: raw['tab.checkins'] || 'Check-ins',
       experiments: raw['tab.experiments'] || 'Experiments',
       exerciseLevels: raw['tab.exercise_levels'] || 'Exercise levels',

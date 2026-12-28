@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { addDays, todayIso } from '../data/dates';
 import { CATEGORIES, READ_WHEN_LABELS, RULE_LABELS, isArchived, newTestId, type ReadWhen, type Rule, type TestDef } from '../data/tests';
+import { timeGroups } from '../data/timeSpent';
 import { COMING_OUTCOMES, OUTCOMES, VERDICT_LABEL, evaluate, matches, sourceOptions, valueProblem, type Result } from '../calc/testEngine';
 import { StatusBar } from '../ui/StatusBar';
 import { LineChart } from '../ui/LineChart';
@@ -321,7 +322,7 @@ function NewTest() {
   const againId = q.get('again');
   const base = model?.tests.find((x) => x.id === againId);
   const today = todayIso();
-  const sources = useMemo(() => sourceOptions(model ? suppHabitNames(model) : []), [model]);
+  const sources = useMemo(() => sourceOptions(model ? suppHabitNames(model) : [], [], timeGroups(model?.timeSpent ?? [])), [model]);
   const [f, setF] = useState({
     name: base?.name ?? q.get('name') ?? '',
     category: base?.category ?? CATEGORIES[0],

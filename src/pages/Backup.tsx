@@ -86,7 +86,7 @@ export function BackupCard() {
           <div class="small muted">The first time you open the dashboard each day it saves a copy of your whole sheet to the app's own folder in Dropbox: one for each weekday, replaced every week, and one for each month. <a href="#/setup/database">Your own database</a> has a backup of its own, which doesn't depend on this device.</div>
           <div class="row" style={{ flexWrap: 'wrap' }}>
             <button class="btn primary" onClick={now} disabled={busy || !signedIn}>{busy ? 'Backing up…' : 'Back up now'}</button>
-            <button class="btn" onClick={() => { disconnectDropbox(); setState(null); }} disabled={busy}>Disconnect</button>
+            <button class="btn" onClick={() => { disconnectDropbox('backup'); setState(null); }} disabled={busy}>Disconnect</button>
           </div>
         </>
       ) : (
