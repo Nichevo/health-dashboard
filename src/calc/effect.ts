@@ -149,6 +149,7 @@ export const NOTICE: Record<string, NoticeSpec> = {
   glucose_avg_same: { value: 0.2, unit: 'mmol/L', label: 'Average glucose' },
   glucose_in_range_same: { value: 5, unit: '%', label: 'Glucose time in range' },
   check_mood_next: { value: 0.5, unit: '', label: 'Mood' },
+  lifehelper_mood_same: { value: 0.3, unit: '', label: 'Mood (LifeHelper)' },
   check_energy_next: { value: 0.5, unit: '', label: 'Energy' },
   check_hunger_next: { value: 0.5, unit: '', label: 'Hunger' },
   check_digestion_next: { value: 0.5, unit: '', label: 'Digestion' },

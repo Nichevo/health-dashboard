@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { useApp } from '../state';
 import { addDays, isoToSerial, todayIso } from '../data/dates';
 import { MEASURES, pairs, relation, strengthWord, type Pair } from '../calc/explore';
+import { MOOD_FIELD } from '../data/moods';
 import { SeriesChart } from '../ui/SeriesChart';
 import { xDate } from './trends/common';
 import { shortDate } from '../ui/format';
@@ -65,6 +66,8 @@ export function ExplorePage() {
   const today = todayIso();
   const days = RANGES.find((r) => r.id === st.range)?.days ?? 182;
   const from = days ? addDays(today, -days) : model.days[0]?.date ?? today;
+  // LifeHelper's mood is only a choice once it has sent some.
+  const options = MEASURES.filter((m) => m.key !== MOOD_FIELD || !!model?.moods.length);
   const A = MEASURES.find((m) => m.key === st.a) ?? MEASURES[0];
   const Bm = MEASURES.find((m) => m.key === st.b) ?? MEASURES[1];
   const ps = pairs(model.byDate, A.key, Bm.key, st.lag, from, addDays(today, -st.lag));
@@ -87,8 +90,8 @@ export function ExplorePage() {
       <h1>Explore</h1>
       <div class="card stack" style={{ gap: '10px' }}>
         <div class="explore-pick">
-          <label>First<select value={A.key} onChange={(e) => set({ a: (e.currentTarget as HTMLSelectElement).value })}>{MEASURES.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}</select></label>
-          <label>Then<select value={Bm.key} onChange={(e) => set({ b: (e.currentTarget as HTMLSelectElement).value })}>{MEASURES.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}</select></label>
+          <label>First<select value={A.key} onChange={(e) => set({ a: (e.currentTarget as HTMLSelectElement).value })}>{options.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}</select></label>
+          <label>Then<select value={Bm.key} onChange={(e) => set({ b: (e.currentTarget as HTMLSelectElement).value })}>{options.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}</select></label>
         </div>
         <div class="between" style={{ flexWrap: 'wrap', gap: '8px' }}>
           <div class="seg" role="group" aria-label="When">{LAGS.map((l) => <button key={l.v} aria-pressed={st.lag === l.v ? 'true' : 'false'} onClick={() => set({ lag: l.v })}>{l.label}</button>)}</div>

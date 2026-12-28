@@ -4,7 +4,7 @@ import { TIME_FIELD } from '../data/timeSpent';
 import { isArchived, type Rule, type TestDef } from '../data/tests';
 import { FINDING_METHOD, type FindingGroup, type FindingRecord } from '../data/findings';
 import type { LifeEvent } from '../data/lifeEvents';
-import { CHECK_OUTCOMES, OUTCOMES, matches, type OutcomeDef } from './testEngine';
+import { CHECK_OUTCOMES, MOOD_OUTCOME, OUTCOMES, matches, type OutcomeDef } from './testEngine';
 import { IDEA_OUTCOMES, type IdeaSource } from './ideas';
 import { mean, phi, stdev } from './stats';
 import { acf, inflationOf, noticeFor, sizeOf, typicalSpread } from './effect';
@@ -238,14 +238,14 @@ function series(def: OutcomeDef, dates: IsoDate[], byDate: Map<IsoDate, DayRow>)
  * 3 days to show), and the rest of the day and next day: readiness, time to
  * fall asleep, daytime heart rate, next-day steps, what you ate, and glucose.
  */
-export const DAILY_OUTCOMES = [...IDEA_OUTCOMES, 'weight_change_3', 'ketosis_2', 'readiness_next', 'latency_night', 'daytime_hr_same', 'steps_next', 'net_carbs_same', 'kcal_same', 'glucose_avg_same', 'glucose_in_range_same', ...CHECK_OUTCOMES];
+export const DAILY_OUTCOMES = [...IDEA_OUTCOMES, 'weight_change_3', 'ketosis_2', 'readiness_next', 'latency_night', 'daytime_hr_same', 'steps_next', 'net_carbs_same', 'kcal_same', 'glucose_avg_same', 'glucose_in_range_same', ...CHECK_OUTCOMES, MOOD_OUTCOME];
 /** What a habit 2 or 3 days before is read against. */
 export const LATER_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'readiness_next', 'stress_same', 'weight_change_next', 'ketosis_next', 'check_eczema_next', 'check_digestion_next', 'check_stool_next', 'check_allergy_next'];
 export const LAGS = [2, 3];
 /** What the weeks after a life event are read against (plain values). */
 export const EVENT_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'readiness_next', 'stress_same', 'steps_same'];
 /** What a body state is read against: the rest of that day, that night and next morning. */
-export const BODY_OUTCOMES = ['stress_same', 'daytime_hr_same', 'steps_same', 'walk_same', 'net_carbs_same', 'kcal_same', 'caffeine_same', 'caffeine_next', 'alcohol_same', 'sleep_score_night', 'sleep_hours_night', 'hrv_night', 'weight_change_next', 'ketosis_next'];
+export const BODY_OUTCOMES = ['stress_same', 'daytime_hr_same', 'steps_same', 'walk_same', 'net_carbs_same', 'kcal_same', 'caffeine_same', 'caffeine_next', 'alcohol_same', 'sleep_score_night', 'sleep_hours_night', 'hrv_night', 'weight_change_next', 'ketosis_next', MOOD_OUTCOME];
 /** What build-ups are read against: slow-moving measures, as plain values (not trend-adjusted). */
 export const BUILDUP_OUTCOMES = ['sleep_score_night', 'sleep_hours_night', 'hrv_night', 'lowest_hr_night', 'awake_night', 'stress_same', 'readiness_next', 'ketosis_next', 'check_eczema_next', 'check_allergy_next'];
 /** What an allergy day is read against: the rest of that day, that night and next morning, and how you felt. */
@@ -1051,6 +1051,9 @@ export function groupChanges(saved: FindingRecord[], now: Finding[], today: IsoD
   const seenKinds = new Set(saved.map((r) => kindOfKey(r.key)));
   // Nor should the first findings about how you spend your time, which can come with years of older days.
   const timeSeen = saved.some((r) => isTime(r.key));
+  // The same goes for LifeHelper's moods.
+  const isMood = (key: string) => key.endsWith(`>${MOOD_OUTCOME}`);
+  const moodSeen = saved.some((r) => isMood(r.key));
   const byKey = new Map(saved.map((r) => [r.key, r]));
   const was = (r: FindingRecord) => `${r.group}${r.sure != null ? ` ${r.sure}` : ''}`;
   const out: Omit<FindingRecord, 'row'>[] = [];
@@ -1059,7 +1062,7 @@ export function groupChanges(saved: FindingRecord[], now: Finding[], today: IsoD
     if (r?.archivedOn) continue;
     if (r && r.group === f.group && !migrating) continue;
     const moved = migrating && !!r && r.group !== f.group;
-    const since = migrating ? r?.since : first || !seenKinds.has(f.kind) || (!timeSeen && isTime(f.key)) ? undefined : today;
+    const since = migrating ? r?.since : first || !seenKinds.has(f.kind) || (!timeSeen && isTime(f.key)) || (!moodSeen && isMood(f.key)) ? undefined : today;
     // A real change of group (not the one-off rewrite) counts towards "on and off".
     const moves = r && !migrating && r.group !== f.group ? (r.moves ?? 0) + 1 : r?.moves;
     out.push({ key: f.key, name: findingName(f), group: f.group, since, sure: f.group === 'focus' ? null : f.sure, archivedOn: undefined, method: FINDING_METHOD, before: moved ? was(r!) : r?.before, movedOn: moved ? today : r?.movedOn, moves });

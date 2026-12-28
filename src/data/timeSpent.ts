@@ -1,7 +1,7 @@
 import { addDays, type IsoDate } from './dates';
 import { toDate, toNum } from './oura';
 import type { DayRow } from './tracking';
-import { safeText } from './write';
+import { planDayWrite, type TabWrite } from './dayTab';
 
 // The Time spent tab: how each day was spent, in minutes by group (Home, Work…),
 // from LifeData's daily file. The app writes the tab itself (timeSpentFeed.ts):
@@ -60,63 +60,13 @@ export function readDayFile(body: string, date: IsoDate): TimeDay['minutes'] | n
   return out;
 }
 
-export interface TimeWrite {
-  columns: number;
-  /** Rows the tab has to have room for. */
-  rows: number;
-  /** The headings, when there are new ones. */
-  header?: unknown[];
-  /** The first row that changes (from 1), and everything from there down. */
-  from: number;
-  values: unknown[][];
-}
-
-/**
- * What to write so the tab has these days too, in date order. Days it has
- * already are replaced, all others stay. Doing it twice changes nothing, so it
- * doesn't matter when two devices bring in the same days.
- */
-export function planTimeWrite(rows: unknown[][], days: TimeDay[]): TimeWrite | null {
-  const head = (rows[0] ?? []).map(text);
-  const before = head.length;
-  const column = (name: string) => { const i = head.indexOf(name); return i >= 0 ? i : head.push(name) - 1; };
-  const date = column(DATE);
-  const version = column(VERSION);
-  const groups = new Map(days.flatMap((d) => Object.keys(d.minutes)).map((g) => [g, column(`${g}${UNIT}`)]));
-  const width = head.length;
-  const cells = (r: unknown[]) => Array.from({ length: width }, (_, i) => { const v = r[i] ?? ''; return typeof v === 'string' ? safeText(v) : v; });
-
-  const old = rows.slice(1);
-  const kept = new Map<IsoDate, unknown[]>();
-  const loose: unknown[][] = [];
-  for (const r of old) {
-    const d = toDate(r?.[date]);
-    if (d) kept.set(d, r);
-    // A row without a date is yours: it goes below the days.
-    else if (r?.some((v) => text(v) !== '')) loose.push(r);
-  }
-  const lines = new Map([...kept].map(([d, r]) => { const line = cells(r); line[date] = d; return [d, line]; }));
-  for (const d of days) {
-    const line = lines.get(d.date) ?? cells([]);
-    head.forEach((h, i) => { if (groupOf(h)) line[i] = ''; });
-    for (const [g, n] of Object.entries(d.minutes)) line[groups.get(g)!] = n;
-    line[date] = d.date;
-    line[version] = d.version;
-    lines.set(d.date, line);
-  }
-  const next = [...[...lines].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, l]) => l), ...loose.map(cells)];
-  while (next.length < old.length) next.push(cells([]));
-
-  const same = (a: unknown[], b: unknown[] | undefined) => a.every((v, i) => (i === date ? v === toDate(b?.[i]) || text(v) === text(b?.[i]) : text(v) === text(safeText(text(b?.[i])))));
-  const first = next.findIndex((l, i) => !same(l, old[i]));
-  if (first < 0 && width === before) return null;
-  return {
-    columns: width,
-    rows: next.length + 1,
-    ...(width > before ? { header: head.map(safeText) } : {}),
-    from: first < 0 ? 0 : first + 2,
-    values: first < 0 ? [] : next.slice(first),
-  };
+/** What to write so the tab has these days too. A corrected day loses the groups it no longer has. */
+export function planTimeWrite(rows: unknown[][], days: TimeDay[]): TabWrite | null {
+  const groups = [...new Set(days.flatMap((d) => Object.keys(d.minutes)))].map((g) => `${g}${UNIT}`);
+  return planDayWrite(rows, [DATE, VERSION, ...groups], days.map((d) => ({
+    date: d.date,
+    cells: { [VERSION]: d.version, ...Object.fromEntries(Object.entries(d.minutes).map(([g, n]) => [`${g}${UNIT}`, n])) },
+  })), (h) => !!groupOf(h));
 }
 
 /** Where a day's minutes go on its Tracking day. */

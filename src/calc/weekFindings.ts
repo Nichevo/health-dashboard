@@ -1,7 +1,7 @@
 import { addDays, type IsoDate } from '../data/dates';
 import type { DayRow } from '../data/tracking';
 import type { FindingRecord } from '../data/findings';
-import { OUTCOMES } from './testEngine';
+import { MOOD_OUTCOME, OUTCOMES } from './testEngine';
 import { habitSeries, laggedSeries, type Finding, type Habit } from './findings';
 import { mean } from './stats';
 
@@ -23,7 +23,7 @@ export function areaOf(outcome: string): Area {
   if (/^(stress_|daytime_hr)/.test(outcome)) return 'Stress and heart';
   if (/^(steps_|walk_)/.test(outcome)) return 'Activity';
   if (/^(caffeine|alcohol)/.test(outcome)) return 'Drinks';
-  if (outcome.startsWith('check_')) return 'How you feel';
+  if (outcome.startsWith('check_') || outcome === MOOD_OUTCOME) return 'How you feel';
   return 'Other';
 }
 

@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'lifehelper-swap',
+    date: '2026-12-29',
+    title: 'Your LifeHelper mood, next to your health',
+    text: 'The dashboard and LifeHelper can now swap days through Dropbox: your stress, recovery, HRV and readiness go there, and your average mood per day comes here. Findings then checks what goes with better and worse days. It takes a few steps to connect once, in Settings.',
+    href: '#/setup',
+    link: 'Open Settings',
+  },
+  {
     id: 'time-spent',
     date: '2026-12-28',
     title: 'How you spend your time, next to your health',

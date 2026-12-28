@@ -76,6 +76,15 @@ export function timeFeedRow(s: { error?: string } | null, last: IsoDate | undefi
   return [{ key: 'timeSpent', label: 'Time spent', how: 'LifeData · daily, through Dropbox', href: '#/setup', level, value: last ? formatShort(last) : 'None yet', sub: s.error }];
 }
 
+/** The swap with LifeHelper, on the device that does it. */
+export function swapRow(s: { sentOn?: IsoDate; sharing?: boolean; error?: string } | null, lastMood: IsoDate | undefined, today: IsoDate): StatusRow[] {
+  if (!s) return [];
+  const age = s.sentOn ? daysBetween(s.sentOn, today) : null;
+  const level: Level = !s.error && age != null && age <= 1 ? 'ok' : age != null && age <= 7 ? 'due' : 'late';
+  const mood = s.sharing === false ? 'Mood sharing is off in LifeHelper' : lastMood ? `Mood up to ${formatShort(lastMood)}` : undefined;
+  return [{ key: 'lifeHelper', label: 'Stress out, mood in', how: 'LifeHelper · daily, through Dropbox', href: '#/setup', level, value: age == null ? 'Not sent yet' : age === 0 ? 'Today' : age === 1 ? 'Yesterday' : `${age} days ago`, sub: s.error ?? mood }];
+}
+
 const percent = (share: number) => (share > 0 && share < 0.01 ? 'under 1%' : `${Math.round(share * 100)}%`);
 
 /** The larger share of the free plan's two daily limits that a day used. */
