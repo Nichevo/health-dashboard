@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'mood-time-pages',
+    date: '2026-12-29',
+    title: 'Mood and time spent have their own pages',
+    text: 'See your LifeHelper mood above your stress, and where your hours go from LifeData. Both put your better and lower days side by side from the first week on, before Findings has enough days to check anything.',
+    href: '#/trends/mood',
+    link: 'Open Mood',
+  },
+  {
     id: 'lifehelper-swap',
     date: '2026-12-29',
     title: 'Your LifeHelper mood, next to your health',

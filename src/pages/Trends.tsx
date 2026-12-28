@@ -22,6 +22,8 @@ import { SupplementsTopic } from './trends/Supplements';
 import { GlucoseTopic } from './trends/Glucose';
 import { LabsTopic } from './trends/Labs';
 import { FeelTopic } from './trends/Feel';
+import { MoodTopic } from './trends/Mood';
+import { TimeSpentTopic } from './trends/TimeSpent';
 import { AllergyTopic } from './trends/Allergy';
 import { PatternsTopic } from './trends/Patterns';
 import type { FunctionComponent } from 'preact';
@@ -47,6 +49,8 @@ const PAGES: Record<string, FunctionComponent> = {
   glucose: GlucoseTopic,
   labs: LabsTopic,
   feel: FeelTopic,
+  mood: MoodTopic,
+  time: TimeSpentTopic,
   allergy: AllergyTopic,
   patterns: PatternsTopic,
 };
@@ -61,6 +65,8 @@ export const TOPICS: { id: string; label: string; group: Group }[] = [
   { id: 'bp', label: 'Blood pressure', group: 'Body' },
   { id: 'labs', label: 'Blood tests', group: 'Body' },
   { id: 'feel', label: 'How you feel', group: 'Body' },
+  { id: 'mood', label: 'Mood (LifeHelper)', group: 'Body' },
+  { id: 'time', label: 'Time spent (LifeData)', group: 'Body' },
   { id: 'allergy', label: 'Allergy', group: 'Body' },
   { id: 'patterns', label: 'Weekdays and seasons', group: 'Body' },
   { id: 'journeys', label: 'Past journeys', group: 'Body' },

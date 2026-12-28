@@ -1,5 +1,7 @@
 import { addDays, formatShort, type IsoDate } from '../data/dates';
 import type { Model } from '../data/store';
+import { timeGroups } from '../data/timeSpent';
+import { averages } from './moodTime';
 
 // One short line per Insights tile, so the tiles say something before you open them.
 
@@ -63,6 +65,17 @@ export function topicSummary(model: Model, id: string, today: IsoDate): string |
     case 'feel': {
       const c = model.checkins.filter((x) => x.date >= addDays(today, -6)).length;
       return c ? `${c} check-in${c === 1 ? '' : 's'} this week` : 'No check-ins this week';
+    }
+    case 'mood': {
+      const last = model.moods[model.moods.length - 1];
+      if (!last) return 'Nothing in yet';
+      const m = avg(model.moods.filter((x) => x.date > addDays(today, -7)).map((x) => x.mood));
+      return m != null ? `${nz(m, 1)} out of 5 this week` : `Last on ${formatShort(last.date)}`;
+    }
+    case 'time': {
+      const days = model.timeSpent.filter((x) => x.date >= addDays(today, -7));
+      if (!days.length) return model.timeSpent.length ? `Last on ${formatShort(model.timeSpent[model.timeSpent.length - 1].date)}` : 'Nothing in yet';
+      return averages(days, timeGroups(days).slice(0, 2)).filter((r) => r.group !== 'Everything else').map((r) => `${r.group} ${nz(r.all / 60, 1)} h`).join(' · ') + ' a day';
     }
     case 'patterns': return 'By weekday and season';
     case 'journeys': {
