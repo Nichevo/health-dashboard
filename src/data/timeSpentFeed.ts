@@ -9,19 +9,15 @@
 // Dropbox gives each version of a file its own number, which is kept with the
 // day in the sheet: one short list tells which days are new or corrected.
 
-import { SIGN_IN_KEYS, accessToken } from './dropbox';
+import { DOWNLOAD_URL, SIGN_IN_KEYS, accessToken, askDropbox } from './dropbox';
 import { todayIso, type IsoDate } from './dates';
-import { columnLetter } from './headers';
-import { batchGet, batchUpdateValues, ensureColumns, sheetTitles } from './source';
-import { ensureTab, type Model } from './store';
+import { saveDays } from './saveDays';
+import type { Model } from './store';
 import { planTimeWrite, readDayFile, waitsForYesterday, type TimeDay } from './timeSpent';
-import { tab } from '../google/sheets';
 
 const KEY = SIGN_IN_KEYS.time;
 const FOLDER = '/feed';
 const LIST_URL = 'https://api.dropboxapi.com/2/files/list_folder';
-const DOWNLOAD_URL = 'https://content.dropboxapi.com/2/files/download';
-const TIMEOUT_MS = 60_000;
 /** A day is under 1 KB, a few KB with visits and trips. */
 const MAX_BYTES = 1_000_000;
 /** Files fetched at the same time, and saved in one go: years of older days come in over a few goes. */
@@ -54,21 +50,6 @@ const keep = (s: TimeFeedState) => { try { localStorage.setItem(KEY, JSON.string
 interface Entry { '.tag': string; name: string; rev?: string; size?: number; path_lower?: string }
 interface Listing { entries: Entry[]; cursor: string; has_more: boolean }
 
-async function ask(url: string, token: string, init: { headers: Record<string, string>; body?: string }): Promise<Response> {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
-  try {
-    const res = await fetch(url, { method: 'POST', signal: ctl.signal, ...init, headers: { Authorization: `Bearer ${token}`, ...init.headers } });
-    // Read here, so the time limit counts for the whole answer.
-    return new Response(await res.text(), { status: res.status });
-  } catch (e) {
-    if (ctl.signal.aborted) throw new Error('Dropbox took too long.');
-    throw e;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function problem(res: Response): Promise<Error> {
   const said = await res.text();
   if (/missing_scope/.test(said)) return new Error("LifeData's Dropbox app needs the files.metadata.read and files.content.read permissions. Turn them on, then connect again.");
@@ -81,7 +62,7 @@ async function listDays(token: string): Promise<{ date: IsoDate; version: string
   const out: { date: IsoDate; version: string; path: string }[] = [];
   let cursor: string | undefined;
   for (;;) {
-    const res = await ask(cursor ? `${LIST_URL}/continue` : LIST_URL, token, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cursor ? { cursor } : { path: FOLDER, limit: 2000 }) });
+    const res = await askDropbox(cursor ? `${LIST_URL}/continue` : LIST_URL, token, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cursor ? { cursor } : { path: FOLDER, limit: 2000 }) });
     if (!res.ok) throw await problem(res);
     const page = (await res.json()) as Listing;
     for (const e of page.entries) {
@@ -100,7 +81,7 @@ async function download(token: string, files: { date: IsoDate; version: string; 
   const out: TimeDay[] = [];
   for (let i = 0; i < files.length; i += AT_ONCE) {
     const got = await Promise.all(files.slice(i, i + AT_ONCE).map(async (f) => {
-      const res = await ask(DOWNLOAD_URL, token, { headers: { 'Dropbox-API-Arg': JSON.stringify({ path: f.path }) } });
+      const res = await askDropbox(DOWNLOAD_URL, token, { headers: { 'Dropbox-API-Arg': JSON.stringify({ path: f.path }) } });
       if (!res.ok) throw await problem(res);
       const minutes = readDayFile(await res.text(), f.date);
       return minutes && { date: f.date, version: f.version, minutes };
@@ -110,21 +91,6 @@ async function download(token: string, files: { date: IsoDate; version: string; 
     if (!out.length) throw new Error('LifeData\'s daily files have no time by group in them. Turn on "Time by group" there.');
   }
   return out;
-}
-
-async function save(sheetId: string, model: Model, days: TimeDay[]): Promise<void> {
-  const name = model.settings.tabs.timeSpent;
-  const there = model.snapshot.tabs.includes(name) || (await sheetTitles(sheetId)).includes(name);
-  // As it is now: another device may have brought days in since this one last looked.
-  const rows = there ? (await batchGet(sheetId, [`${tab(name)}!A1:ZZ`]))[0]?.values ?? [] : [];
-  const w = planTimeWrite(rows, days);
-  if (!w) return;
-  await ensureTab(sheetId, model, name, []);
-  await ensureColumns(sheetId, name, w.columns, w.rows);
-  await batchUpdateValues(sheetId, [
-    ...(w.header ? [{ range: `${tab(name)}!A1:${columnLetter(w.columns - 1)}1`, values: [w.header] }] : []),
-    ...(w.values.length ? [{ range: `${tab(name)}!A${w.from}:${columnLetter(w.columns - 1)}${w.from + w.values.length - 1}`, values: w.values }] : []),
-  ]);
 }
 
 let running: Promise<number> | null = null;
@@ -145,7 +111,7 @@ export function bringInTime(sheetId: string, model: Model): Promise<number> {
       const need = (await listDays(token)).filter((f) => have.get(f.date) !== f.version);
       for (let i = 0; i < need.length; i += PER_SAVE) {
         const days = await download(token, need.slice(i, i + PER_SAVE));
-        await save(sheetId, model, days);
+        await saveDays(sheetId, model, model.settings.tabs.timeSpent, (rows) => planTimeWrite(rows, days));
         saved += days.length;
       }
       next = { appKey: s.appKey, refresh: s.refresh, day: todayIso(), at: Date.now(), triedAt: Date.now() };

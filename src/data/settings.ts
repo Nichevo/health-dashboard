@@ -70,6 +70,7 @@ export interface Settings {
     reviews: string;
     labs: string;
     timeSpent: string;
+    moods: string;
     checkins: string;
     experiments: string;
     exerciseLevels: string;
@@ -245,6 +246,7 @@ export function parseSettings(rows: unknown[][]): Settings {
       reviews: raw['tab.reviews'] || 'Reviews',
       labs: raw['tab.labs'] || 'Labs',
       timeSpent: raw['tab.time_spent'] || 'Time spent',
+      moods: raw['tab.lifehelper_mood'] || 'LifeHelper mood',
       checkins: raw['tab.checkins'] || 'Check-ins',
       experiments: raw['tab.experiments'] || 'Experiments',
       exerciseLevels: raw['tab.exercise_levels'] || 'Exercise levels',

@@ -10,22 +10,27 @@
 // of daily copies and a copy for every month, with nothing to tidy up.
 //
 // The sign-in itself is also used for reading LifeData's daily files
-// (timeSpentFeed.ts), with LifeData's own app key and a sign-in of its own.
+// (timeSpentFeed.ts), with LifeData's own app key and a sign-in of its own, and
+// for swapping mood and stress with LifeHelper (lifeHelper.ts), in this app's
+// own folder but with a sign-in that may read there too.
 
 import { exportSheet, type SheetFileCopy } from '../google/exportSheet';
 import { backUpAgain, shareDropbox } from './databaseBackup';
 import { todayIso, type IsoDate } from './dates';
 
 /** The sign-ins there can be, and where each is kept on this device. */
-export const SIGN_IN_KEYS = { backup: 'hd.dropbox', time: 'hd.timeFeed' } as const;
+export const SIGN_IN_KEYS = { backup: 'hd.dropbox', time: 'hd.timeFeed', swap: 'hd.lifeHelper' } as const;
 export type DropboxUse = keyof typeof SIGN_IN_KEYS;
-const SCOPES: Record<DropboxUse, string> = { backup: 'files.content.write', time: 'files.metadata.read files.content.read' };
+const SCOPES: Record<DropboxUse, string> = { backup: 'files.content.write', time: 'files.metadata.read files.content.read', swap: 'files.content.write files.content.read' };
 const KEY = SIGN_IN_KEYS.backup;
 const PENDING = 'hd.dropboxSignIn';
 const TOKEN_URL = 'https://api.dropboxapi.com/oauth2/token';
 const UPLOAD_URL = 'https://content.dropboxapi.com/2/files/upload';
+export const DOWNLOAD_URL = 'https://content.dropboxapi.com/2/files/download';
 /** Dropbox takes up to 150 MB in one request. */
 const UPLOAD_TIMEOUT_MS = 5 * 60_000;
+/** For lists and small files. */
+const ASK_TIMEOUT_MS = 60_000;
 
 export interface BackupState {
   appKey: string;
@@ -51,7 +56,7 @@ export function backupState(): BackupState | null {
 
 const keep = (s: BackupState) => { localStorage.setItem(KEY, JSON.stringify(s)); };
 
-/** Forgets one sign-in, or both. */
+/** Forgets one sign-in, or all of them. */
 export function disconnectDropbox(use?: DropboxUse): void {
   try { for (const k of use ? [SIGN_IN_KEYS[use]] : Object.values(SIGN_IN_KEYS)) localStorage.removeItem(k); localStorage.removeItem(PENDING); } catch { /* storage unavailable */ }
 }
@@ -62,7 +67,7 @@ export const redirectUri = () => `${location.origin}/`;
 const b64url = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const random = () => b64url(crypto.getRandomValues(new Uint8Array(48)));
 
-/** Goes to Dropbox to allow the backup, or reading LifeData's files; it comes back to finishDropbox. */
+/** Goes to Dropbox to allow the backup, reading LifeData's files, or the swap with LifeHelper; it comes back to finishDropbox. */
 export async function connectDropbox(appKey: string, use: DropboxUse = 'backup'): Promise<void> {
   const verifier = random();
   const state = random();
@@ -111,12 +116,32 @@ export async function finishDropbox(): Promise<string | null> {
       localStorage.setItem(SIGN_IN_KEYS.time, JSON.stringify({ appKey: p.appKey, refresh: t.refresh_token }));
       return "Dropbox connected. LifeData's days come in now.";
     }
+    if (p.use === 'swap') {
+      localStorage.setItem(SIGN_IN_KEYS.swap, JSON.stringify({ appKey: p.appKey, refresh: t.refresh_token }));
+      return 'Dropbox connected. The first swap with LifeHelper starts now.';
+    }
     keep({ appKey: p.appKey, refresh: t.refresh_token });
     // Your own database is backed up by the server, so that needs the sign-in too. Without a database this does nothing.
     await shareDropbox(p.appKey, t.refresh_token).then(backUpAgain, () => {});
     return 'Dropbox connected. The first backup starts now.';
   } catch (e) {
     return `Dropbox wasn't connected: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
+
+/** One question to Dropbox, or one small file from it. */
+export async function askDropbox(url: string, token: string, init: { headers: Record<string, string>; body?: string }): Promise<Response> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ASK_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { method: 'POST', signal: ctl.signal, ...init, headers: { Authorization: `Bearer ${token}`, ...init.headers } });
+    // Read here, so the time limit counts for the whole answer.
+    return new Response(await res.text(), { status: res.status });
+  } catch (e) {
+    if (ctl.signal.aborted) throw new Error('Dropbox took too long.');
+    throw e;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -128,7 +153,7 @@ export function backupFiles(day: IsoDate, ext: string): string[] {
   return [`/Daily - ${wd}.${ext}`, `/Monthly - ${day.slice(0, 7)}.${ext}`];
 }
 
-async function upload(token: string, path: string, blob: Blob): Promise<void> {
+export async function upload(token: string, path: string, blob: Blob): Promise<void> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), UPLOAD_TIMEOUT_MS);
   try {

@@ -1,3 +1,4 @@
+import { MOOD_FIELD } from '../data/moods';
 import { TIME_FIELD } from '../data/timeSpent';
 import { addDays, todayIso, type IsoDate } from '../data/dates';
 import { DEFAULT_EXERCISES, TRACKING_FIELDS } from '../data/fields';
@@ -32,6 +33,8 @@ const change = (key: string, days: number) => (b: Map<IsoDate, DayRow>, d: IsoDa
   const z = numAt(b, addDays(d, days), key);
   return a != null && z != null ? z - a : null;
 };
+
+export const MOOD_OUTCOME = 'lifehelper_mood_same';
 
 export const OUTCOMES: OutcomeDef[] = [
   { id: 'weight_change_next', label: 'Weight change to next morning', better: 'lower', unit: 'kg', value: change('weight', 1) },
@@ -82,6 +85,8 @@ export const OUTCOMES: OutcomeDef[] = [
   ...CHECK_ITEMS.map((it): OutcomeDef => it.key === 'stool'
     ? { id: 'check_stool_next', label: 'Stool, how far from type 4 (check-in for that day)', better: 'lower', value: (b, d) => numAt(b, d, 'checkFor.stoolOff') }
     : { id: `check_${it.key}_next`, label: `${it.label} (check-in for that day)`, better: it.better === 'lower' ? 'lower' : 'higher', value: (b, d) => numAt(b, d, `checkFor.${it.key}`) }),
+  // From LifeHelper, on the day itself. The check-ins here ask about mood too: that's check_mood_next.
+  { id: MOOD_OUTCOME, label: 'Mood that day (LifeHelper)', better: 'higher', value: (b, d) => numAt(b, d, MOOD_FIELD) },
 ];
 
 /** Check-in outcomes, read against habits like the other daily outcomes. */

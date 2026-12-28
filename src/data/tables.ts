@@ -60,7 +60,7 @@ export function tableGroups(tabs: string[], names: Settings['tabs']): { name: st
   const take = (list: string[]) => list.filter((t) => left.delete(t)).map((tab) => ({ tab, label: tab }));
   const groups = [
     { name: 'What you keep yourself', list: take([TRACKING_TAB, names.drinks, names.fasts, names.sleepTimes, names.checkins, names.suppLog, names.exerciseLog, names.lifeEvents, names.labs, names.reviews]) },
-    { name: 'From your devices and apps', list: take([names.ouraDaily, names.ouraWorkouts, ...tabs.filter((t) => /^oura\b/i.test(t)), names.foodDaily, names.foodEntries, ...tabs.filter((t) => /^fatsecret\b/i.test(t)), names.glucose, names.glucoseReadings, names.timeSpent]) },
+    { name: 'From your devices and apps', list: take([names.ouraDaily, names.ouraWorkouts, ...tabs.filter((t) => /^oura\b/i.test(t)), names.foodDaily, names.foodEntries, ...tabs.filter((t) => /^fatsecret\b/i.test(t)), names.glucose, names.glucoseReadings, names.timeSpent, names.moods]) },
     { name: 'Lists and settings', list: take([names.suppList, names.suppBottles, names.exerciseLevels, TESTS_TAB, FINDINGS_TAB, names.experiments, names.plan, names.roadmap, SETTINGS_TAB]) },
     { name: 'Other tabs', list: take([...left]) },
   ].filter((g) => g.list.length);
@@ -71,7 +71,7 @@ export function tableGroups(tabs: string[], names: Settings['tabs']): { name: st
 /** Tabs that the app or a device feed writes whole rows of, in an order of their own: no place for a column you make up. */
 export function writtenWhole(tab: string, names: Settings['tabs']): boolean {
   return [names.checkins, names.suppLog, names.suppList, names.suppBottles, names.exerciseLog, names.exerciseLevels, names.reviews, names.experiments, names.plan, names.roadmap, TESTS_TAB, FINDINGS_TAB, SETTINGS_TAB,
-    names.ouraDaily, names.ouraWorkouts, names.foodDaily, names.foodEntries, names.foodFeed, names.portions, names.glucoseReadings, names.timeSpent].includes(tab) || /^(oura|fatsecret|food score)\b/i.test(tab);
+    names.ouraDaily, names.ouraWorkouts, names.foodDaily, names.foodEntries, names.foodFeed, names.portions, names.glucoseReadings, names.timeSpent, names.moods].includes(tab) || /^(oura|fatsecret|food score)\b/i.test(tab);
 }
 
 const text = (v: unknown) => String(v ?? '').trim();

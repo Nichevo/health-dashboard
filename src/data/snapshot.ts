@@ -51,6 +51,8 @@ export interface Snapshot {
   labRows?: unknown[][];
   /** The app's Time spent tab: LifeData's minutes by group. */
   timeRows?: unknown[][];
+  /** The app's LifeHelper mood tab: the day's average mood from LifeHelper. */
+  moodRows?: unknown[][];
   /** The app's Check-ins and Experiments tabs. */
   checkinRows?: unknown[][];
   experimentRows?: unknown[][];
@@ -95,7 +97,7 @@ export function allRanges(names: Settings['tabs'], tabs: string[]): { name: stri
 export function extraRanges(names: Settings['tabs'], tabs: string[]): { name: string; range: string }[] {
   // Your sheet never has the app's own tab, so with that it's the database.
   const ours = tabs.includes(APP_TAB) ? [APP_TAB, names.foodScores] : [];
-  const extra = [...ours, FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.timeSpent, names.checkins, names.experiments, names.exerciseLevels, names.exerciseLog];
+  const extra = [...ours, FINDINGS_TAB, names.fasts, names.sleepTimes, names.suppList, names.suppLog, names.suppBottles, names.ouraDaily, names.ouraWorkouts, names.history, names.roadmap, names.lifeEvents, names.glucose, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.plan, names.reviews, names.labs, names.timeSpent, names.moods, names.checkins, names.experiments, names.exerciseLevels, names.exerciseLog];
   // Narrow ranges for the food tabs keep the download small. The others are read with room for columns you add.
   const width: Record<string, string> = { [names.foodFeed]: 'A1:G', [names.portions]: 'A1:H', [names.plan]: 'A1:Z120' };
   return [...new Set(extra.filter((t) => tabs.includes(t)))].map((t) => ({ name: t, range: `${tab(t)}!${width[t] ?? 'A1:AZ'}` }));
@@ -107,7 +109,7 @@ const PLACES: [keyof Snapshot, (names: Settings['tabs']) => string][] = [
   ['ouraDailyRows', (n) => n.ouraDaily], ['ouraWorkoutRows', (n) => n.ouraWorkouts], ['historyRows', (n) => n.history], ['roadmapRows', (n) => n.roadmap],
   ['foodDailyRows', (n) => n.foodDaily], ['foodFeedRows', (n) => n.foodFeed], ['portionRows', (n) => n.portions], ['drinkRows', (n) => n.drinks], ['planRows', (n) => n.plan],
   ['lifeEventRows', (n) => n.lifeEvents], ['glucoseRows', (n) => n.glucose], ['fastRows', (n) => n.fasts], ['sleepRows', (n) => n.sleepTimes],
-  ['suppListRows', (n) => n.suppList], ['suppLogRows', (n) => n.suppLog], ['bottleRows', (n) => n.suppBottles], ['reviewRows', (n) => n.reviews], ['labRows', (n) => n.labs], ['timeRows', (n) => n.timeSpent],
+  ['suppListRows', (n) => n.suppList], ['suppLogRows', (n) => n.suppLog], ['bottleRows', (n) => n.suppBottles], ['reviewRows', (n) => n.reviews], ['labRows', (n) => n.labs], ['timeRows', (n) => n.timeSpent], ['moodRows', (n) => n.moods],
   ['checkinRows', (n) => n.checkins], ['experimentRows', (n) => n.experiments], ['levelRows', (n) => n.exerciseLevels], ['exLogRows', (n) => n.exerciseLog],
   ['appRows', () => APP_TAB], ['scoreRows', (n) => n.foodScores],
 ];

@@ -16,6 +16,7 @@ import { waitingCount } from '../data/store';
 import { useEdits } from './useEdits';
 import { BackupCard } from './Backup';
 import { TimeFeedCard } from './TimeFeed';
+import { LifeHelperCard } from './LifeHelper';
 import { DatabaseLink } from './Database';
 import { ConnectAndroid } from './DatabasePhone';
 
@@ -112,6 +113,8 @@ export function SetupPage() {
       {model && <BackupCard />}
 
       {model && <TimeFeedCard />}
+
+      {model && <LifeHelperCard />}
 
       {model && <DatabaseLink />}
 

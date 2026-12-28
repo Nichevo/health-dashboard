@@ -67,7 +67,7 @@ let memo: { stamp: string; result: FindingsResult } | null = null;
  */
 export function findingsStamp(model: Model, today = todayIso()): string {
   const lastDay = model.days.length ? model.days[model.days.length - 1].date : '';
-  return `v${VERSION}|${today}|${model.days.length}|${lastDay}|${model.oura.days.length}|${model.tests.length}|${model.lifeEvents.length}|${model.timeSpent.length}|${model.timeSpent[model.timeSpent.length - 1]?.date ?? ''}`;
+  return `v${VERSION}|${today}|${model.days.length}|${lastDay}|${model.oura.days.length}|${model.tests.length}|${model.lifeEvents.length}|${model.timeSpent.length}|${model.timeSpent[model.timeSpent.length - 1]?.date ?? ''}|${model.moods.length}|${model.moods[model.moods.length - 1]?.date ?? ''}`;
 }
 
 export function useFindings(): FindingsResult | null {

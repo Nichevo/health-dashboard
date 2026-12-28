@@ -2,6 +2,7 @@
 // or 2 days later), how closely they move together, and a plain sentence.
 
 import { addDays, type IsoDate } from '../data/dates';
+import { MOOD_FIELD } from '../data/moods';
 import type { DayRow } from '../data/tracking';
 
 export interface Measure { key: string; label: string; unit: string; dp: number }
@@ -25,6 +26,7 @@ export const MEASURES: Measure[] = [
   { key: 'drink.alcohol', label: 'Alcohol (standard drinks)', unit: '', dp: 1 },
   { key: 'glucose.avg', label: 'Average glucose', unit: 'mmol/L', dp: 1 },
   { key: 'ketosis', label: 'Ketosis', unit: '', dp: 1 },
+  { key: MOOD_FIELD, label: 'Mood (LifeHelper)', unit: '', dp: 1 },
 ];
 
 export interface Pair { date: IsoDate; a: number; b: number }

@@ -13,6 +13,7 @@ import { parseHistory, parseOuraDaily, parseWorkouts, toDate, type HistoryDay, t
 import { parseRoadmap, type RoadmapItem } from './roadmap';
 import { REVIEW_COLUMNS, parseReviews, reviewToRow, type Review } from './reviews';
 import { mergeTimeSpent, parseTimeSpent, type TimeDay } from './timeSpent';
+import { mergeMoods, parseMoods, type MoodDay } from './moods';
 import { LAB_COLUMNS, labToRow, parseLabs, type LabResult } from './labs';
 import { CHECK_ITEMS, checkHeader, checkInToRow, checkItemsFrom, parseCheckIns, parseWhen, PARTS, scoreOf, splitKey, type CheckIn } from './checkins';
 import { EXPERIMENT_COLUMNS, experimentToRow, parseExperiments, type Experiment } from './experiments';
@@ -92,6 +93,8 @@ export interface Model {
   labs: LabResult[];
   /** Minutes by group for each day, from LifeData. */
   timeSpent: TimeDay[];
+  /** The day's average mood from LifeHelper; not the mood in the check-ins here. */
+  moods: MoodDay[];
   /** Morning check-ins, oldest first. */
   checkins: CheckIn[];
   /** Planned experiments, newest first. */
@@ -162,6 +165,8 @@ export function buildModel(snapshot: Snapshot): Model {
   mergeCheckIns(days, checkins);
   const timeSpent = parseTimeSpent(snapshot.timeRows ?? []);
   mergeTimeSpent(days, timeSpent);
+  const moods = parseMoods(snapshot.moodRows ?? []);
+  mergeMoods(days, moods);
   const byDate = new Map(days.map((d) => [d.date, d]));
   const exLog = parseExLog(snapshot.exLogRows ?? []);
   markAddedMoves(byDate, exLog);
@@ -182,6 +187,7 @@ export function buildModel(snapshot: Snapshot): Model {
     reviews: parseReviews(snapshot.reviewRows ?? []),
     labs: parseLabs(snapshot.labRows ?? []),
     timeSpent,
+    moods,
     snapshot,
     map,
     settings,
@@ -495,7 +501,7 @@ export async function ensureAppTabs(sheetId: string, existing?: string[]): Promi
 
 /** The long, dated tabs a quick refresh reads only the recent end of. Small tabs are always read whole. */
 function longTabs(names: Settings['tabs']): Set<string> {
-  return new Set([TRACKING_TAB, names.ouraDaily, names.ouraWorkouts, names.history, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.fasts, names.suppLog, names.sleepTimes, names.checkins, names.exerciseLog, names.timeSpent]);
+  return new Set([TRACKING_TAB, names.ouraDaily, names.ouraWorkouts, names.history, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.fasts, names.suppLog, names.sleepTimes, names.checkins, names.exerciseLog, names.timeSpent, names.moods]);
 }
 
 /** How far back a quick refresh reads the long tabs. Older rows come from this device's copy. */
