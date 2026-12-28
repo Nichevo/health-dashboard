@@ -25,3 +25,9 @@ export function tone(n: number | null | undefined, lowerIsBetter = true): string
 export const shortDate = (d?: IsoDate | null) => (d ? formatShort(d) : DASH);
 export const dayDate = (d?: IsoDate | null) => (d ? formatWithDay(d) : DASH);
 export const monthYear = (d?: IsoDate | null) => (d ? formatMonthYear(d) : DASH);
+
+/** Minutes as "7 h 05", or "40 min" under an hour. */
+export function hoursMin(min: number): string {
+  const m = Math.round(min);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
+}
