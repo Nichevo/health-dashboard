@@ -6,8 +6,9 @@ import { todayIso } from '../data/dates';
 import { ROADMAP_COLUMNS } from '../data/roadmap';
 import { loginEnds } from '../google/auth';
 import { backupState } from '../data/dropbox';
+import { timeFeedState } from '../data/timeSpentFeed';
 import { databaseLeads } from '../data/leads';
-import { backupRow, buildStatus, databaseBackupRow, databaseMatchRow, databaseRows, feedRows, loginRows, phoneRows, sheetRow, sumsRows, type Level, type StatusRow } from '../calc/status';
+import { backupRow, buildStatus, databaseBackupRow, databaseMatchRow, databaseRows, feedRows, loginRows, phoneRows, sheetRow, sumsRows, timeFeedRow, type Level, type StatusRow } from '../calc/status';
 
 const LEVEL_LABEL: Record<Level, string> = { ok: 'Fine', due: 'Due', late: 'Behind', info: 'Note' };
 
@@ -56,7 +57,7 @@ export function StatusPage() {
       <div class="card">
         <div class="card-title"><h2>This device</h2></div>
         {/* Once your own database leads, that has the backup. */}
-        {[...loginRows(loginEnds(), Date.now()), ...(databaseLeads() ? [] : [backupRow(backupState(), todayIso())])].map((r) => <Row key={r.key} r={r} />)}
+        {[...loginRows(loginEnds(), Date.now()), ...(databaseLeads() ? [] : [backupRow(backupState(), todayIso())]), ...timeFeedRow(timeFeedState(), model.timeSpent[model.timeSpent.length - 1]?.date, todayIso())].map((r) => <Row key={r.key} r={r} />)}
         <div class="small muted" style={{ marginTop: '8px' }}>When the dashboard login runs out, the app goes through Cloudflare's login and comes straight back. If Cloudflare asks who you are, that one time needs a tap.</div>
       </div>
 

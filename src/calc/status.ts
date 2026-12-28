@@ -67,6 +67,15 @@ export function backupRow(s: { day?: IsoDate; error?: string } | null, today: Is
   return { ...base, how: 'Dropbox · daily, when the dashboard is opened', level, value: age == null ? 'None yet' : age === 0 ? 'Today' : age === 1 ? 'Yesterday' : `${age} days ago`, sub: s.error };
 }
 
+/** LifeData's time by group, on the device that fetches it. */
+export function timeFeedRow(s: { error?: string } | null, last: IsoDate | undefined, today: IsoDate): StatusRow[] {
+  if (!s) return [];
+  const age = last ? daysBetween(last, today) : null;
+  // Yesterday is the newest there can be, and LifeData only sends it when the phone is charging on Wi-Fi.
+  const level: Level = !s.error && age != null && age <= 3 ? 'ok' : age != null && age <= 7 ? 'due' : 'late';
+  return [{ key: 'timeSpent', label: 'Time spent', how: 'LifeData · daily, through Dropbox', href: '#/setup', level, value: last ? formatShort(last) : 'None yet', sub: s.error }];
+}
+
 const percent = (share: number) => (share > 0 && share < 0.01 ? 'under 1%' : `${Math.round(share * 100)}%`);
 
 /** The larger share of the free plan's two daily limits that a day used. */

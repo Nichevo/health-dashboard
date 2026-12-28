@@ -15,6 +15,7 @@ import { mergeDrinks, parseWaterExport, type ImportedDrink } from '../data/drink
 import { waitingCount } from '../data/store';
 import { useEdits } from './useEdits';
 import { BackupCard } from './Backup';
+import { TimeFeedCard } from './TimeFeed';
 import { DatabaseLink } from './Database';
 import { ConnectAndroid } from './DatabasePhone';
 
@@ -109,6 +110,8 @@ export function SetupPage() {
       {model && <DrinkImport />}
 
       {model && <BackupCard />}
+
+      {model && <TimeFeedCard />}
 
       {model && <DatabaseLink />}
 

@@ -12,6 +12,7 @@ import { eveningWalkDays, sleepHours, walkMinutesByDay } from '../calc/oura';
 import { parseHistory, parseOuraDaily, parseWorkouts, toDate, type HistoryDay, type OuraDay, type Workout } from './oura';
 import { parseRoadmap, type RoadmapItem } from './roadmap';
 import { REVIEW_COLUMNS, parseReviews, reviewToRow, type Review } from './reviews';
+import { mergeTimeSpent, parseTimeSpent, type TimeDay } from './timeSpent';
 import { LAB_COLUMNS, labToRow, parseLabs, type LabResult } from './labs';
 import { CHECK_ITEMS, checkHeader, checkInToRow, checkItemsFrom, parseCheckIns, parseWhen, PARTS, scoreOf, splitKey, type CheckIn } from './checkins';
 import { EXPERIMENT_COLUMNS, experimentToRow, parseExperiments, type Experiment } from './experiments';
@@ -89,6 +90,8 @@ export interface Model {
   reviews: Review[];
   /** Blood test results, oldest first. */
   labs: LabResult[];
+  /** Minutes by group for each day, from LifeData. */
+  timeSpent: TimeDay[];
   /** Morning check-ins, oldest first. */
   checkins: CheckIn[];
   /** Planned experiments, newest first. */
@@ -157,6 +160,8 @@ export function buildModel(snapshot: Snapshot): Model {
   markCarefulSupps(days, settings.suppCarefulFrom);
   const checkins = parseCheckIns(snapshot.checkinRows ?? []);
   mergeCheckIns(days, checkins);
+  const timeSpent = parseTimeSpent(snapshot.timeRows ?? []);
+  mergeTimeSpent(days, timeSpent);
   const byDate = new Map(days.map((d) => [d.date, d]));
   const exLog = parseExLog(snapshot.exLogRows ?? []);
   markAddedMoves(byDate, exLog);
@@ -176,6 +181,7 @@ export function buildModel(snapshot: Snapshot): Model {
     experiments: parseExperiments(snapshot.experimentRows ?? []),
     reviews: parseReviews(snapshot.reviewRows ?? []),
     labs: parseLabs(snapshot.labRows ?? []),
+    timeSpent,
     snapshot,
     map,
     settings,
@@ -489,7 +495,7 @@ export async function ensureAppTabs(sheetId: string, existing?: string[]): Promi
 
 /** The long, dated tabs a quick refresh reads only the recent end of. Small tabs are always read whole. */
 function longTabs(names: Settings['tabs']): Set<string> {
-  return new Set([TRACKING_TAB, names.ouraDaily, names.ouraWorkouts, names.history, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.fasts, names.suppLog, names.sleepTimes, names.checkins, names.exerciseLog]);
+  return new Set([TRACKING_TAB, names.ouraDaily, names.ouraWorkouts, names.history, names.foodDaily, names.foodFeed, names.portions, names.drinks, names.fasts, names.suppLog, names.sleepTimes, names.checkins, names.exerciseLog, names.timeSpent]);
 }
 
 /** How far back a quick refresh reads the long tabs. Older rows come from this device's copy. */
@@ -1640,12 +1646,12 @@ export function withPendingSupps(log: SuppTake[], ops: SuppOp[]): SuppTake[] {
   return out;
 }
 
-async function ensureTab(sheetId: string, model: Model, name: string, header: readonly string[]): Promise<boolean> {
+export async function ensureTab(sheetId: string, model: Model, name: string, header: readonly string[]): Promise<boolean> {
   if (model.snapshot.tabs.includes(name)) return false;
   const tabs = await sheetTitles(sheetId);
   if (tabs.includes(name)) return false;
   await addTab(sheetId, name);
-  await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A1`, values: [[...header]] }]);
+  if (header.length) await batchUpdateValues(sheetId, [{ range: `${tab(name)}!A1`, values: [[...header]] }]);
   return true;
 }
 

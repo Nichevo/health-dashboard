@@ -1,3 +1,4 @@
+import { TIME_FIELD } from '../data/timeSpent';
 import { addDays, todayIso, type IsoDate } from '../data/dates';
 import { DEFAULT_EXERCISES, TRACKING_FIELDS } from '../data/fields';
 import { didStrength, type DayRow } from '../data/tracking';
@@ -136,7 +137,10 @@ export interface SourceOption {
   kind: 'flag' | 'number' | 'time';
 }
 
-export function sourceOptions(supplements: string[], tags: string[] = []): SourceOption[] {
+/** What a group of time is called: `time.Work` as "Time spent on Work, minutes". */
+export const timeLabel = (group: string) => `Time spent on ${group}, minutes`;
+
+export function sourceOptions(supplements: string[], tags: string[] = [], timeGroups: string[] = []): SourceOption[] {
   return [
     ...supplements.map((s) => ({ id: `supp:${s}`, label: s, kind: 'flag' as const })),
     ...tags.map((t) => ({ id: `field:tag.${t.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')}`, label: `Day tag: ${t}`, kind: 'flag' as const })),
@@ -146,6 +150,7 @@ export function sourceOptions(supplements: string[], tags: string[] = []): Sourc
     ...TRACKING_FIELDS.filter((f) => f.kind !== 'text').map((f) => ({ id: `field:${f.key}`, label: f.label, kind: f.kind === 'time' ? ('time' as const) : ('number' as const) })),
     ...OURA_SOURCES.map((o) => ({ id: `field:${o.key}`, label: o.label, kind: o.key === 'oura.eveningWalk' || o.key === 'oura.doze' ? ('flag' as const) : ('number' as const) })),
     ...FOOD_SOURCES.map((o) => ({ id: `field:${o.key}`, label: o.label, kind: o.kind })),
+    ...timeGroups.map((g) => ({ id: `field:${TIME_FIELD}${g}`, label: timeLabel(g), kind: 'number' as const })),
   ];
 }
 

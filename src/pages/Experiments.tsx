@@ -6,6 +6,7 @@ import { suppHabitNames } from '../data/store';
 import { RULE_LABELS, type Rule } from '../data/tests';
 import { SCHEDULE_LABEL, newExperimentId, type Experiment, type Schedule } from '../data/experiments';
 import { tagsFrom } from '../data/checkins';
+import { timeGroups } from '../data/timeSpent';
 import { OUTCOMES, sourceOptions, valueProblem } from '../calc/testEngine';
 import { habitOn, prepare } from '../calc/findings';
 import { endOf, planOn, progress, readExperiment, type ExperimentRead } from '../calc/experiments';
@@ -164,7 +165,7 @@ export function ExperimentNew() {
   const { model, saveExperiment, toast } = useApp();
   const q = new URLSearchParams(location.hash.split('?')[1] ?? '');
   const today = todayIso();
-  const sources = useMemo(() => sourceOptions(model ? suppHabitNames(model) : [], tagsFrom(model?.settings.checkinTags)), [model]);
+  const sources = useMemo(() => sourceOptions(model ? suppHabitNames(model) : [], tagsFrom(model?.settings.checkinTags), timeGroups(model?.timeSpent ?? [])), [model]);
   const [f, setF] = useState({
     name: q.get('name') ?? '',
     source: q.get('source') ?? sources[0]?.id ?? '',
