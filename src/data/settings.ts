@@ -75,6 +75,8 @@ export interface Settings {
     experiments: string;
     exerciseLevels: string;
     exerciseLog: string;
+    targets: string;
+    rewards: string;
   };
   /** Morning check-in items and day tags, comma separated (see data/checkins). */
   checkinItems?: string;
@@ -251,6 +253,8 @@ export function parseSettings(rows: unknown[][]): Settings {
       experiments: raw['tab.experiments'] || 'Experiments',
       exerciseLevels: raw['tab.exercise_levels'] || 'Exercise levels',
       exerciseLog: raw['tab.exercise_log'] || 'Exercise log',
+      targets: raw['tab.targets'] || 'Targets',
+      rewards: raw['tab.rewards'] || 'Reward Centre',
     },
     checkinItems: raw.checkin_items || undefined,
     checkinTags: raw.checkin_tags || undefined,

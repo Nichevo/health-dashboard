@@ -116,6 +116,7 @@ function PeriodPart({ kind, model }: { kind: PeriodKind; model: Model }) {
             <ul class="plain month-lines">{r.happened.map((h) => <li key={h}><span>{h}</span></li>)}</ul>
           </>
         )}
+        {kind === 'month' && model.targets.some((t) => t.year === Number(p.from.slice(0, 4))) && <a class="small" href="#/targets/review" style={{ display: 'block', marginTop: '12px', fontWeight: 600 }}>How your targets did, month by month ›</a>}
         {r.goals.length > 0 && <div class="banner" style={{ marginTop: '12px' }}><b>Goals:</b> {r.goals.join(' · ')}</div>}
         {r.past.length > 0 && (
           <>
@@ -148,7 +149,7 @@ function NextNote({ model, p }: { model: Model; p: Period }) {
   const save = async () => {
     setBusy(true);
     try {
-      await saveReview({ week: p.from, period: p.kind, saved: nowLocal(), onTrack: '', inTheWay: [], focus: text.trim(), note: '' });
+      await saveReview({ week: p.from, period: p.kind, saved: nowLocal(), onTrack: saved?.onTrack ?? '', inTheWay: saved?.inTheWay ?? [], focus: text.trim(), note: saved?.note ?? '' });
       toast('Saved');
       setEditing(false);
     } catch (e) {
