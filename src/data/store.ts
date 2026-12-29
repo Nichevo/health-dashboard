@@ -15,6 +15,8 @@ import { REVIEW_COLUMNS, parseReviews, reviewToRow, type Review } from './review
 import { mergeTimeSpent, parseTimeSpent, type TimeDay } from './timeSpent';
 import { mergeMoods, parseMoods, type MoodDay } from './moods';
 import { LAB_COLUMNS, labToRow, parseLabs, type LabResult } from './labs';
+import { TARGET_COLUMNS, parseTargets, targetToRow, type Target } from './targets';
+import { parseRewards, planRewards, type Reward, type RewardChange } from './rewards';
 import { CHECK_ITEMS, checkHeader, checkInToRow, checkItemsFrom, parseCheckIns, parseWhen, PARTS, scoreOf, splitKey, type CheckIn } from './checkins';
 import { EXPERIMENT_COLUMNS, experimentToRow, parseExperiments, type Experiment } from './experiments';
 import { LIFE_EVENT_COLUMNS, eventToRow, leftOutDays, parseLifeEvents, type LifeEvent } from './lifeEvents';
@@ -101,6 +103,9 @@ export interface Model {
   experiments: Experiment[];
   /** Exercise levels, amounts and the Exercise log. */
   exercise: ExerciseModel;
+  /** Every version of every target, and the rewards in your Reward Centre. */
+  targets: Target[];
+  rewards: Reward[];
 }
 
 export interface SuppModel {
@@ -186,6 +191,8 @@ export function buildModel(snapshot: Snapshot): Model {
     experiments: parseExperiments(snapshot.experimentRows ?? []),
     reviews: parseReviews(snapshot.reviewRows ?? []),
     labs: parseLabs(snapshot.labRows ?? []),
+    targets: parseTargets(snapshot.targetRows ?? []),
+    rewards: parseRewards(snapshot.rewardRows ?? []),
     timeSpent,
     moods,
     snapshot,
@@ -951,6 +958,38 @@ export async function addLabs(sheetId: string, model: Model, rows: Omit<LabResul
   const name = model.settings.tabs.labs;
   await ensureTab(sheetId, model, name, LAB_COLUMNS);
   if (rows.length) await append(sheetId, `${tab(name)}!A:H`, rows.map(labToRow));
+}
+
+// ---- Targets tab and Reward Centre ----
+
+/**
+ * Saves targets (each a version of its own, with the day it was saved) and
+ * the rewards that go with them. Rewards are placed by the tab as it is now,
+ * because you edit that one yourself.
+ */
+export async function saveTargets(sheetId: string, model: Model, list: { target: Omit<Target, 'row'>; what: string }[], rewards: RewardChange[] = []): Promise<void> {
+  if (rewards.length) {
+    const name = model.settings.tabs.rewards;
+    const created = await ensureTab(sheetId, model, name, []);
+    const rows = created ? [] : (await batchGet(sheetId, [`${tab(name)}!A1:AZ`]))[0]?.values ?? [];
+    const writes = planRewards(rows, rewards);
+    await ensureColumns(sheetId, name, 8, Math.max(...writes.map((w) => w.row)));
+    await batchUpdateValues(sheetId, writes.map((w) => ({ range: `${tab(name)}!${columnLetter(w.column)}${w.row}`, values: [w.values] })));
+  }
+  if (!list.length) return;
+  const name = model.settings.tabs.targets;
+  const created = await ensureTab(sheetId, model, name, TARGET_COLUMNS);
+  const now = created ? [] : parseTargets((await batchGet(sheetId, [`${tab(name)}!A1:AZ`]))[0]?.values ?? []);
+  const last = columnLetter(TARGET_COLUMNS.length - 1);
+  const fresh: (string | number)[][] = [];
+  const updates: { range: string; values: unknown[][] }[] = [];
+  for (const { target, what } of list) {
+    const old = now.find((t) => t.id === target.id && t.saved === target.saved);
+    if (old) updates.push({ range: `${tab(name)}!A${old.row}:${last}${old.row}`, values: [targetToRow(target, what)] });
+    else fresh.push(targetToRow(target, what));
+  }
+  if (updates.length) await batchUpdateValues(sheetId, updates);
+  if (fresh.length) await append(sheetId, `${tab(name)}!A:${last}`, fresh);
 }
 
 // ---- Check-ins tab ----

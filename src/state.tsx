@@ -18,7 +18,7 @@ import { bringInTimeIfDue } from './data/timeSpentFeed';
 import { swapIfDue } from './data/lifeHelper';
 import { backUpIfDue, disconnectDropbox, finishDropbox } from './data/dropbox';
 import {
-  addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, saveReview as storeSaveReview, saveExperiment as storeSaveExperiment, addLabs as storeAddLabs, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox, sheetUnchanged,
+  addTest as storeAddTest, addTests as storeAddTests, setTestStatus as storeSetTestStatus, saveFindings as storeSaveFindings, addLifeEvent as storeAddLifeEvent, saveReview as storeSaveReview, saveExperiment as storeSaveExperiment, addLabs as storeAddLabs, saveTargets as storeSaveTargets, endLifeEvent as storeEndLifeEvent, buildModel, cachedSnapshot, clearCache, fetchSnapshot, flushOutbox, sheetUnchanged,
   pendingEntries, saveEntry, saveSettings as storeSaveSettings, type Model,
   flushFastOps, pendingFastOps, saveFast as storeSaveFast, saveFastOp, withPendingFasts, type FastOp,
   flushSleepOps, pendingSleepOps, saveSleepOp, withPendingSleep, saveSleepTap as storeSaveSleepTap, type SleepOp,
@@ -40,6 +40,8 @@ import type { FindingRecord } from './data/findings';
 import type { TestDef } from './data/tests';
 import type { Review } from './data/reviews';
 import type { LabResult } from './data/labs';
+import type { Target } from './data/targets';
+import type { RewardChange } from './data/rewards';
 import type { CheckIn } from './data/checkins';
 import type { Experiment } from './data/experiments';
 import type { LifeEvent } from './data/lifeEvents';
@@ -81,6 +83,8 @@ interface AppCtx {
   /** Adds blood test results to the Labs tab (none: creates the tab). */
   addLabs: (rows: Omit<LabResult, 'row' | 'value'>[]) => Promise<void>;
   endLifeEvent: (e: LifeEvent, to: string) => Promise<void>;
+  /** Saves targets to the Targets tab, and changes to rewards to your Reward Centre. */
+  saveTargets: (list: { target: Omit<Target, 'row'>; what: string }[], rewards?: RewardChange[]) => Promise<void>;
   /** Starts or ends a fast. Works offline: the change is queued on this device. */
   fastOp: (op: FastOp) => Promise<void>;
   /** Saves an edited fast (old given) or adds a past one. */
@@ -627,6 +631,14 @@ export function AppProvider({ children }: { children: ComponentChildren }) {
       await tapSignIn({ name: 'addLabs', args: [rows] });
       await storeAddLabs(config.healthSheetId, model, rows);
       await load(config.healthSheetId);
+    },
+    saveTargets: async (list, rewards) => {
+      if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');
+      await tapSignIn({ name: 'saveTargets', args: [list, rewards] });
+      try { await storeSaveTargets(config.healthSheetId, model, list, rewards); } finally {
+        clearTouched();
+        await load(config.healthSheetId);
+      }
     },
     saveCheckIn: async (c) => {
       if (!config.healthSheetId || !model) throw new Error('Connect your sheet first.');

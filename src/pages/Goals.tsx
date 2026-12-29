@@ -24,7 +24,7 @@ export function GoalsCard({ model, top }: { model: Model; top?: preact.Component
   if (!goals.length && !top) return null;
   return (
     <div class="card stack" style={{ gap: '12px' }}>
-      <div class="between"><b>Your goals</b><a class="small" href="#/setup">Edit</a></div>
+      <div class="between"><b>Your goals</b><span class="small"><a href="#/targets">Targets</a> · <a href="#/setup">Edit</a></span></div>
       {top}
       {goals.map((g) => (
         <div key={g.kind} class="stack" style={{ gap: '6px' }}>

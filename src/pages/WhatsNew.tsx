@@ -10,6 +10,14 @@ export interface NewThing { id: string; date: IsoDate; title: string; text: stri
 
 export const NEW_THINGS: NewThing[] = [
   {
+    id: 'targets',
+    date: '2026-12-29',
+    title: 'Targets for the year, with rewards',
+    text: 'Set what you aim for: a weight by a date, a level to hold for some months, or days a week for anything you track. You see your own history while you pick a number, and get told when it does not fit. Rewards come from your Reward Centre, and every month can be looked back on.',
+    href: '#/targets',
+    link: 'Open Targets',
+  },
+  {
     id: 'mood-time-pages',
     date: '2026-12-29',
     title: 'Mood and time spent have their own pages',

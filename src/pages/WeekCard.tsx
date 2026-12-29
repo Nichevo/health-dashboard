@@ -1,6 +1,7 @@
 import { findingNews, useFindings } from './useFindings';
 import { SundayReview } from './Goals';
 import { WeekFindings } from './WeekFindings';
+import { WeekTargets } from './targets/Today';
 import { findingHref } from './Findings';
 import { pct, sizeText } from '../calc/effect';
 import { addDays, todayIso } from '../data/dates';
@@ -79,6 +80,7 @@ export function WeekReview({ model, week: asked }: { model: Model; week?: { from
           </li>
         ))}
       </ul>
+      <WeekTargets model={model} week={week} today={today} />
       {tests.length > 0 && (
         <>
           <div class="section-label" style={{ marginTop: '12px' }}>Tests</div>

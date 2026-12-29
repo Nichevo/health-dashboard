@@ -15,6 +15,7 @@ import { FastTodayCard } from './Fast';
 import { IconSettings } from '../ui/icons';
 import { GoalsCard } from './Goals';
 import { PlanTodayCard } from './Plan';
+import { TargetsTodayCard } from './targets/Today';
 import { BodySignalsCard, HeadsUpCard, LearnCard } from './TodayParts';
 import { MissedYesterday, TodoCard } from './TodoCard';
 import { DaySwitch, dayName } from '../ui/DaySwitch';
@@ -116,6 +117,7 @@ function TodayNow() {
           <div class="phone-now"><FastTodayCard model={model} note={fast.count ? `7-day average ${fmt(fast.avg, 1, 'h')} · ${fast.hitGoal} of ${fast.count} hit ${s.fastGoalHours} h` : undefined} /></div>
 
           <div class="section-label" style={{ marginTop: '6px' }}>How you're doing</div>
+          <TargetsTodayCard model={model} today={today} />
           <BodySignalsCard model={model} />
           <GoalsCard model={model} top={weight || undefined} />
           <div class="tiles three">

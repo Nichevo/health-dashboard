@@ -17,7 +17,7 @@ const items: { href: string; label: string; short?: string; Icon: () => preact.J
   { href: '#/track', label: 'Track', Icon: IconTrack, match: ['track', 'log', 'fast'] },
   { href: '#/supplements', label: 'Supplements', short: 'Supps', Icon: IconPill, match: ['supplements'] },
   { href: '#/exercise', label: 'Exercise', Icon: IconExercise, match: ['exercise'] },
-  { href: '#/insights', label: 'Insights', Icon: IconInsights, match: ['insights', 'trends', 'tests', 'day', 'explore', 'reviews'] },
+  { href: '#/insights', label: 'Insights', Icon: IconInsights, match: ['insights', 'trends', 'tests', 'day', 'explore', 'reviews', 'targets'] },
 ];
 
 function useBadges(): Record<string, string> {
